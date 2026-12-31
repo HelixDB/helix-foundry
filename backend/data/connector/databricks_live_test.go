@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -21,9 +22,10 @@ import (
 // the syncer does: Prepare, Discover on a stopped warehouse, Start, a full
 // read of every table of the test's into a snapshot (one large enough to
 // come in several chunks of external links), changes made through the
-// Statement Execution API, a change read that sees them, a table dropped
-// under a sync, and the refusals of a wrong secret and token, a warehouse,
-// a catalog that doesn't exist and one the principal holds no grant on. It
+// Statement Execution API, a change read that sees them, a metric view's
+// definition (a broken one's too) and a view over one at one grain, a table dropped under a sync,
+// and the refusals of a wrong secret and token, a warehouse, a catalog that
+// doesn't exist and one the principal holds no grant on. It
 // runs only when FOUNDRY_LIVE_DATABRICKS holds the workspace's credentials
 // as JSON:
 //
@@ -163,6 +165,11 @@ func TestDatabricksLive(t *testing.T) {
 			t.Cleanup(func() {
 				stop, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 				defer cancel()
+				for _, view := range []string{prefix + "_daily", prefix + "_kpis", prefix + "_rich", prefix + "_broken"} {
+					if err := run(stop, "DROP VIEW IF EXISTS "+qualified(view)); err != nil {
+						t.Errorf("drop %s: %v", view, err)
+					}
+				}
 				for _, table := range []string{typed, people, seq, big} {
 					if err := run(stop, "DROP TABLE IF EXISTS "+qualified(table)); err != nil {
 						t.Errorf("drop %s: %v", table, err)
@@ -318,10 +325,93 @@ func TestDatabricksLive(t *testing.T) {
 				}
 			}
 
+			// A metric view of the big table: its definition through the read-only
+			// credential, never a value; and a view of it at one grain, whose
+			// distinct counts are that grain's and don't add up to the whole.
+			kpis, daily := prefix+"_kpis", prefix+"_daily"
+			exec("CREATE VIEW " + qualified(kpis) + " WITH METRICS LANGUAGE YAML AS $$\nversion: 1.1\nsource: " + name(big) + "\nfilter: id < 10\n" +
+				"dimensions:\n  - name: half\n    expr: id % 2\nmeasures:\n  - name: thirds\n    expr: COUNT(DISTINCT id % 3)\n    comment: Distinct remainders\n$$")
+			exec("CREATE VIEW " + qualified(daily) + " AS SELECT half, MEASURE(thirds) AS thirds FROM " + qualified(kpis) + " GROUP BY half")
+			d, err = kind.Discover(ctx, synced)
+			if err != nil {
+				t.Fatalf("Discover with a metric view: %v", err)
+			}
+			defined := map[string]map[string]any{}
+			for _, table := range databricksMetricTables {
+				rows := &dbxMapRows{}
+				if _, err := kind.Sync(ctx, synced, findTable(t, d, table.Name), rows); err != nil {
+					t.Fatalf("Sync %s: %v", table.Name, err)
+				}
+				for _, row := range rows.rows {
+					if row["name"] == name(kpis) || row["metric_view"] == name(kpis) {
+						defined[table.Name] = row
+					}
+				}
+			}
+			t.Logf("the metric view's definition: %v", defined)
+			if v := defined[databricksMetricViewsTable]; v["problem"] != nil || v["source"] != name(big) || v["filter"] != "id < 10" {
+				t.Errorf("%s = %v", kpis, v)
+			}
+			if m := defined[databricksMeasuresTable]; m["expression"] != "COUNT(DISTINCT id % 3)" || m["description"] != "Distinct remainders" || m["data_type"] != "BIGINT" {
+				t.Errorf("%s's measure = %v", kpis, m)
+			}
+			if m := defined[databricksDimensionsTable]; m["name"] != "half" || m["expression"] != "id % 2" {
+				t.Errorf("%s's dimension = %v", kpis, m)
+			}
+			// One with a join, synonyms, a format and a window, and one whose
+			// source is gone, which Databricks still describes.
+			rich, broken := prefix+"_rich", prefix+"_broken"
+			exec("CREATE VIEW " + qualified(rich) + " WITH METRICS LANGUAGE YAML AS $$\nversion: 1.1\ncomment: Spend by person\nsource: " + name(typed) +
+				"\njoins:\n  - name: person\n    source: " + name(people) + "\n    on: source.parent_id = person.id\n" +
+				"dimensions:\n  - name: day\n    expr: born\n  - name: person name\n    expr: person.name\n    display_name: Person\n    synonyms: ['who', 'buyer']\n" +
+				"measures:\n  - name: spend\n    expr: SUM(person.amount)\n    display_name: Spend\n    format:\n      type: currency\n      currency_code: USD\n" +
+				"  - name: running\n    expr: COUNT(1)\n    window:\n      - order: day\n        range: cumulative\n        semiadditive: last\n$$")
+			exec("CREATE VIEW " + qualified(broken) + " WITH METRICS LANGUAGE YAML AS $$\nversion: 1.1\nsource: " + name(seq) +
+				"\ndimensions:\n  - name: id\n    expr: id\nmeasures:\n  - name: n\n    expr: COUNT(1)\n$$")
+			exec("DROP TABLE " + qualified(seq))
+			// No cursor columns: one names the table just dropped.
+			plain := prepare(settings(auth.clientID, nil), auth.secret)
+			plain.ForSync = true
+			if d, err = kind.Discover(ctx, plain); err != nil {
+				t.Fatalf("Discover with a broken metric view: %v", err)
+			}
+			parts := map[string]map[string]any{}
+			for _, table := range databricksMetricTables {
+				rows := &dbxMapRows{}
+				if _, err := kind.Sync(ctx, plain, findTable(t, d, table.Name), rows); err != nil {
+					t.Fatalf("Sync %s with a broken metric view: %v", table.Name, err)
+				}
+				for _, row := range rows.rows {
+					if view, ok := row["metric_view"]; ok {
+						parts[fmt.Sprint(view, " ", row["name"])] = row
+					} else {
+						parts[fmt.Sprint(row["name"])] = row
+					}
+				}
+			}
+			for _, want := range []struct{ part, column, value string }{
+				{name(rich), "comment", "Spend by person"},
+				{name(rich), "joins", `[{"name":"person","on":"source.parent_id = person.id","source":"` + name(people) + `"}]`},
+				{name(rich) + " person name", "synonyms", "who, buyer"},
+				{name(rich) + " person name", "display_name", "Person"},
+				{name(rich) + " spend", "expression", "SUM(person.amount)"},
+				{name(rich) + " spend", "format", `{"currency_code":"USD","type":"currency"}`},
+				{name(rich) + " running", "window", `[{"order":"day","range":"cumulative","semiadditive":"last"}]`},
+				{name(broken), "source", name(seq)},
+				{name(broken) + " n", "expression", "COUNT(1)"},
+			} {
+				if got := parts[want.part][want.column]; got != want.value {
+					t.Errorf("%s's %s = %v, want %s", want.part, want.column, got, want.value)
+				}
+			}
+			values := &mysqlRawRows{}
+			if _, err := kind.Sync(ctx, synced, findTable(t, d, name(daily)), values); err != nil || len(values.rows) != 2 {
+				t.Errorf("Sync %s = %v, %v", daily, dbxRows(values), err)
+			}
+
 			// A table dropped under a sync: a change read that still follows it
 			// fails saying what is missing, and a connection test refuses its
 			// cursor column or the choice of it.
-			exec("DROP TABLE " + qualified(seq))
 			if _, err := reader.Changes(ctx, src, follow, next, &mysqlChangeLog{}); err == nil || !strings.Contains(err.Error(), "TABLE_OR_VIEW_NOT_FOUND") {
 				t.Errorf("Changes after %s was dropped = %v", seq, err)
 			} else {
