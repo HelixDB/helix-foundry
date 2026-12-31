@@ -16,11 +16,47 @@ const (
 	// GmailEndedKept is how long a sign-in Google ended waits for its person
 	// to sign in again before it, and the threads that read through it, go.
 	GmailEndedKept = 7 * 24 * time.Hour
+	// GmailQuestionKept is how long Google's questions wait for their person's
+	// answer, and GmailAnswerKept how long the answer waits for the worker.
+	GmailQuestionKept = 24 * time.Hour
+	GmailAnswerKept   = 15 * time.Minute
 )
 
 // GmailTokenContext is the context the sign-in id's refresh token is sealed
 // under, so no other secret, nor another sign-in's, opens as it.
 func GmailTokenContext(id string) string { return "gmail-user:" + id }
+
+// GmailApprovalContext is the context what Google asked in turn turnID is
+// sealed under.
+func GmailApprovalContext(turnID string) string { return "gmail-approval:" + turnID }
+
+// GmailApproval is what Google asks a person before it lets their mail be
+// read, sealed under KeyID with GmailApprovalContext, for the turn that ended
+// waiting on it. It never leaves the backend sealed, and opened only as the
+// person's own thread is read, or as the worker answers Google.
+type GmailApproval struct {
+	TurnID string
+	Sealed []byte
+	KeyID  string
+	// Choices are the person's, one for each question: set from their Send
+	// until the worker takes them.
+	Choices []GmailChoice
+}
+
+// GmailChoice is a person's answer to one of Google's questions: the call it
+// asked about, by its id, and one of the question's values.
+type GmailChoice struct {
+	CallID string `json:"id"`
+	Value  string `json:"value"`
+}
+
+// Validate checks what Google asked before it is stored.
+func (a GmailApproval) Validate() error {
+	if a.TurnID == "" || len(a.Sealed) == 0 || len(a.Sealed) > 1<<20 || a.KeyID == "" || len(a.KeyID) > 64 || a.Choices != nil {
+		return fmt.Errorf("Google's questions are a turn's, sealed, at most 1 MiB, under a key id, and unanswered")
+	}
+	return nil
+}
 
 // GmailAccount is a person's own Google sign-in in a workspace, which Founder
 // reads their Gmail with as them. ID is its row's, kept while they sign in
