@@ -598,7 +598,7 @@ WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped`, []any{pgx.Id
 		casts = append(casts, fmt.Sprintf("CAST(u.k%d AS %s) AS %s", i, typ, ident))
 		joins = append(joins, "t."+ident+" = k."+ident)
 	}
-	return fmt.Sprintf(`SELECT row_to_json(k)::text, %s FROM unnest(%s) AS u(%s)
+	return fmt.Sprintf(`SELECT row_to_json(k.*)::text, %s FROM unnest(%s) AS u(%s)
 CROSS JOIN LATERAL (SELECT %s) k
 LEFT JOIN %s t ON %s`, pgRowJSON, strings.Join(arrays, ", "), strings.Join(aliases, ", "), strings.Join(casts, ", "),
 		pgx.Identifier{schema, t.Name}.Sanitize(), strings.Join(joins, " AND ")), nil
