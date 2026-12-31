@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,8 +29,11 @@ const (
 	ClientSecret = "client-secret"
 )
 
-// ScopeRead is the Gmail scope Foundry asks for.
-const ScopeRead = "https://www.googleapis.com/auth/gmail.readonly"
+// The Gmail scopes Foundry asks for.
+const (
+	ScopeRead = "https://www.googleapis.com/auth/gmail.readonly"
+	ScopeSend = "https://www.googleapis.com/auth/gmail.compose"
+)
 
 // Account is a Google account that approves a sign-in.
 type Account struct {
@@ -59,6 +63,8 @@ type Google struct {
 	states  map[string]string
 	refresh map[string]string
 	revoked []string
+	// scopes are what each account granted at its last sign-in, by subject.
+	scopes map[string]string
 
 	// TokenStatus and TokenBody answer every token request, when set.
 	TokenStatus int
@@ -109,8 +115,11 @@ type Asks struct {
 	Message, Title string
 	// Choices are values and labels, in turn; SearchChoices when empty.
 	Choices []string
-	Then    any
-	Denied  any
+	// Then is a result, or a func() any that does the work it answers with.
+	Then   any
+	Denied any
+	// OnAlways, when set, runs once an "always" choice was taken.
+	OnAlways func()
 }
 
 // SearchChoices are what Google offers for a search, and ThreadChoices for a
@@ -118,6 +127,9 @@ type Asks struct {
 var (
 	SearchChoices = []string{"ALLOW_ONCE", "Allow once", "ALLOW_TOOL_ALWAYS", "Always allow this tool", gmail.DenyOnce, "Don't allow"}
 	ThreadChoices = []string{"ALLOW_ONCE", "Allow once", "ALLOW_RESOURCE_ALWAYS", "Always allow for this email", "ALLOW_TOOL_ALWAYS", "Always allow this tool",
+		gmail.DenyOnce, "Don't allow"}
+	// SendChoices are those for a send.
+	SendChoices = []string{"ALLOW_ONCE", "Allow once", "ALLOW_AUDIENCE_ALWAYS", "Always allow for this recipient", "ALLOW_TOOL_ALWAYS", "Always allow this tool",
 		gmail.DenyOnce, "Don't allow"}
 )
 
@@ -165,7 +177,8 @@ func New(t testing.TB) *Google {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := &Google{t: t, key: key, codes: map[string]approval{}, states: map[string]string{}, refresh: map[string]string{}}
+	g := &Google{t: t, key: key, codes: map[string]approval{}, states: map[string]string{}, refresh: map[string]string{},
+		scopes: map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /certs", func(w http.ResponseWriter, _ *http.Request) {
 		if g.CertsStatus != 0 {
@@ -226,8 +239,17 @@ func (g *Google) RefreshToken(subject string) string {
 func (g *Google) Grant(subject string) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.refresh[subject] = "refresh-" + subject + "-" + rand.Text()
+	g.refresh[subject], g.scopes[subject] = "refresh-"+subject+"-"+rand.Text(), ScopeRead+" "+ScopeSend
 	return g.refresh[subject]
+}
+
+// granted reports whether the account of an MCP request's bearer let Foundry
+// do what scope allows. A bearer no sign-in gave may do anything.
+func (g *Google) granted(bearer, scope string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	scopes, known := g.scopes[strings.TrimPrefix(bearer, "Bearer access-")]
+	return !known || slices.Contains(strings.Fields(scopes), scope)
 }
 
 // End ends subject's grant, as a revocation at Google does.
@@ -270,6 +292,7 @@ func (g *Google) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"access_token": "access-" + a.account.Subject, "token_type": "Bearer", "expires_in": 3599, "scope": a.account.Scope}
+	g.scopes[a.account.Subject] = a.account.Scope
 	if !a.account.NoRefreshToken {
 		g.refresh[a.account.Subject] = "refresh-" + a.account.Subject + "-" + rand.Text()
 		out["refresh_token"] = g.refresh[a.account.Subject]
@@ -414,19 +437,29 @@ func (g *Google) asked(a Asks, name string, args map[string]any, state string, g
 	choice, _ := given.Content[approvalChoice].(string)
 	at := slices.Index(a.Choices, choice)
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	if state != "" && g.states[state] == call && given.Action == "accept" && at >= 0 && at%2 == 0 {
+	taken := state != "" && g.states[state] == call && given.Action == "accept" && at >= 0 && at%2 == 0
+	fresh := "state-" + rand.Text()
+	if taken {
 		delete(g.states, state)
+	} else {
+		g.states[fresh] = call
+	}
+	g.mu.Unlock()
+	if taken {
+		if strings.HasSuffix(choice, "_ALWAYS") && a.OnAlways != nil {
+			a.OnAlways()
+		}
 		switch {
 		case choice != gmail.DenyOnce:
+			if do, ok := a.Then.(func() any); ok {
+				return do()
+			}
 			return a.Then
 		case a.Denied != nil:
 			return a.Denied
 		}
 		return UserDenied()
 	}
-	fresh := "state-" + rand.Text()
-	g.states[fresh] = call
 	return Question(a.Message, a.Title, fresh, a.Choices...)
 }
 

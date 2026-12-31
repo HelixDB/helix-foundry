@@ -26,7 +26,7 @@ var ada = gmailtest.Account{Subject: "sub-ada", Address: "ada@example.com"}
 func TestAuthorizeURL(t *testing.T) {
 	c := gmail.New(gmailtest.ClientID, gmailtest.ClientSecret, site)
 	verifier := oauth2.GenerateVerifier()
-	u, err := url.Parse(c.AuthorizeURL("the-state", verifier))
+	u, err := url.Parse(c.AuthorizeURL("the-state", verifier, gmail.Ask{}))
 	require.NoError(t, err)
 	assert.Equal(t, "accounts.google.com", u.Host)
 	assert.Equal(t, url.Values{
@@ -35,6 +35,12 @@ func TestAuthorizeURL(t *testing.T) {
 		"include_granted_scopes": {"false"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"},
 	}, u.Query())
 	assert.NotContains(t, u.String(), gmailtest.ClientSecret)
+
+	u, err = url.Parse(c.AuthorizeURL("the-state", verifier, gmail.Ask{Send: true, Subject: "sub-ada"}))
+	require.NoError(t, err)
+	assert.Equal(t, "openid email "+gmailtest.ScopeRead+" "+gmailtest.ScopeSend, u.Query().Get("scope"), "both, since a refresh token holds what it was asked with")
+	assert.Equal(t, "sub-ada", u.Query().Get("login_hint"), "Google's id of the account: no address in a URL")
+	assert.Equal(t, "false", u.Query().Get("include_granted_scopes"))
 }
 
 func TestExchange(t *testing.T) {
@@ -42,7 +48,7 @@ func TestExchange(t *testing.T) {
 		g := gmailtest.New(t)
 		c := g.Client(site)
 		verifier := oauth2.GenerateVerifier()
-		_, code := g.Approve(c.AuthorizeURL("s", verifier), account)
+		_, code := g.Approve(c.AuthorizeURL("s", verifier, gmail.Ask{}), account)
 		return c.Exchange(context.Background(), code, verifier)
 	}
 	t.Run("a person who allowed it", func(t *testing.T) {
@@ -59,6 +65,22 @@ func TestExchange(t *testing.T) {
 		account.Scope = "openid email"
 		got, err := exchange(t, account)
 		require.NoError(t, err, "the account is known, so its grant can be revoked")
+		assert.False(t, got.ReadsMail)
+	})
+	t.Run("sending, granted and unticked", func(t *testing.T) {
+		account := ada
+		account.Scope = "openid email " + gmailtest.ScopeRead + " " + gmailtest.ScopeSend
+		got, err := exchange(t, account)
+		require.NoError(t, err)
+		assert.True(t, got.ReadsMail && got.SendsMail)
+		account.Scope = "openid email " + gmailtest.ScopeRead
+		got, err = exchange(t, account)
+		require.NoError(t, err)
+		assert.True(t, got.ReadsMail)
+		assert.False(t, got.SendsMail)
+		account.Scope = "openid email " + gmailtest.ScopeSend
+		got, err = exchange(t, account)
+		require.NoError(t, err)
 		assert.False(t, got.ReadsMail)
 	})
 	t.Run("a scope that only starts alike", func(t *testing.T) {
@@ -107,7 +129,7 @@ func TestExchange(t *testing.T) {
 			away(g, &e)
 			c := g.Client(site, gmail.WithEndpoints(e))
 			verifier := oauth2.GenerateVerifier()
-			_, code := g.Approve(c.AuthorizeURL("s", verifier), ada)
+			_, code := g.Approve(c.AuthorizeURL("s", verifier, gmail.Ask{}), ada)
 			got, err := c.Exchange(context.Background(), code, verifier)
 			assert.True(t, gmail.IsKind(err, gmail.KindUnavailable), "%v", err)
 			assert.Zero(t, got)
@@ -117,7 +139,7 @@ func TestExchange(t *testing.T) {
 		g := gmailtest.New(t)
 		c := g.Client(site)
 		verifier := oauth2.GenerateVerifier()
-		_, code := g.Approve(c.AuthorizeURL("s", verifier), ada)
+		_, code := g.Approve(c.AuthorizeURL("s", verifier, gmail.Ask{}), ada)
 		_, err := c.Exchange(context.Background(), code, oauth2.GenerateVerifier())
 		assert.True(t, gmail.IsKind(err, gmail.KindGrantEnded), "%v", err)
 		_, err = c.Exchange(context.Background(), code, verifier)

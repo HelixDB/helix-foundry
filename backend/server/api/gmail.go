@@ -167,7 +167,7 @@ func (s *Service) StartFoundryGmail(ctx context.Context, req *foundryv1.StartFou
 		gmailStateTTL); err != nil {
 		return nil, status.Errorf(codes.Internal, "record the sign-in's state: %v", err)
 	}
-	return &foundryv1.StartFoundryGmailResponse{AuthorizeUrl: s.deps.Gmail.AuthorizeURL(state, verifier)}, nil
+	return &foundryv1.StartFoundryGmailResponse{AuthorizeUrl: s.deps.Gmail.AuthorizeURL(state, verifier, gmail.Ask{})}, nil
 }
 
 // gmailDeclined is the refusal for Google's error in place of a code. A
