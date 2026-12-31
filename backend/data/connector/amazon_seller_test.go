@@ -925,10 +925,10 @@ func TestAmazonSellerFirstReadWarning(t *testing.T) {
 	if !strings.Contains(w, "about 194 reports") || !strings.Contains(w, "3.1 hours") {
 		t.Fatalf("warning = %q", w)
 	}
-	// Every optional table chosen: 9 dated streams of 3 months and 3
+	// Every optional table chosen: 10 dated streams of 3 months and 3
 	// snapshots more; the breakdowns ask for no report.
 	w = amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{ExtraTables: amazonOptional()}), now, all)
-	if !strings.Contains(w, "about 224 reports") {
+	if !strings.Contains(w, "about 227 reports") {
 		t.Fatalf("warning with every stream = %q", w)
 	}
 	w = amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{ExtraTables: []string{"storage_fees"}, ReportMonths: 18}), now, all)
