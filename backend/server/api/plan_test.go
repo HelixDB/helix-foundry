@@ -27,16 +27,25 @@ func testCatalog() *foundryplan.Catalog {
 	return c
 }
 
-// held is a status holding the catalog plan with code.
-func held(code string) foundryplan.Status { return foundryplan.Status{Plan: testCatalog().Get(code)} }
+// held is a workspace on the catalog plan with code: paying for it, or on the
+// one nobody buys.
+func held(code string) foundryplan.Status {
+	p := testCatalog().Get(code)
+	if !p.Sold() {
+		return foundryplan.Status{Plan: p, State: foundryplan.Included{}}
+	}
+	return foundryplan.Status{Plan: p, State: foundryplan.Paid{}}
+}
 
 // stubFoundryPlans answers every call with status (Free when unset) and err,
-// recording checkouts as workspace|plan|promotion code|client token.
+// recording checkouts as workspace|plan|promotion code|client token, and the
+// workspaces begun.
 type stubFoundryPlans struct {
 	status    foundryplan.Status
 	checkout  foundryplan.CheckoutResult
 	err       error
 	checkouts []string
+	begun     []string
 }
 
 func (s *stubFoundryPlans) current() foundryplan.Status {
@@ -48,6 +57,11 @@ func (s *stubFoundryPlans) current() foundryplan.Status {
 
 func (s *stubFoundryPlans) Status(context.Context, string) (foundryplan.Status, error) {
 	return s.current(), s.err
+}
+
+func (s *stubFoundryPlans) Begin(ctx context.Context, workspaceID string) (foundryplan.Status, error) {
+	s.begun = append(s.begun, workspaceID)
+	return s.Status(ctx, workspaceID)
 }
 
 func (s *stubFoundryPlans) Checkout(_ context.Context, workspaceID, code, promotionCode, clientToken string) (
@@ -95,7 +109,7 @@ func TestFoundryPlanRPCs(t *testing.T) {
 		t.Run("returns "+code+" with its rules and period end", func(t *testing.T) {
 			end := time.Date(2026, time.November, 16, 0, 0, 0, 0, time.UTC)
 			status := held(code)
-			status.CurrentPeriodEnd, status.CancelAtPeriodEnd, status.PastDue = &end, true, true
+			status.State = foundryplan.Paid{Start: end.AddDate(0, -1, 0), End: end, Cancelling: true, PastDue: true}
 			plans := &stubFoundryPlans{status: status}
 
 			resp, err := foundryPlanService(plans).GetFoundryPlan(context.Background(), &foundryv1.GetFoundryPlanRequest{WorkspaceId: "ws-1"})
@@ -121,7 +135,7 @@ func TestFoundryPlanRPCs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp, err := foundryPlanService(&stubFoundryPlans{status: foundryplan.Status{Plan: c.Get("starter")}}).GetFoundryPlan(context.Background(),
+		resp, err := foundryPlanService(&stubFoundryPlans{status: foundryplan.Status{Plan: c.Get("starter"), State: foundryplan.Paid{}}}).GetFoundryPlan(context.Background(),
 			&foundryv1.GetFoundryPlanRequest{WorkspaceId: "ws-1"})
 		if err != nil || resp.GetPlan().GetCode() != "starter" || resp.GetPlan().GetTier() != foundryv1.FoundryTier_FOUNDRY_TIER_UNSPECIFIED {
 			t.Fatalf("GetFoundryPlan = (%+v, %v)", resp, err)
@@ -151,6 +165,18 @@ func TestFoundryPlanRPCs(t *testing.T) {
 		}
 		if plan := resp.GetPlan(); plan.GetTier() != foundryv1.FoundryTier_FOUNDRY_TIER_FREE || plan.GetCurrentPeriodEnd() != nil {
 			t.Fatalf("plan = %+v", plan)
+		}
+	})
+	// Opening a workspace reads its plan, which is what starts a trial; a
+	// change of plan begins nothing.
+	t.Run("only reading the plan begins a workspace", func(t *testing.T) {
+		plans := &stubFoundryPlans{status: held("pro")}
+		s := foundryPlanService(plans)
+		if _, err := s.CancelFoundryPro(context.Background(), &foundryv1.CancelFoundryProRequest{WorkspaceId: "ws-1"}); err != nil || plans.begun != nil {
+			t.Fatalf("CancelFoundryPro = %v, begun %v", err, plans.begun)
+		}
+		if _, err := s.GetFoundryPlan(context.Background(), &foundryv1.GetFoundryPlanRequest{WorkspaceId: "ws-1"}); err != nil || !slices.Equal(plans.begun, []string{"ws-1"}) {
+			t.Fatalf("GetFoundryPlan = %v, begun %v", err, plans.begun)
 		}
 	})
 	// Cancel and resume act on whichever plan is held and report it.

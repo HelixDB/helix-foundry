@@ -18,12 +18,14 @@ import (
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 )
 
+// GetFoundryPlan is where the workspace stands with its plan. It is read as
+// someone opens the workspace, so it starts the trial the host gives it.
 func (s *Service) GetFoundryPlan(ctx context.Context, req *foundryv1.GetFoundryPlanRequest) (*foundryv1.FoundryPlanResponse, error) {
 	plans, err := s.foundryPlans(req.GetWorkspaceId())
 	if err != nil {
 		return nil, err
 	}
-	current, err := plans.Status(ctx, req.GetWorkspaceId())
+	current, err := plans.Begin(ctx, req.GetWorkspaceId())
 	if err != nil {
 		return nil, foundryPlanError("read foundry plan", err)
 	}
@@ -192,10 +194,8 @@ var foundryTiers = map[string]foundryv1.FoundryTier{
 func foundryPlanToProto(s foundryplan.Status) *foundryv1.FoundryPlan {
 	out := &foundryv1.FoundryPlan{Tier: foundryTiers[s.Plan.Code], Code: s.Plan.Code, DisplayName: s.Plan.DisplayName,
 		Sync: syncRulesToProto(s.Plan.Sync)}
-	out.PastDue = s.PastDue
-	out.CancelAtPeriodEnd = s.CancelAtPeriodEnd
-	if s.CurrentPeriodEnd != nil {
-		out.CurrentPeriodEnd = timestamppb.New(*s.CurrentPeriodEnd)
+	if paid, ok := s.State.(foundryplan.Paid); ok {
+		out.PastDue, out.CancelAtPeriodEnd, out.CurrentPeriodEnd = paid.PastDue, paid.Cancelling, timestamppb.New(paid.End)
 	}
 	return out
 }

@@ -295,8 +295,8 @@ type Member struct {
 }
 
 // PlanReader reads the Foundry plan a workspace holds now. Optional: where
-// it is nil no plan is sold, and every workspace is on the catalog's first
-// plan (plan.Catalog.Free).
+// it is nil no plan is sold, and every workspace is plan.Included on the
+// catalog's first plan (plan.Catalog.Free).
 type PlanReader interface {
 	Status(ctx context.Context, workspaceID string) (plan.Status, error)
 }
@@ -305,6 +305,12 @@ type PlanReader interface {
 // API refuses checkout, cancel and resume.
 type Plans interface {
 	PlanReader
+	// Begin is Status as someone opens the workspace or starts work in it: a
+	// workspace the host gives a trial, which has had none, starts it here,
+	// once however many call at a time. It never answers plan.Ended on an old
+	// reading of the billing system, so a payment counts on the payer's next
+	// call. A host that gives no trials answers Status.
+	Begin(ctx context.Context, workspaceID string) (plan.Status, error)
 	// Checkout buys the plan with code; clientToken keys the charge, so a
 	// retried click is not a second purchase. Errors: plan.ErrPlanNotSold,
 	// plan.ErrNoCustomer, plan.ErrPromotionCode, plan.ErrDeclined and

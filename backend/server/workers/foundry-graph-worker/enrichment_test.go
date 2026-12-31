@@ -156,9 +156,9 @@ type proPlans bool
 
 func (p proPlans) Status(context.Context, string) (foundryplan.Status, error) {
 	if p {
-		return foundryplan.Status{Plan: &foundryplan.Plan{Code: "pro", AutumnPlanID: "foundry-pro", Rank: 1}}, nil
+		return foundryplan.Status{Plan: &foundryplan.Plan{Code: "pro", AutumnPlanID: "foundry-pro", Rank: 1}, State: foundryplan.Paid{}}, nil
 	}
-	return foundryplan.Status{Plan: &foundryplan.Plan{Code: "free"}}, nil
+	return foundryplan.Status{Plan: &foundryplan.Plan{Code: "free"}, State: foundryplan.Included{}}, nil
 }
 
 // cluesOf streams the people Clues found, with their counts.

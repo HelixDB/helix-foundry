@@ -41,7 +41,7 @@ func (s setting) GetActiveFoundryAIConfig(context.Context, string) (*model.Found
 type onPro struct{}
 
 func (onPro) Status(context.Context, string) (foundryplan.Status, error) {
-	return foundryplan.Status{Plan: &foundryplan.Plan{Code: "pro", AutumnPlanID: "foundry-pro", Rank: 1}}, nil
+	return foundryplan.Status{Plan: &foundryplan.Plan{Code: "pro", AutumnPlanID: "foundry-pro", Rank: 1}, State: foundryplan.Paid{}}, nil
 }
 
 // A draft runs on what the workspace's AI setting resolves to, its key in
@@ -118,7 +118,7 @@ func TestGeneratorOnTheResolver(t *testing.T) {
 type onFree struct{}
 
 func (onFree) Status(context.Context, string) (foundryplan.Status, error) {
-	return foundryplan.Status{Plan: &foundryplan.Plan{Code: "free"}}, nil
+	return foundryplan.Status{Plan: &foundryplan.Plan{Code: "free"}, State: foundryplan.Included{}}, nil
 }
 
 // A hosted workspace that left Pro after an owner brought a key drafts on

@@ -114,16 +114,72 @@ func (c *Catalog) ByAutumnPlan(id string) *Plan {
 	return nil
 }
 
-// Status is a workspace's Foundry plan as its billing system reports it now.
-// That system is the record, so nothing here is stored.
+// Status is where a workspace stands with its plan now.
 type Status struct {
-	// Plan is never nil: Free when nothing paid is held.
-	Plan             *Plan
-	PastDue          bool
-	CurrentPeriodEnd *time.Time
-	// CancelAtPeriodEnd means the paid plan ends at CurrentPeriodEnd unless resumed.
-	CancelAtPeriodEnd bool
+	// Plan is the plan whose rules apply, never nil. A workspace that ended
+	// keeps its last one, so work already running finishes under the rules it
+	// started with.
+	Plan  *Plan
+	State State
 }
+
+// State is one of Included, Trialing, Paid and Ended, never nil.
+type State interface{ state() }
+
+// Included is a workspace on the catalog's first plan, which nobody buys:
+// every workspace of a deployment that sells none.
+type Included struct {
+	// Trial is a trial that hasn't started; nil when none is scheduled.
+	Trial *Trialing
+}
+
+// Trialing is a workspace trying a sold plan without paying for it, until End.
+type Trialing struct{ Start, End time.Time }
+
+// Paid is a workspace paying for its plan. Start and End are its billing
+// period's.
+type Paid struct {
+	Start, End time.Time
+	// PastDue is a plan that goes on with an unpaid invoice.
+	PastDue bool
+	// Cancelling is a plan that ends at End unless it is resumed.
+	Cancelling bool
+}
+
+// Ended is a workspace that may start no new work: what it holds stays
+// readable, and buying a plan starts it again. Start and End are its last
+// period's, equal for a trial that was refused.
+type Ended struct {
+	Start, End time.Time
+	Why        EndedWhy
+}
+
+func (Included) state() {}
+func (Trialing) state() {}
+func (Paid) state()     {}
+func (Ended) state()    {}
+
+// EndedWhy is one of TrialOver, PaidOver, PersonHadTrial and CompanyHadTrial,
+// never nil.
+type EndedWhy interface{ endedWhy() }
+
+// TrialOver is a trial that ran out.
+type TrialOver struct{}
+
+// PaidOver is a paid plan that ran out.
+type PaidOver struct{}
+
+// PersonHadTrial is a workspace given no trial: its owner had one elsewhere.
+type PersonHadTrial struct{}
+
+// CompanyHadTrial is a workspace given no trial: someone else at its owner's
+// company, whose email domain this is, had one.
+type CompanyHadTrial struct{ Domain string }
+
+func (TrialOver) endedWhy()       {}
+func (PaidOver) endedWhy()        {}
+func (PersonHadTrial) endedWhy()  {}
+func (CompanyHadTrial) endedWhy() {}
 
 // CheckoutResult carries a Stripe page the customer must finish, or the plan
 // after Autumn charged a card on file. That plan can still read Free for a
