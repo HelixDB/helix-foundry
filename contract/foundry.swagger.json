@@ -4168,7 +4168,7 @@
           },
           {
             "name": "ids",
-            "description": "Only these documents, uploads or a connector's, deleted or not, in this\norder, on one page: at most 100, with no set_id or page_token\n(INVALID_ARGUMENT otherwise). An id the workspace has no document for\nis left out.",
+            "description": "Only these documents, uploads or a connector's, deleted or not, in this\norder, on one page: at most 100, with no set_id, page_token or page_size\n(INVALID_ARGUMENT otherwise). An id the workspace has no document for\nis left out.",
             "in": "query",
             "required": false,
             "type": "array",
@@ -4176,6 +4176,14 @@
               "type": "string"
             },
             "collectionFormat": "multi"
+          },
+          {
+            "name": "pageSize",
+            "description": "Documents a page: 50 when unset, at most 200 (INVALID_ARGUMENT\notherwise).",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
           }
         ],
         "tags": [
@@ -5070,6 +5078,14 @@
             "in": "query",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "pageSize",
+            "description": "Documents a page: 50 when unset, at most 200 (INVALID_ARGUMENT\notherwise).",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
           }
         ],
         "tags": [

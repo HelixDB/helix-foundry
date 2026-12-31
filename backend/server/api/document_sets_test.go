@@ -475,6 +475,7 @@ func TestFoundryDocumentSetRPCs(t *testing.T) {
 			"101 ids":        {Ids: append(hundred, "doc-1")},
 			"ids and a set":  {Ids: []string{"doc-1"}, SetId: "set-general"},
 			"ids and a page": {Ids: []string{"doc-1"}, PageToken: "p"},
+			"ids and a size": {Ids: []string{"doc-1"}, PageSize: 50},
 		} {
 			if _, err := read(req); status.Code(err) != codes.InvalidArgument {
 				t.Errorf("%s: %v, want InvalidArgument", name, err)

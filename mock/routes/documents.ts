@@ -181,6 +181,8 @@ export const MAX_BYTES: Record<ReadKind, number> = {
   },
   MAX_DOCUMENTS = 200;
 const PAGE = 50,
+  // The most `pageSize` asks for.
+  MAX_PAGE = 200,
   // The most documents `ids` names.
   MAX_IDS = 100,
   UPLOAD_TTL_MS = 15 * 60_000;
@@ -1523,19 +1525,29 @@ const STATUSES: readonly OntologyDocumentStatus[] = [
   "out_of_scope",
 ];
 
-/** A page of a newest-first list, by `createdAt` (see `listed`). */
+/**
+ * A page of a newest-first list, by `createdAt` (see `listed`): `pageSize`
+ * documents after `pageToken`, 50 when unset, or the WFE's refusal of a size.
+ */
 function page<T extends { createdAt: string; id: string }>(
   all: T[],
-  token: string | null,
+  query: URLSearchParams,
 ) {
+  const size = Number(query.get("pageSize") || 0);
+  if (!Number.isInteger(size) || size < 0 || size > MAX_PAGE)
+    return fail(
+      "INVALID_ARGUMENT",
+      `page_size is 1 to ${MAX_PAGE}, or 0 for ${PAGE}`,
+    );
   const sorted = [...all].sort(
     (a, b) =>
       b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
   );
-  const from = Number(token || 0) || 0;
+  const from = Number(query.get("pageToken") || 0) || 0,
+    to = from + (size || PAGE);
   return {
-    items: sorted.slice(from, from + PAGE),
-    nextPageToken: from + PAGE < sorted.length ? String(from + PAGE) : "",
+    items: sorted.slice(from, to),
+    nextPageToken: to < sorted.length ? String(to) : "",
   };
 }
 
@@ -1726,7 +1738,6 @@ export const documentRoutes: MockRoute[] = [
       if (isReply(m)) return m;
       advanceSyncs(m.workspaceId);
       const setId = req.query.get("setId") || "",
-        token = req.query.get("pageToken"),
         ids = req.query.getAll("ids");
       if (req.grantee && !ids.length)
         return fail(
@@ -1743,10 +1754,10 @@ export const documentRoutes: MockRoute[] = [
             "INVALID_ARGUMENT",
             `ids may name at most ${MAX_IDS} documents`,
           );
-        if (setId || token)
+        if (setId || req.query.get("pageToken") || req.query.get("pageSize"))
           return fail(
             "INVALID_ARGUMENT",
-            "ids takes no set_id or page_token: it lists those documents only",
+            "ids takes no set_id, page_token or page_size: it lists those documents only",
           );
         return ok({
           documents: [...new Set(ids)].flatMap((id) => {
@@ -1764,7 +1775,7 @@ export const documentRoutes: MockRoute[] = [
         } satisfies ListDocumentsResponse);
       }
       // Without a set: the workspace's uploads.
-      const { items, nextPageToken } = page(
+      const listing = page(
         [...documents.values()]
           .filter(
             (d) =>
@@ -1773,11 +1784,12 @@ export const documentRoutes: MockRoute[] = [
               (setId ? d.setId === setId : !d.source),
           )
           .map((d) => ({ d, id: d.id, createdAt: listed(d) })),
-        token,
+        req.query,
       );
+      if ("status" in listing) return listing;
       return ok({
-        documents: items.map((r) => toDocument(r.d)),
-        nextPageToken,
+        documents: listing.items.map((r) => toDocument(r.d)),
+        nextPageToken: listing.nextPageToken,
       } satisfies ListDocumentsResponse);
     },
   },
@@ -1976,13 +1988,14 @@ export const documentRoutes: MockRoute[] = [
               : x?.status === status);
         return keep ? [{ d, x }] : [];
       });
-      const { items, nextPageToken } = page(
+      const listing = page(
         read.map((r) => ({ ...r, id: r.d.id, createdAt: listed(r.d) })),
-        req.query.get("pageToken"),
+        req.query,
       );
+      if ("status" in listing) return listing;
       return ok({
-        documents: items.map((r) => toDocument(r.d, r.x)),
-        nextPageToken,
+        documents: listing.items.map((r) => toDocument(r.d, r.x)),
+        nextPageToken: listing.nextPageToken,
       } satisfies ListDocumentsResponse);
     },
   },

@@ -4248,16 +4248,17 @@ export type DocumentReadsResponse = {
  * GET .../documents, one of three lists: the workspace's uploads (no query),
  * one set's documents (`setId`, uploads or a connector's), or these documents
  * (`ids`). Each is newest first (a connector's document by its `source.at`),
- * without deleted documents, 50 a page (`pageToken`), but `ids`: at most 100,
- * repeated (`ids=a&ids=b`), of either origin, deleted included, in the order
- * asked, on one page, with no `setId` or `pageToken` (INVALID_ARGUMENT
- * otherwise). An id the workspace has no document for is left out.
+ * without deleted documents, 50 a page (`pageToken`; `pageSize` asks for up to
+ * 200), but `ids`: at most 100, repeated (`ids=a&ids=b`), of either origin,
+ * deleted included, in the order asked, on one page, with no `setId`,
+ * `pageToken` or `pageSize` (INVALID_ARGUMENT otherwise). An id the workspace
+ * has no document for is left out.
  */
 export type ListDocumentsQuery =
-  | { setId?: string; pageToken?: string }
+  | { setId?: string; pageToken?: string; pageSize?: string }
   | { ids: readonly string[] };
 
-/** helixwfev1ListFoundryDocumentsResponse: newest first, 50 a page. */
+/** helixwfev1ListFoundryDocumentsResponse: newest first, a page of them. */
 export type ListDocumentsResponse = {
   documents?: FoundryDocument[];
   nextPageToken?: string;

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -64,6 +65,8 @@ type foundryStore struct {
 	resumeErr error
 	// listErr fails every list, as a database outage does.
 	listErr error
+	// documentPages are the page sizes the documents lists were read with.
+	documentPages []int
 	// tokenMisses is how many client token lookups miss, as a request racing
 	// the same token's commit does.
 	tokenMisses int
@@ -420,7 +423,8 @@ func (s *foundryStore) GetFoundryDocument(_ context.Context, workspaceID, id str
 	return s.findDocument(func(d *foundrymodel.FoundryDocument) bool { return d.ID == id && d.WorkspaceID == workspaceID })
 }
 
-func (s *foundryStore) ListFoundryDocuments(_ context.Context, workspaceID, setID, pageToken string, _ int) ([]*foundrymodel.FoundryDocument, string, error) {
+func (s *foundryStore) ListFoundryDocuments(_ context.Context, workspaceID, setID, pageToken string, limit int) ([]*foundrymodel.FoundryDocument, string, error) {
+	s.documentPages = append(s.documentPages, limit)
 	if err := s.listPage(pageToken); err != nil {
 		return nil, "", err
 	}
@@ -451,7 +455,8 @@ func (s *foundryStore) ListFoundryDocumentsByID(_ context.Context, workspaceID s
 // ListFoundryOntologyDocuments keeps the provider's rule: the load's
 // members and the scope's uploaded documents; filters are the MySQL tests'.
 func (s *foundryStore) ListFoundryOntologyDocuments(_ context.Context, workspaceID, loadID string, scope []string, _ *[]string, _ foundrymodel.FoundryDocumentFilter,
-	pageToken string, _ int) ([]*foundrymodel.FoundryDocument, string, error) {
+	pageToken string, limit int) ([]*foundrymodel.FoundryDocument, string, error) {
+	s.documentPages = append(s.documentPages, limit)
 	if err := s.listPage(pageToken); err != nil {
 		return nil, "", err
 	}
@@ -1311,6 +1316,41 @@ func TestFoundryListErrors(t *testing.T) {
 			store.listErr = errors.New("connection refused")
 			if err := list(s, ""); status.Code(err) != codes.Internal {
 				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
+// A page of documents holds 50 unless the request asks for up to 200, and any
+// other size is the caller's to fix, before the database is read.
+func TestFoundryDocumentPageSize(t *testing.T) {
+	ctx := context.Background()
+	for name, list := range map[string]func(s *Service, size int32) error{
+		"documents": func(s *Service, size int32) error {
+			_, err := s.ListFoundryDocuments(ctx, &foundryv1.ListFoundryDocumentsRequest{WorkspaceId: "ws-1", PageSize: size})
+			return err
+		},
+		"an ontology's documents": func(s *Service, size int32) error {
+			_, err := s.ListFoundryOntologyDocuments(ctx, &foundryv1.ListFoundryOntologyDocumentsRequest{
+				WorkspaceId: "ws-1", OntologyId: "ont-1", PageSize: size,
+			})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, store, _ := foundryService(t)
+			for _, size := range []int32{0, 1, 200} {
+				if err := list(s, size); err != nil {
+					t.Fatalf("page_size %d: %v", size, err)
+				}
+			}
+			for _, size := range []int32{-1, 201, math.MaxInt32, math.MinInt32} {
+				if err := list(s, size); status.Code(err) != codes.InvalidArgument {
+					t.Errorf("page_size %d: %v, want InvalidArgument", size, err)
+				}
+			}
+			if want := []int{50, 1, 200}; !slices.Equal(store.documentPages, want) {
+				t.Errorf("pages read = %v, want %v", store.documentPages, want)
 			}
 		})
 	}
