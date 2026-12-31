@@ -1,3 +1,4 @@
+import "../documents/documents.css";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -324,7 +325,7 @@ function Entity({
   });
   // Through grants the WFE reads the load; else the user's own database.
   const tenant = shared ? o : ontology.tenantId || "";
-  const selection = useLoadSelection(),
+  const selection = useLoadSelection({ ahead: true }),
     { link } = selection,
     scope = selection.scope ?? { id: "" };
   const { naming, ready } = useNaming(selection.versionId);

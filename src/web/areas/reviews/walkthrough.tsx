@@ -1119,7 +1119,11 @@ export function ReviewWalkthrough({
           label: "Decide",
           count: counted ? q.open! : undecided(w.order, w.outcomes),
         },
-    { value: "fyi", label: "FYI", count: fyiKeys.length },
+    {
+      value: "fyi",
+      label: "FYI",
+      count: q.fyiPending ? undefined : fyiKeys.length,
+    },
     { value: "covered", label: "Covered", count: covered.length },
   ];
 
@@ -1227,7 +1231,7 @@ export function ReviewWalkthrough({
           <span className="rv-meter-left" style={{ flexGrow: p.left }} />
         </div>
       </div>
-      {!synced ? (
+      {!synced || (lane === "fyi" && q.fyiPending) ? (
         <SkeletonText lines={6} />
       ) : lane === "fyi" ? (
         <>

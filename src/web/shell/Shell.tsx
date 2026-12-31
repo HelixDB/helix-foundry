@@ -88,7 +88,6 @@ import {
   type AreaKey,
 } from "../areas/workspace/roles-model";
 import { useRoutePending } from "./route-pending";
-import { preloadAreasWhenIdle } from "../area-loaders";
 
 // Founder (areas/agent): in this build (next.config.ts), its dock
 // loaded once opened.
@@ -538,7 +537,6 @@ export function Shell({
   // it leaves at once and, past 300ms, runs a line along the top.
   const routePending = useRoutePending() || switching,
     slowRoute = useDelayedFlag(routePending, 300, 400);
-  useEffect(() => preloadAreasWhenIdle(), []);
   // The open section's panel, if it has one and it shows on this path. It
   // is the section's sidebar, beside the rail; the Explorer's [
   // (useShell().togglePanel) hides and shows it for the visit, so another

@@ -5,6 +5,7 @@ import {
   test as base,
   type Locator,
   type Page,
+  type Request,
 } from "@playwright/test";
 import { e2ePorts } from "../../../mock/env";
 import type { FoundryLoadSource } from "../../../src/shared/wfe";
@@ -166,6 +167,8 @@ export const mock = {
     // How many customers only Stripe's invoices table states, in a load
     // written from now on: Customer then has two sources.
     invoiceOnlyCustomers?: number;
+    // How many rows each load read alone says its tables left out.
+    rowsLeftOut?: number;
     readsBusy?: number;
     // A load's reads with rules: parts that fail in entity reads, by pred
     // ("derived:x", or "violations") and code (budget, hub or invalid).
@@ -1031,4 +1034,10 @@ export async function uploadNaming(page: Page, name: string, n: number) {
       ),
     ),
   );
+}
+
+/** A database read's `query_name` (POST /v1/databases:query-read, whose query is base64). */
+export function readName(request: Request): string {
+  const { queryJson } = request.postDataJSON() as { queryJson: string };
+  return JSON.parse(Buffer.from(queryJson, "base64").toString()).query_name;
 }

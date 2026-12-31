@@ -319,13 +319,25 @@ func (s *foundryStore) ResumeFoundryOntologyDrain(ctx context.Context, workspace
 	return nil
 }
 
-func (s *foundryStore) GetLatestFoundryGraphJob(_ context.Context, ontologyID string, kind foundrymodel.FoundryGraphJobKind) (*foundrymodel.FoundryGraphJob, error) {
-	for i := len(s.jobs) - 1; i >= 0; i-- {
-		if s.jobs[i].OntologyID == ontologyID && s.jobs[i].Kind == kind {
-			return s.jobs[i], nil
+func (s *foundryStore) ListLatestFoundryGraphJobs(_ context.Context, ontologyIDs []string, kind foundrymodel.FoundryGraphJobKind) (
+	map[string]*foundrymodel.FoundryGraphJob, error) {
+	out := map[string]*foundrymodel.FoundryGraphJob{}
+	for _, j := range s.jobs { // oldest first
+		if slices.Contains(ontologyIDs, j.OntologyID) && j.Kind == kind {
+			out[j.OntologyID] = j
 		}
 	}
-	return nil, foundrystore.ErrNotFound
+	return out, nil
+}
+
+func (s *foundryStore) ListActiveFoundryGraphJobs(ctx context.Context, ontologyIDs []string) (map[string]*foundrymodel.FoundryGraphJob, error) {
+	out := map[string]*foundrymodel.FoundryGraphJob{}
+	for _, id := range ontologyIDs {
+		if j, err := s.GetActiveFoundryGraphJob(ctx, id); err == nil {
+			out[id] = j
+		}
+	}
+	return out, nil
 }
 
 func (s *foundryStore) GetActiveFoundryGraphJob(_ context.Context, ontologyID string) (*foundrymodel.FoundryGraphJob, error) {
@@ -348,14 +360,14 @@ func (s *foundryStore) CountFoundryDocuments(_ context.Context, workspaceID stri
 	return n, nil
 }
 
-func (s *foundryStore) CountFoundryDocumentsInSets(_ context.Context, workspaceID string, setIDs []string) (int, error) {
-	n := 0
+func (s *foundryStore) CountFoundryDocumentsBySet(_ context.Context, workspaceID string, setIDs []string) (map[string]int, error) {
+	out := map[string]int{}
 	for _, d := range s.documents {
 		if d.WorkspaceID == workspaceID && d.Status == foundrymodel.FoundryDocumentUploaded && slices.Contains(setIDs, d.SetID) {
-			n++
+			out[d.SetID]++
 		}
 	}
-	return n, nil
+	return out, nil
 }
 
 // CreateFoundryDocument keeps the provider's rules, its lock aside: the
@@ -549,6 +561,17 @@ func (s *foundryStore) GetFoundryLoad(_ context.Context, ontologyID, id string) 
 		}
 	}
 	return nil, foundrystore.ErrNotFound
+}
+
+func (s *foundryStore) ListFoundryLoadsByID(_ context.Context, ids []string) (map[string]*foundrymodel.FoundryLoad, error) {
+	out := map[string]*foundrymodel.FoundryLoad{}
+	for _, l := range s.loads {
+		if slices.Contains(ids, l.ID) {
+			copied := *l
+			out[l.ID] = &copied
+		}
+	}
+	return out, nil
 }
 
 func (s *foundryStore) ListFoundryLoads(_ context.Context, ontologyID string) ([]*foundrymodel.FoundryLoad, error) {
@@ -836,9 +859,9 @@ func (s *lateLoadTokenStore) GetFoundryGraphJobByClientToken(ctx context.Context
 	return s.foundryStore.GetFoundryGraphJobByClientToken(ctx, ontologyID, token)
 }
 
-func (s *foundryStore) GetFoundryGraphJob(_ context.Context, ontologyID, id string) (*foundrymodel.FoundryGraphJob, error) {
-	for _, j := range s.jobs {
-		if j.ID == id && j.OntologyID == ontologyID {
+func (s *foundryStore) GetFoundryLoadJob(_ context.Context, ontologyID, loadID string) (*foundrymodel.FoundryGraphJob, error) {
+	for _, j := range slices.Backward(s.jobs) {
+		if j.LoadID == loadID && j.Kind == foundrymodel.FoundryGraphJobLoad && j.OntologyID == ontologyID {
 			return j, nil
 		}
 	}
@@ -927,6 +950,16 @@ func (d foundryDatabases) Get(_ context.Context, tenantID string) (ports.Databas
 		return ports.Database{}, foundrystore.ErrNotFound
 	}
 	return database, nil
+}
+
+func (d foundryDatabases) List(_ context.Context, tenantIDs []string) (map[string]ports.Database, error) {
+	out := map[string]ports.Database{}
+	for _, id := range tenantIDs {
+		if database, ok := d.store.databases[id]; ok {
+			out[id] = database
+		}
+	}
+	return out, nil
 }
 
 // Live refuses a database that is gone, deleted, or of a deleted project.
@@ -2292,6 +2325,62 @@ func TestFoundryLoadRPCs(t *testing.T) {
 		store.load(loadID).IngestViolations = nil
 		if got, _ := s.GetFoundryLoad(ctx, &foundryv1.GetFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: loadID}); got.GetLoad().IngestViolations != nil {
 			t.Fatalf("an uncounted load shows %d violations", got.GetLoad().GetIngestViolations())
+		}
+	})
+
+	// The rows a load left out are its newest load job's to say, however many
+	// jobs of other kinds came after it, and only GetFoundryLoad reads them.
+	t.Run("says which rows it left out", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		store.versions = append(store.versions, draft("done"))
+		first, err := load(s, "v-done", "load-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		loadID := first.GetLoad().GetId()
+		reader := asActor(ports.Actor{Source: ports.SourceUser, UserID: "user-1", WorkspaceID: "ws-1", QueryRead: ports.AllProjects()})
+		get := func(ctx context.Context) *foundryv1.FoundryLoad {
+			t.Helper()
+			got, err := s.GetFoundryLoad(ctx, &foundryv1.GetFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: loadID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got.GetLoad()
+		}
+		if left := get(reader).GetRowsLeftOut(); left != nil {
+			t.Fatalf("a load still being written left out %v", left)
+		}
+		job := store.jobs[slices.IndexFunc(store.jobs, func(j *foundrymodel.FoundryGraphJob) bool { return j.ID == loadID })]
+		job.Report = json.RawMessage(`{"ingest":{"status":"done","report":{"mappings":[` +
+			`{"mapping":"orders","create":{"row_errors":{"count":0,"examples":[]}},"resolve":{"row_errors":{"count":0,"examples":[]}}},` +
+			`{"mapping":"surveys","create":{"row_errors":{"count":2,"examples":["row 4: the same key"]}},"resolve":{"row_errors":{"count":0,"examples":[]}}}]}}}`)
+		ended(store, loadID, foundrymodel.FoundryLoadReady, true)
+		store.jobs = append(store.jobs, &foundrymodel.FoundryGraphJob{ID: "x-1", LoadID: loadID, OntologyID: "ont-1", Kind: foundrymodel.FoundryGraphJobApply,
+			Status: foundrymodel.FoundryGraphJobSucceeded, Report: json.RawMessage(`{"ingest":{"status":"done","report":{"mappings":[]}}}`)})
+		want := &foundryv1.FoundryLoadRowsLeftOut{Count: 2, Mappings: []*foundryv1.FoundryMappingRowsLeftOut{
+			{Mapping: "surveys", Count: 2, Examples: []string{"row 4: the same key"}},
+		}}
+		if left := get(reader).GetRowsLeftOut(); !proto.Equal(left, want) {
+			t.Fatalf("left out %v, want %v", left, want)
+		}
+		// A reason quotes a row: a member who can't query the database reads
+		// the counts alone.
+		want.Mappings[0].Examples = nil
+		blind := asActor(ports.Actor{Source: ports.SourceUser, UserID: "user-2", WorkspaceID: "ws-1"})
+		if left := get(blind).GetRowsLeftOut(); !proto.Equal(left, want) {
+			t.Fatalf("a member who can't query the database is told %v, want %v", left, want)
+		}
+		list, err := s.ListFoundryLoads(ctx, &foundryv1.ListFoundryLoadsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil || list.GetLoads()[0].GetRowsLeftOut() != nil {
+			t.Fatalf("a listed load = (%v, %v)", list.GetLoads(), err)
+		}
+		// Its first job failed before its tables were in: the job that
+		// continued the load wrote them, and says what they left out.
+		continued := *job
+		continued.ID, job.Report = "load-job-2", json.RawMessage(`{"continuable":true}`)
+		store.jobs = append(store.jobs, &continued)
+		if left := get(blind).GetRowsLeftOut(); !proto.Equal(left, want) {
+			t.Fatalf("a continued load left out %v, want %v", left, want)
 		}
 	})
 

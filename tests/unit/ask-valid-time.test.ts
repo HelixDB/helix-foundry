@@ -145,12 +145,12 @@ describe("valid-time citations", () => {
 
   describe("in any time zone", () => {
     const zone = process.env.TZ;
-    // A day of this year shows without its year, and at a year's end the two
-    // zones are in different ones.
+    // A date of this year leaves the year out, and on New Year's Eve it is
+    // already another year in the east.
     beforeEach(() => {
       vi.useFakeTimers({
         toFake: ["Date"],
-        now: new Date("2026-10-15T12:00:00Z"),
+        now: new Date("2026-10-04T12:00:00Z"),
       });
     });
     afterEach(() => {

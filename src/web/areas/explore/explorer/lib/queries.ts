@@ -1865,15 +1865,29 @@ export interface RingSide {
 /**
  * One ring around `nodes`: for each node, each of its links and directions
  * a literal limit of edges with the nodes at their other end. The per-link
- * limits spread a node's neighbors over its links; each read costs time in
- * the node's edges of that label, so the planner leaves large nodes out.
+ * limits spread a node's neighbors over its links; each read looks up the
+ * node's edges to each neighbor over that label before its limit applies,
+ * so the planner leaves large nodes out. `drawn` are nodes on the canvas
+ * read again with the shape's properties for their type (the first dots
+ * hold only what names them).
  */
 export function buildRingRequest(opts: {
   nodes: readonly { dbId: number; sides: readonly RingSide[] }[];
   shape: NodeFetchShape;
+  drawn?: readonly { dbId: number; label: string }[];
 }): DynamicQueryRequest {
   const params: Params = {};
-  const entries: Entry[] = [];
+  const byLabel = new Map<string, number[]>();
+  for (const { dbId, label } of opts.drawn ?? [])
+    if (toDbId(dbId) !== null)
+      byLabel.set(label, [...(byLabel.get(label) ?? []), dbId]);
+  const entries: Entry[] = [...byLabel].map(([label, ids], i) => ({
+    name: `drawn_${i}`,
+    root: project(
+      { nodes: { reference: { ids } } },
+      keysForLabel(opts.shape, label),
+    ),
+  }));
   opts.nodes.forEach((node, i) => {
     if (toDbId(node.dbId) === null) return;
     const center: Ast = { nodes: { reference: { ids: [node.dbId] } } };
@@ -1922,8 +1936,16 @@ export function parseRing(body: unknown, shape: NodeFetchShape): GraphData {
     Object.keys(data)
       .filter((key) => /^ring_\d+_\d+_/.test(key) && key.endsWith(suffix))
       .flatMap((key) => rowsOf(data[key]));
+  const drawn = toGraphNodes(numberedRows(data, "drawn").flat(), shape, {
+      scoped: true,
+    }),
+    known = new Set(drawn.map((n) => n.id));
   return {
-    nodes: toGraphNodes(pick("_nodes"), shape),
+    // One read again by its type and met on the ring keeps the first, fuller row.
+    nodes: [
+      ...drawn,
+      ...toGraphNodes(pick("_nodes"), shape).filter((n) => !known.has(n.id)),
+    ],
     edges: toGraphEdges(pick("_edges")),
   };
 }

@@ -222,6 +222,37 @@ describe("the /papi BFF", () => {
     expect(post.res.status).toBe(405);
   });
 
+  it("gives the cookie's own CSRF token again, with the time it has left", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const held = createCsrfToken(secret, "sid-1", now - 1000);
+    const { res } = await call("/csrf", { csrf: held });
+    const { token, expiresInSeconds } = await res.json();
+    expect(token).toBe(held);
+    expect(expiresInSeconds).toBeGreaterThan(2590);
+    expect(expiresInSeconds).toBeLessThanOrEqual(2600);
+    // The cookie holds it already: another tab's stays as good.
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("makes another CSRF token once the cookie's is no use", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    for (const [why, held] of [
+      ["another session's", createCsrfToken(secret, "sid-2")],
+      ["another secret's", createCsrfToken("y".repeat(32), "sid-1")],
+      ["run out", createCsrfToken(secret, "sid-1", now - 3600)],
+      ["due for renewal", createCsrfToken(secret, "sid-1", now - 3540)],
+      ["no token", "v1.junk"],
+    ] as const) {
+      const { res } = await call("/csrf", { csrf: held });
+      const { token, expiresInSeconds } = await res.json();
+      expect(token, why).not.toBe(held);
+      expect(verifyCsrfToken(token, secret, "sid-1"), why).toBe(true);
+      expect(expiresInSeconds, why).toBe(3600);
+      expect(res.headers.get("set-cookie"), why).toContain(token);
+    }
+  });
+
   it("refuses to issue a CSRF token without a session", async () => {
     const { res } = await call(
       "/csrf",
@@ -372,6 +403,31 @@ describe("the /papi BFF", () => {
     expect(res.status).toBe(504);
     expect((await res.json()).code).toBe("UPSTREAM_TIMEOUT");
     expect(hung).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends a graph read at the WFE once its browser has gone, and nothing else", async () => {
+    const upstreamSignal = async (path: string) => {
+      const gone = new AbortController();
+      const { upstream } = await call(path, {
+        method: "POST",
+        body: "{}",
+        signal: gone.signal,
+      });
+      const { signal } = upstream.mock.calls[0]![1]!;
+      expect(signal!.aborted).toBe(false);
+      gone.abort();
+      return signal!.aborted;
+    };
+    const load = "/v1/workspaces/ws_1/foundry/ontologies/ont_1/loads/load_1";
+    expect(await upstreamSignal(`${load}:read`)).toBe(true);
+    expect(await upstreamSignal("/v1/databases:query-read")).toBe(true);
+    // A write may be half done, and a scan's deep read is paid for.
+    expect(await upstreamSignal(`${load}:cancel`)).toBe(false);
+    expect(
+      await upstreamSignal(
+        "/v1/workspaces/ws_1/foundry/documents/doc_1:deep-read",
+      ),
+    ).toBe(false);
   });
 
   it("answers its own error when the retry after a refresh fails", async () => {

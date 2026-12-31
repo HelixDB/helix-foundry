@@ -279,6 +279,12 @@ test("says when Slack held back events, days may miss messages, and the app was 
   await expect(
     page.getByRole("button", { name: "Add to Slack" }),
   ).toBeVisible();
+  // Its connection and the form say so at once, without a reload.
+  await expect(page.getByRole("main")).toContainText("Removed from Slack");
+  await page.getByRole("link", { name: "Connect Slack" }).click();
+  await expect(
+    addData(page).getByRole("button", { name: "Add Helix Foundry to Slack" }),
+  ).toBeVisible();
   await page.goto(`/data/connections/${id}`);
   const gone = page.getByRole("alert").filter({
     hasText: "Its data is frozen as of its last sync",
@@ -293,11 +299,10 @@ test("says when Slack held back events, days may miss messages, and the app was 
 
   // Its next sync fails for good, which pauses it; the fix is still adding
   // the app again, so the page offers no edit or Sync now for it.
-  await postToWfe(
-    page,
-    `/v1/workspaces/ws_acme/foundry/connectors/${id}:sync`,
-    {},
-  );
+  // The one it had as it was connected may still be running.
+  await expect(() =>
+    postToWfe(page, `/v1/workspaces/ws_acme/foundry/connectors/${id}:sync`, {}),
+  ).toPass({ timeout: 15_000 });
   await expect
     .poll(
       async () =>

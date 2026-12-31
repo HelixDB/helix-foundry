@@ -674,7 +674,7 @@ func TestTripleWhaleFullHistoryBudget(t *testing.T) {
 
 func TestTripleWhaleFinanceReports(t *testing.T) {
 	const day = "2026-01-31"
-	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"refund_money":"12.50","products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":["1",1.5,null]}`
+	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"refund_money":"12.50","products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":["1",1.5,null],"products_product_name_quantity_sold":[2,"1"],"products_single_product_cost":["12.50",3]}`
 	const bid = `{"day":"2026-01-31","spend_channel":"search","spend_account":"a","bid_adset":"s","bid_ad":"x","ad_bid":"15","adset_bid":null}`
 	for _, variant := range []string{"default", "enabled", "bad discount", "object discount", "bad refund", "no refund", "refused refund", "missing bids", "invalid bid", "absent bid", "no bid",
 		"no account in bid", "no channel in bid", "null ad set in bid", "colliding bid", "hidden bid", "hidden ad set bid", "padded bid", "padded ad set bid", "empty account"} {
@@ -808,6 +808,18 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 				if actual, exists := costs.whaleRows[0]["refund_money"]; !exists || actual != want {
 					t.Fatalf("refund_money = %v (present %v), want %v", actual, exists, want)
 				}
+				want = json.Number("28")
+				if variant == "refused refund" {
+					want = nil
+				}
+				if actual, exists := costs.whaleRows[0]["cost_of_goods"]; !exists || actual != want {
+					t.Fatalf("cost_of_goods = %v (present %v), want %v", actual, exists, want)
+				}
+				for _, field := range tripleWhaleItemFields {
+					if _, stored := costs.whaleRows[0]["products_"+field]; stored {
+						t.Fatalf("an order's items are stored: %v", costs.whaleRows[0])
+					}
+				}
 			}
 			if strings.HasSuffix(variant, " bid") || variant == "missing bids" {
 				if bids.why == nil || len(bids.whaleRows) != 0 {
@@ -824,7 +836,7 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 // a table may hold, fails order_costs alone.
 func TestTripleWhaleOrderCostsRefused(t *testing.T) {
 	cost := func(day, order string) string {
-		return fmt.Sprintf(`{"day":%q,"order_id":%q,"discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":0,"handling_fees":0,"refund_money":null,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1]}`, day, order)
+		return fmt.Sprintf(`{"day":%q,"order_id":%q,"discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":0,"handling_fees":0,"refund_money":null,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1],"products_product_name_quantity_sold":[1],"products_single_product_cost":[4]}`, day, order)
 	}
 	for _, tc := range []struct {
 		name, second string
@@ -855,10 +867,87 @@ func TestTripleWhaleOrderCostsRefused(t *testing.T) {
 	}
 }
 
+// An order costs what its items do, or nothing is known of it; items that
+// can't be read cost neither the order its other columns nor another order.
+func TestTripleWhaleGoodsCost(t *testing.T) {
+	const day = "2026-01-31"
+	number := func(n string) any { return json.Number(n) }
+	for _, tc := range []struct {
+		name, quantities, costs string
+		want                    any
+	}{
+		{"one item", "[1]", "[9.99]", number("9.99")},
+		{"several, as text or numbers", `[2,"1"]`, `["12.50",3]`, number("28")},
+		{"cents add up exactly", "[3,1]", "[0.1,0.2]", number("0.5")},
+		{"free items", "[2]", "[0]", number("0")},
+		{"an item without a cost", "[1,1]", "[5,null]", nil},
+		{"an item without a quantity", "[null,1]", "[5,6]", nil},
+		{"no items", "[]", "[]", nil},
+		{"an item short", "[1,1]", "[5]", nil},
+		{"no list", "[1]", "5", nil},
+		{"not a number", "[1]", `["free"]`, nil},
+		{"past what a number holds", "[1e308]", "[1e308]", nil},
+		{"past what a number holds once rounded", "[1]", "[1e303]", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const whole = `{"day":"2026-01-31","order_id":"o1","discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":2,"handling_fees":0,"refund_money":3,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1],"products_product_name_quantity_sold":[1],"products_single_product_cost":[7]}`
+			f := &fakeWhale{rows: map[string][]string{"order_costs": {whole, fmt.Sprintf(`{"day":%q,"order_id":"o2","discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":2,"handling_fees":0,"refund_money":3,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1],"products_product_name_quantity_sold":%s,"products_single_product_cost":%s}`, day, tc.quantities, tc.costs)}}}
+			src := whaleSource(day)
+			src.Settings = append(src.Settings[:len(src.Settings)-1], `,"order_costs":true}`...)
+			var costs failedWhaleRows
+			if err := f.kind(t).read(context.Background(), src, time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0,
+				map[string]RowWriter{"order_costs": &costs}); err != nil {
+				t.Fatal(err)
+			}
+			if costs.why != nil || len(costs.whaleRows) != 2 {
+				t.Fatalf("not published: %+v", costs)
+			}
+			row := costs.whaleRows[1]
+			if got, exists := row["cost_of_goods"]; !exists || got != tc.want {
+				t.Fatalf("cost_of_goods = %v (present %v), want %v", got, exists, tc.want)
+			}
+			if row["refund_money"] != json.Number("3") || row["fees"] != json.Number("2") {
+				t.Fatalf("the other columns changed: %v", row)
+			}
+			if costs.whaleRows[0]["cost_of_goods"] != json.Number("7") {
+				t.Fatalf("another order's cost changed: %v", costs.whaleRows[0])
+			}
+		})
+	}
+}
+
+// Triple Whale refusing the items costs an order_costs only its goods cost.
+func TestTripleWhaleOrderCostsWithoutGoods(t *testing.T) {
+	const day = "2026-01-31"
+	f := &fakeWhale{rows: map[string][]string{"order_costs": {`{"day":"2026-01-31","order_id":"o1","discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":2,"handling_fees":0,"refund_money":3,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1]}`}}}
+	refused := 0
+	f.before = func(w http.ResponseWriter, r whaleRequest) bool {
+		if !strings.Contains(r.Query, "single_product_cost") {
+			return false
+		}
+		refused++
+		w.WriteHeader(http.StatusBadRequest)
+		return true
+	}
+	src := whaleSource(day)
+	src.Settings = append(src.Settings[:len(src.Settings)-1], `,"order_costs":true}`...)
+	var costs failedWhaleRows
+	if err := f.kind(t).read(context.Background(), src, time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0,
+		map[string]RowWriter{"order_costs": &costs}); err != nil {
+		t.Fatal(err)
+	}
+	if costs.why != nil || len(costs.whaleRows) != 1 || refused != 1 {
+		t.Fatalf("not published, or asked %d times: %+v", refused, costs)
+	}
+	if row := costs.whaleRows[0]; row["cost_of_goods"] != nil || row["refund_money"] != json.Number("3") {
+		t.Fatalf("wrong columns: %v", row)
+	}
+}
+
 // An order_costs that Triple Whale answers only without refunds is read
 // without them, from the window it failed on.
 func TestTripleWhaleOrderCostsWithoutRefunds(t *testing.T) {
-	const old = `{"day":%q,"order_id":%q,"discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":2,"handling_fees":0,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1]`
+	const old = `{"day":%q,"order_id":%q,"discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":2,"handling_fees":0,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1],"products_product_name_quantity_sold":[2],"products_single_product_cost":[4]`
 	for _, tc := range []struct {
 		name      string
 		status    int
@@ -924,7 +1013,7 @@ func TestTripleWhaleOrderCostsWithoutRefunds(t *testing.T) {
 			}
 			first, second := costs.whaleRows[0], costs.whaleRows[1]
 			if first["refund_money"] != json.Number("0") || second["refund_money"] != nil ||
-				second["fees"] != json.Number("2") {
+				first["cost_of_goods"] != json.Number("8") || second["cost_of_goods"] != nil || second["fees"] != json.Number("2") {
 				t.Fatalf("wrong columns: %v, %v", first, second)
 			}
 		})

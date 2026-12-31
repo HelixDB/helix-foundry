@@ -3347,6 +3347,9 @@ export type FoundryOntology = {
   tenantId?: string;
   // The database's name, as the tenant names it.
   databaseName?: string;
+  // How often the database may be read, by the workspace's Helix plan,
+  // whoever reads it. Absent when unknown.
+  queryLimit?: { requestsPerSecond: number; burst: number };
   // Unset (or "") while no version is current.
   currentVersionId?: string;
   createdAt?: string | null;
@@ -4599,6 +4602,10 @@ export type FoundryLoad = {
   // counted them; unset while it writes them, or when a retried ingest
   // couldn't count every chunk. Extraction changes the live records.
   ingestViolations?: string;
+  // The rows, or parts of rows, its tables' ingest couldn't write. Only
+  // GetFoundryLoad fills it, never for a grantee; unset until its tables are
+  // in, and when their rows weren't counted.
+  rowsLeftOut?: FoundryLoadRowsLeftOut | null;
   // Its People enrichment step; unset when its version enriches no one.
   enrichment?: FoundryLoadEnrichment | null;
   // What it made of its documents, by document set, in set id order. Only
@@ -4727,6 +4734,18 @@ export type FoundryLoadSubgraph = {
   // FAILED after the reload may have written: the full load Helix queued
   // in its place (its status is the loads list's).
   refreshLoadId?: string;
+};
+
+/**
+ * The rows a load left out, whole or in part (`count`, uint64), by the table
+ * mapping they are of, the most first: a key another row has, a value that
+ * doesn't fit its property, a lookup that finds nothing. `examples` say why
+ * for at most 3 of a mapping's, each naming its row, quoted from the tables:
+ * none for a caller who can't query the ontology's database.
+ */
+export type FoundryLoadRowsLeftOut = {
+  count?: string;
+  mappings?: { mapping?: string; count?: string; examples?: string[] }[];
 };
 
 /**

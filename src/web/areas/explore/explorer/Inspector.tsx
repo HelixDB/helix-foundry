@@ -99,8 +99,8 @@ export interface InspectorProps {
   provenance?: (node: GraphNode) => { text: string; outside: boolean } | null;
   /** Touch device: tips talk about taps and long-presses. */
   touch?: boolean;
-  /** The first view is still loading. */
-  booting?: boolean;
+  /** The load's labels are still being counted. */
+  counting?: boolean;
   onCollapse?: () => void;
   /** "close" (an X) for sheets and overlays; "panel" for the docked inspector. */
   collapseIcon?: "panel" | "close";
@@ -1363,14 +1363,10 @@ function DatabaseOverview({
   colorFor,
   onFocusLabel,
   touch,
-  booting,
+  counting,
 }: InspectorProps) {
   const { state, labels, visible } = explorer;
   const stats = state.overview.stats;
-  const loading =
-    !stats &&
-    (state.overview.status === "loading" ||
-      (booting && labels.nodes.length === 0));
   const maxCount = Math.max(
     1,
     ...labels.nodes.map((entry) => entry.count ?? 0),
@@ -1410,7 +1406,7 @@ function DatabaseOverview({
                     : undefined
                 }
               >
-                {loading ? (
+                {counting ? (
                   <Skeleton width={48} height={16} />
                 ) : tile.value === null ? (
                   "—"
@@ -1436,7 +1432,7 @@ function DatabaseOverview({
       </div>
 
       <Section title="Node labels">
-        {loading ? (
+        {counting ? (
           <div className="ex-skeletons">
             {Array.from({ length: 4 }).map((_, index) => (
               <Skeleton key={index} height={16} />

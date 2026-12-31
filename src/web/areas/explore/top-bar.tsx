@@ -34,8 +34,8 @@ export function ExplorerTop({
   const { id: o, ontology } = useOntology(),
     navigate = useNavigate(),
     lead = useRef<HTMLDivElement>(null);
-  // On a phone the lead is one row that scrolls sideways: a fade at an edge
-  // says there is more past it.
+  // The lead is one row that scrolls sideways once it can't narrow further (on
+  // a phone, most often): a fade at an edge says there is more past it.
   useEffect(() => {
     const el = lead.current;
     if (!el) return;

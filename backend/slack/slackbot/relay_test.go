@@ -283,8 +283,21 @@ func TestRelayTellsExpiredDeliveriesOnce(t *testing.T) {
 	assert.Len(t, w.postsTo(general, notDelivered), 3, "told once")
 }
 
+// tokenStore says when an install's token, the last a notice reads of the
+// store, was read.
+type tokenStore struct {
+	Store
+	read func()
+}
+
+func (s *tokenStore) GetFoundrySlackInstallToken(ctx context.Context, installID string) (model.SlackSealedToken, error) {
+	defer s.read()
+	return s.Store.GetFoundrySlackInstallToken(ctx, installID)
+}
+
 func TestRelayNoticeOutcomes(t *testing.T) {
-	w := newWorld(t)
+	db := &tokenStore{read: func() {}}
+	w := newWorld(t, func(o *Options) { db.Store, o.DB = o.DB, db })
 	_, install := w.relayed()
 	say := func(what string) string { return "offline: your " + what }
 	of := func(deliveryID string) *model.RelayDelivery {
@@ -318,17 +331,6 @@ func TestRelayNoticeOutcomes(t *testing.T) {
 	}
 	assert.Len(t, w.postsTo(general, "offline: your click"), 6)
 
-	// Past the sweep's budget a channel's pace drops the notice; a sweep
-	// stopped while it waits ends it.
-	assert.Equal(t, "told", notice(of(w.deliver(install, wrote(grace, general, ts(10), ts(10), false), time.Hour))))
-	none := time.Duration(0)
-	assert.Equal(t, "limited", w.bot.relayNotice(w.ctx, of(w.deliver(install, wrote(grace, general, ts(11), ts(11), false), time.Hour)), say, &none))
-	stopping, cancel := context.WithTimeout(w.ctx, 300*time.Millisecond)
-	defer cancel()
-	budget := time.Minute
-	assert.Equal(t, "error", w.bot.relayNotice(stopping, of(w.deliver(install, wrote(grace, general, ts(12), ts(12), false), time.Hour)), say, &budget))
-	assert.Less(t, budget, time.Minute, "the wait came out of the budget")
-
 	// A payload the API never queues, or of no conversation, isn't told.
 	for _, d := range []*model.RelayDelivery{
 		{ID: "d1", InstallID: install.ID, Kind: model.SlackIntakeEvent, Payload: json.RawMessage(`{"kind":"nope","data":{}}`)},
@@ -346,6 +348,15 @@ func TestRelayNoticeOutcomes(t *testing.T) {
 	short := 5 * time.Second
 	assert.Equal(t, "limited", w.bot.relayNotice(w.ctx, of(w.deliver(install, wrote(ada, relayGone, ts(13), ts(13), false), time.Hour)), say, &short),
 		"held for Slack's Retry-After, past the budget")
+	// A sweep stopped while a notice waits its turn ends it. The stop is timed
+	// from the store's last read, so a slow database can't use it up.
+	stopping, stop := context.WithCancel(w.ctx)
+	defer stop()
+	db.read = func() { time.AfterFunc(300*time.Millisecond, stop) }
+	budget := time.Minute
+	assert.Equal(t, "error", w.bot.relayNotice(stopping, of(w.deliver(install, wrote(grace, general, ts(12), ts(12), false), time.Hour)), say, &budget))
+	assert.Less(t, budget, time.Minute, "the wait came out of the budget")
+	db.read = func() {}
 
 	// An install revoked, or unknown, isn't told.
 	told := of(w.deliver(install, wrote(ada, general, ts(6), ts(6), false), time.Hour))

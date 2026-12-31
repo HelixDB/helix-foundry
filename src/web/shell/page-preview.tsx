@@ -29,7 +29,7 @@ import { WorkspaceRoutes } from "../routes";
 import { WorkspaceContext, useWorkspace } from "../ui";
 import { paths } from "../paths";
 import { ontologyQueries } from "../areas/ontology/queries";
-import { lastOntology } from "../areas/ontology/scope";
+import { lastOntology } from "../areas/ontology/last-ontology";
 import type { ListOntologiesResponse } from "../../shared/wfe";
 import { PanelSlotContext, ShellContext } from "./context";
 import { ChromeBoundary } from "./ErrorBoundary";

@@ -31,6 +31,7 @@ import {
 import { CardFields, EnrichmentNotes, EvidenceWithheld } from "./version-parts";
 import {
   HAND_EDITED,
+  MAX_EDITS,
   batchBoundaryProblems,
   batchEnrichmentRefusal,
   canCreateRevision,
@@ -51,6 +52,7 @@ import {
   editBoundaryProblem,
   itemInSubgraph,
   newItemSnippet,
+  removeMapping,
   routeSetRefusal,
   stageEdit,
   stageEnrichment,
@@ -368,8 +370,8 @@ export function AgentEdit({
       <h2 className="on-tab-title">Edit version</h2>
       <p>
         Change document routes, identifiers, People enrichment, rules and
-        constraints. Preview the edits, then create a new version. Ask the agent
-        to change table bindings or the schema.
+        constraints, or remove a table mapping. Preview the edits, then create a
+        new version. Ask the agent to change table bindings or the schema.
       </p>
       {ask && !run?.save && (
         <AddLinkForm
@@ -432,13 +434,31 @@ export function AgentEdit({
                     ? { ...o, label: `${o.label} (${before + 1})` }
                     : o;
                 }),
+              ...bundle.mappings.value
+                .map((m) => `mapping.${m.name}`)
+                .filter((id) => itemInSubgraph(bundle, id, subgraph))
+                .map((id) => ({ value: id, label: id })),
               { value: "new:extraction", label: "Add document route" },
               { value: "new:rule", label: "Add rule" },
               { value: "new:constraint", label: "Add constraint" },
             ]}
           />
         </label>
-        {selected && (
+        {selected.startsWith("mapping.") && (
+          <MappingRemoval
+            key={selected}
+            bundle={bundle}
+            mapping={selected.slice("mapping.".length)}
+            edits={edits}
+            onRemove={(batch) => {
+              setEdits(batch);
+              setRun(null);
+              setError("");
+              setSelected("");
+            }}
+          />
+        )}
+        {selected && !selected.startsWith("mapping.") && (
           <ItemEditor
             key={`${selected}:${startsFrom((id) => id === selected)}`}
             bundle={bundle}
@@ -507,29 +527,32 @@ export function AgentEdit({
               return (
                 <div key={itemId} className="on-item">
                   <code>{itemId}</code> · {e.put ? "Put" : "Remove"}{" "}
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      setEdits((previous) =>
-                        undoEdit(
-                          bundle,
-                          previous,
-                          itemId,
-                          tryBase?.identifiers,
-                        ),
-                      );
-                      // Undoing the try's item takes it back, and undoing its
-                      // type drops what was staged by hand.
-                      if (
-                        itemId.startsWith("enrichment.") ||
-                        itemId === `type.${tryBase?.type}`
-                      )
-                        setTryBase(null);
-                      setRun(null);
-                    }}
-                  >
-                    Undo {itemId}
-                  </Button>
+                  {/* A subgraph's put follows the types that go. */}
+                  {!itemId.startsWith("subgraph.") && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setEdits((previous) =>
+                          undoEdit(
+                            bundle,
+                            previous,
+                            itemId,
+                            tryBase?.identifiers,
+                          ),
+                        );
+                        // Undoing the try's item takes it back, and undoing its
+                        // type drops what was staged by hand.
+                        if (
+                          itemId.startsWith("enrichment.") ||
+                          itemId === `type.${tryBase?.type}`
+                        )
+                          setTryBase(null);
+                        setRun(null);
+                      }}
+                    >
+                      Undo {itemId}
+                    </Button>
+                  )}
                 </div>
               );
             })}
@@ -1124,6 +1147,72 @@ export function EnrichPeople({
           </Button>
         </div>
       )}
+    </section>
+  );
+}
+
+/**
+ * A table mapping, which an edit only removes: what goes with it, each with
+ * why, and the button that stages all of it.
+ */
+function MappingRemoval({
+  bundle,
+  mapping,
+  edits,
+  onRemove,
+}: {
+  bundle: AgentBundle;
+  mapping: string;
+  edits: wfe.OntologyEdit[];
+  onRemove: (batch: wfe.OntologyEdit[]) => void;
+}) {
+  const removal = removeMapping(bundle, edits, mapping);
+  if (!removal)
+    return (
+      <p>
+        <code>{mapping}</code> goes with the pending edits.
+      </p>
+    );
+  const refused =
+    removal.edits.length > MAX_EDITS
+      ? `This makes ${removal.edits.length} edits, and one version takes at most ${MAX_EDITS}. Create a version from the pending edits first.`
+      : (batchEnrichmentRefusal(bundle, removal.edits)?.message ??
+        batchBoundaryProblems(bundle, removal.edits)[0]?.message);
+  return (
+    <section className="on-stack" aria-label={`Remove ${mapping}`}>
+      <p>
+        Remove <code>{mapping}</code> to make a version that no longer reads its
+        table. This version stays as it is.
+      </p>
+      {removal.taken.length > 0 && (
+        <>
+          <h3>Goes with it</h3>
+          <ul className="on-goes">
+            {removal.taken.map((t) => (
+              <li key={t.itemId}>
+                <code>{t.itemId}</code>{" "}
+                <span className="on-muted">{t.why}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {refused && (
+        <p role="alert" className="hf-form-error">
+          {sentence(refused)}
+        </p>
+      )}
+      <div className="hf-form-actions">
+        <Button
+          variant="danger"
+          disabled={!!refused}
+          onClick={() => onRemove(removal.edits)}
+        >
+          {removal.taken.length
+            ? `Remove ${mapping} and what goes with it`
+            : `Remove ${mapping}`}
+        </Button>
+      </div>
     </section>
   );
 }

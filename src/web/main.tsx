@@ -1,3 +1,5 @@
+"use client";
+
 import {
   StrictMode,
   Suspense,
@@ -5,6 +7,7 @@ import {
   useContext,
   useEffect,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
@@ -32,12 +35,15 @@ import {
   trackEvent,
   workspaceOpened,
 } from "./analytics";
-import { ApiError, errorText } from "./api";
+import { ApiError, errorText, warmCsrfToken } from "./api";
+import { preloadArea, preloadAreasWhenIdle } from "./area-loaders";
 import { Button, SkeletonText, Toaster, useToasts } from "./kit";
 import { Shell } from "./shell/Shell";
-import { ShellSkeleton } from "./shell/shell-skeleton";
+import { Opening, ShellSkeleton } from "./shell/shell-skeleton";
+import { entryKey } from "./shell/route-pending";
 import { ChromeBoundary, RouteErrorBoundary } from "./shell/ErrorBoundary";
 import { StarPrompt } from "./shell/star-prompt";
+import { prefetchPage } from "./page-queries";
 import { WorkspaceRoutes } from "./routes";
 import { applyTheme, readTheme } from "./shell/theme";
 import { currentFont } from "./shell/font";
@@ -59,6 +65,7 @@ import { WorkspaceContext, type ShellUser, type ShellWorkspace } from "./ui";
 import {
   chooseWorkspace,
   chosenWorkspace,
+  likelyWorkspace,
   shellUser,
   shellWorkspaces,
   whoamiQuery,
@@ -66,18 +73,24 @@ import {
   workspacesQuery,
 } from "./workspaces";
 
-// The Foundry single-page app, mounted client-only by src/app/(app)/[...slug].
+// The Foundry single-page app, which src/app/(app)/[...slug] renders. It runs
+// in the browser only: the server renders the frame a page opens on, and
+// names this module's files in the HTML.
 // Signed out: the sign-in page. Signed in: the workspace picker until a
 // workspace is chosen, then the shell and each area's routes, or, while the
 // workspace has no ontology, only the onboarding's. A local build
 // (src/shared/deployment.ts) is always signed in and has no sign-in page.
 
+// What the app does as it starts, before it renders anything of its own. Not
+// as this module loads: Next then has yet to start, and writes the URL it
+// found over any set before it does.
+//
 // A provider's return from connecting a source by signing in brings a
 // single-use code in the URL: it moves into this tab's sign-in, and the URL
 // becomes the bare callback, before any call (./areas/data/sign-ins.ts).
 // Slack's returns move earlier still, in the root layout's <head>
 // (./areas/workspace/slack-return.ts, SLACK_RETURN_BOOT).
-if (typeof window !== "undefined") {
+function start() {
   applyTheme(readTheme());
   // Starts the font's watcher, so every page follows a choice made in
   // another tab, not only those that offer or draw the font.
@@ -123,6 +136,23 @@ function GateError({
       </div>
     </Centered>
   );
+}
+
+// Loads the other pages' code once this renders, or `after` milliseconds
+// later. One sits inside the page's Suspense boundary, so it renders with
+// the page, its code in; another beside it is the fallback for a page that
+// failed (loading what is loaded again does nothing).
+function PreloadOtherPages({ after = 0 }: { after?: number }) {
+  useEffect(() => {
+    if (!after) return preloadAreasWhenIdle();
+    let stop = () => {};
+    const id = setTimeout(() => (stop = preloadAreasWhenIdle()), after);
+    return () => {
+      clearTimeout(id);
+      stop();
+    };
+  }, [after]);
+  return null;
 }
 
 // The chosen workspace's shell and pages, once its ontologies are read: with
@@ -231,8 +261,10 @@ function WorkspaceView({
             </Suspense>
           </ChromeBoundary>
         )}
+        <PreloadOtherPages after={10_000} />
         <RouteErrorBoundary resetKey={location.pathname}>
           <Suspense fallback={<RouteFallback />}>
+            <PreloadOtherPages />
             {/* Keyed by workspace: switching starts every page afresh. */}
             <div key={current.id} className="hf-route">
               {/* What the role has Hidden or at View (Settings › Roles). */}
@@ -258,23 +290,25 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
   const list = useQuery(workspacesQuery);
   const [chosen, setChosen] = useState(chosenWorkspace);
   const qc = useQueryClient();
-  // The workspace this browser last chose is read beside the list, not
-  // after it (WorkspaceApp takes it from the cache). One the user has left
-  // is read for nothing, and refused.
-  useEffect(() => {
-    const ws = chosenWorkspace();
-    if (!ws) return;
-    void qc.prefetchQuery(ontologyQueries.list(ws));
-    if (LOCAL) return;
-    void qc.prefetchQuery(myAccessQuery(ws));
-    void qc.prefetchQuery(rolesQuery(ws));
-  }, [qc]);
   const toasts = useToasts();
   // A link may name its workspace (?workspace=<id>, as the Helix MCP's
   // connector links do, or its slug, as an emailed invitation does). One the
   // user belongs to opens and is remembered; the parameter then leaves the
   // URL either way.
   const linked = new URLSearchParams(location.search).get("workspace");
+  // What the workspace and its page read is read beside the list, not after
+  // it (WorkspaceApp and the page take it from the cache), and the CSRF token
+  // the page's first unsafe call needs with it.
+  useEffect(() => {
+    warmCsrfToken();
+    const ws = likelyWorkspace(me, linked);
+    if (!ws) return;
+    void qc.prefetchQuery(ontologyQueries.list(ws));
+    prefetchPage(qc, ws, location);
+    if (LOCAL) return;
+    void qc.prefetchQuery(myAccessQuery(ws));
+    void qc.prefetchQuery(rolesQuery(ws));
+  }, [qc]);
   // A sign-in this tab started ends here, once the workspaces are read.
   const signedInTo =
     list.data && (list.data.workspaces?.length ? "workspace" : "onboarding");
@@ -291,6 +325,13 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
   );
   useEffect(() => {
     if (!linked || !list.data) return;
+    // A redirect the page rendered (/data?add= to its form) may have moved
+    // the address already: this must not take it back to the link's. One
+    // that kept the parameter comes here again.
+    const at = entryKey(),
+      moved = at !== undefined && at !== location.key,
+      params = new URLSearchParams(window.location.search);
+    if (moved && params.has("workspace")) return;
     const found = shellWorkspaces(me, list.data.workspaces || []).find(
       (w) => w.id === linked || w.slug === linked,
     );
@@ -301,7 +342,7 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
       toasts.notify("That link is for a workspace you aren’t a member of.", {
         tone: "error",
       });
-    const params = new URLSearchParams(location.search);
+    if (moved) return;
     params.delete("workspace");
     const search = params.toString();
     // What the page arrived with (a connector's sign-in notes) stays.
@@ -314,12 +355,7 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
       { replace: true, state: location.state },
     );
   }, [linked, list.data, me, location, navigate, toasts]);
-  if (list.isPending)
-    return (
-      <div className="hf-app">
-        <ShellSkeleton />
-      </div>
-    );
+  if (list.isPending) return <Opening path={location.pathname} />;
   if (list.error)
     return (
       <GateError
@@ -376,12 +412,10 @@ function Authenticated() {
   // The workspaces are read beside the session, not after it: SignedIn
   // takes them from the cache (and reads them again if this failed).
   useEffect(() => void qc.prefetchQuery(workspacesBesideWhoami), [qc]);
-  if (me.isPending)
-    return (
-      <div className="hf-app">
-        <ShellSkeleton />
-      </div>
-    );
+  // So is the page's own code: whoami goes first, and what the code takes to
+  // run fits in the wait for its answer.
+  useEffect(() => preloadArea(location.pathname), []);
+  if (me.isPending) return <Opening path={location.pathname} />;
   if (me.error instanceof ApiError && me.error.status === 401 && LOCAL)
     return (
       <GateError
@@ -427,7 +461,24 @@ const client = new QueryClient({
   },
 });
 
-export default function FoundryApp() {
+const never = () => () => {};
+/** The app, for the page at `path` (the URL's, which the server renders). */
+export default function FoundryApp({ path }: { path: string }) {
+  // The server's render, and the browser's first, which must match it.
+  if (
+    !useSyncExternalStore(
+      never,
+      () => true,
+      () => false,
+    )
+  )
+    return <Opening path={path} first />;
+  return <Started />;
+}
+
+function Started() {
+  // Once, ahead of what this renders.
+  useState(start);
   return (
     <StrictMode>
       <QueryClientProvider client={client}>

@@ -254,8 +254,8 @@ func (k *tripleWhaleKind) SyncPass(ctx context.Context, src Source, tables []Tab
 // for order_attribution. control counts them per day.
 type tripleWhaleReport struct {
 	table, model, query, control string
-	// noRefunds is order_costs without tripleWhaleRefund.
-	noRefunds bool
+	// without is what an order_costs query leaves out.
+	without tripleWhaleLeftOut
 }
 
 var tripleWhaleTouchFields = []string{"campaign_id", "adset_id", "ad_id", "campaign_name", "adset_name", "ad_name", "click_ts"}
@@ -263,7 +263,7 @@ var tripleWhaleTouchFields = []string{"campaign_id", "adset_id", "ad_id", "campa
 var tripleWhaleReports = []tripleWhaleReport{
 	{"daily_spend", "",
 		"SELECT " + tripleWhaleAccounts + ", SUM(spend) AS amount" + tripleWhaleSpend + tripleWhaleGroups,
-		"SELECT day, COUNT(*) AS row_count FROM (SELECT " + tripleWhaleAccounts + tripleWhaleSpend + tripleWhaleGroups + ") AS accounts GROUP BY day", false},
+		"SELECT day, COUNT(*) AS row_count FROM (SELECT " + tripleWhaleAccounts + tripleWhaleSpend + tripleWhaleGroups + ") AS accounts GROUP BY day", leftOutNothing},
 	tripleWhaleAttribution("First Click"),
 	tripleWhaleAttribution("Last Click"),
 	tripleWhaleAttribution("Triple Attribution"),
@@ -275,7 +275,7 @@ func tripleWhaleAttribution(model string) tripleWhaleReport {
 	return tripleWhaleReport{"order_attribution", model,
 		"SELECT event_date AS day, order_id, channel, " + strings.Join(tripleWhaleTouchFields, ", ") +
 			", is_new_customer, currency AS order_currency, order_revenue, orders_quantity" + from,
-		"SELECT event_date AS day, COUNT(*) AS row_count" + from + " GROUP BY event_date", false}
+		"SELECT event_date AS day, COUNT(*) AS row_count" + from + " GROUP BY event_date", leftOutNothing}
 }
 
 // page reads the report's rows from offset, ordered by every column it
@@ -286,10 +286,7 @@ func (r tripleWhaleReport) page(offset int) string {
 	case "ad_bids":
 		columns = 7
 	case "order_costs":
-		columns = 2 + len(tripleWhaleOrderFields) + len(tripleWhaleProductFields)
-		if r.noRefunds {
-			columns--
-		}
+		columns = len(orderCostsFields(r.without))
 	case "order_attribution":
 		columns = 7 + len(tripleWhaleTouchFields)
 	}
@@ -509,9 +506,9 @@ type tripleWhaleClient struct {
 	// campaignErr ends the campaign report alone: the other tables go on.
 	campaignErr   error
 	financeErrors map[string]error
-	// noRefunds is set once Triple Whale didn't answer order_costs with its
-	// refunds: the sync reads the rest without them.
-	noRefunds bool
+	// without is what Triple Whale didn't answer order_costs with: the sync
+	// reads the rest without it.
+	without tripleWhaleLeftOut
 }
 
 func (k *tripleWhaleKind) client(src Source, s TripleWhaleSettings) *tripleWhaleClient {
@@ -576,8 +573,8 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 	if !wanted(r.table) {
 		return nil
 	}
-	if r.table == "order_costs" && c.noRefunds {
-		r = tripleWhaleOrderCosts(false)
+	if r.table == "order_costs" {
+		r = tripleWhaleOrderCosts(c.without)
 	}
 	first, last := start.Format(time.DateOnly), until.AddDate(0, 0, -1).Format(time.DateOnly)
 	for read := range tripleWhaleReads {
@@ -590,7 +587,7 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 		}
 		counts, total, err := c.count(ctx, r, first, last)
 		if err != nil {
-			if c.dropRefunds(ctx, r, err) {
+			if c.leaveOut(ctx, r, err) {
 				return c.readWindow(ctx, r, start, until, write, wanted)
 			}
 			return err
@@ -607,7 +604,7 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 			continue
 		}
 		if err != nil {
-			if c.dropRefunds(ctx, r, err) {
+			if c.leaveOut(ctx, r, err) {
 				return c.readWindow(ctx, r, start, until, write, wanted)
 			}
 			return err
@@ -768,7 +765,7 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 			for _, field := range tripleWhaleOrderFields {
 				value, exists := input[field]
 				row[field] = nil
-				if r.noRefunds && field == tripleWhaleRefund {
+				if r.without == leftOutGoodsAndRefunds && field == tripleWhaleRefund {
 					continue // unknown, not zero
 				}
 				if !exists {
@@ -799,6 +796,10 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 					list[i] = amount
 				}
 				row[name] = list
+			}
+			row[tripleWhaleGoods] = nil
+			if r.without < leftOutGoods {
+				row[tripleWhaleGoods] = goodsCost(input)
 			}
 			rows = append(rows, stored{key: order, row: row})
 			continue

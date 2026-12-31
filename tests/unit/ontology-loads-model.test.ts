@@ -49,6 +49,7 @@ import {
   scopeReadsText,
   type AgentMapping,
   type AgentRoute,
+  loadRowsLeftOut,
   loadUnreadText,
 } from "@/web/areas/ontology/model";
 
@@ -1418,5 +1419,58 @@ describe("a load the model left documents unread of", () => {
     expect(
       loadUnreadText({ status: "failed", unread: unread(9) }),
     ).toBeUndefined();
+  });
+});
+
+describe("the rows a load left out", () => {
+  const why = (mapping: string, n: number) =>
+    Array.from(
+      { length: n },
+      (_, i) => `mapping \`${mapping}\`, row \`A${i}\`, row_key: no value`,
+    );
+  it("counts them by mapping, with a few reasons from each", () => {
+    expect(
+      loadRowsLeftOut({
+        rowsLeftOut: {
+          count: "1203",
+          mappings: [
+            { mapping: "plans", count: "1200", examples: why("plans", 3) },
+            { mapping: "sites", count: "3", examples: why("sites", 3) },
+          ],
+        },
+      }),
+    ).toEqual({
+      title: "1,203 rows were left out, whole or in part",
+      text: "plans: 1,200, sites: 3. Counted when the tables were first loaded, not at later updates.",
+      examples: [
+        why("plans", 1)[0],
+        why("sites", 1)[0],
+        why("plans", 2)[1],
+        why("sites", 2)[1],
+        why("plans", 3)[2],
+      ],
+    });
+  });
+  it("counts without reasons for someone who can't query the database", () => {
+    const mappings = Array.from({ length: 7 }, (_, i) => ({
+      mapping: `m${i}`,
+      count: "1",
+    }));
+    expect(loadRowsLeftOut({ rowsLeftOut: { count: "7", mappings } })).toEqual({
+      title: "7 rows were left out, whole or in part",
+      text: "m0: 1, m1: 1, m2: 1, m3: 1, m4: 1 and 2 more mappings. Counted when the tables were first loaded, not at later updates.",
+      examples: [],
+    });
+    expect(
+      loadRowsLeftOut({
+        rowsLeftOut: { count: "1", mappings: mappings.slice(0, 1) },
+      })?.title,
+    ).toBe("1 row was left out, whole or in part");
+  });
+  it("says nothing when none were, or none were counted", () => {
+    expect(loadRowsLeftOut({})).toBeUndefined();
+    expect(loadRowsLeftOut({ rowsLeftOut: null })).toBeUndefined();
+    // protojson leaves a zero out.
+    expect(loadRowsLeftOut({ rowsLeftOut: {} })).toBeUndefined();
   });
 });

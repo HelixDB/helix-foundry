@@ -1,23 +1,13 @@
 package sourceaccess
 
-import (
-	"container/list"
-)
+import "github.com/helixdb/helix-foundry/backend/pkg/lru"
 
 // ForgetVersions empties the package's cache of versions, so a test reads
 // every version afresh.
-func ForgetVersions() {
-	versionCache.mu.Lock()
-	defer versionCache.mu.Unlock()
-	versionCache.byID, versionCache.order = map[string]*list.Element{}, list.New()
-}
+func ForgetVersions() { versionCache = lru.New[cachedVersion](versionCacheCap, nil) }
 
 // VersionCacheCap is how many versions the cache keeps.
 const VersionCacheCap = versionCacheCap
 
 // CachedVersions is how many versions the cache holds.
-func CachedVersions() int {
-	versionCache.mu.Lock()
-	defer versionCache.mu.Unlock()
-	return versionCache.order.Len()
-}
+func CachedVersions() int { return versionCache.Len() }

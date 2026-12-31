@@ -346,7 +346,7 @@ func TestFoundryOntologyVersionSources(t *testing.T) {
 	require.NoError(t, f.db.CreateOntologyVersion(ctx, v))
 	got, err := f.db.GetOntologyVersionSources(ctx, f.ontology.ID, v.ID)
 	require.NoError(t, err)
-	assert.Equal(t, &model.OntologyVersionSources{GenerationID: &generation, DocumentSetIDs: []string{general}}, got)
+	assert.Equal(t, &model.OntologyVersionSources{OntologyID: f.ontology.ID, GenerationID: &generation, DocumentSetIDs: []string{general}}, got)
 
 	manual := f.version(t, "VSRC-manual")
 	got, err = f.db.GetOntologyVersionSources(ctx, f.ontology.ID, manual)

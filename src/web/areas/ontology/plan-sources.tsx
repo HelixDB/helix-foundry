@@ -1,4 +1,5 @@
 import "./plan.css";
+import "./split.css";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { TriangleAlert } from "lucide-react";

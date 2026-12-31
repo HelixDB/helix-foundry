@@ -18,6 +18,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
+	"github.com/helixdb/helix-foundry/backend/pkg/lru"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
@@ -781,9 +782,11 @@ func TestSourceGranteeReadsTheVersionWhole(t *testing.T) {
 // 4.50.0): the agent then names no other, reading the version whole where
 // what it holds shows core. Its version answer lists billing alone, and
 // none once the view is whole.
-// Told of none, no read is sent a list: it is sent the version whole.
+// Told of none, no read is sent a list: it is sent the version whole. The
+// version is read for the first read alone; what each is told of, every time.
 func TestSubgraphGranteeReadsAreToldItsSubgraphs(t *testing.T) {
 	s, store := sgService(t)
+	s.definitions = lru.New(keptDefinitionBytes, readDefinition.size)
 	view := func(ontologyTOML string) string {
 		return `{"asked_at":"2026-10-30","results":[{"ok":{"kind":"view","ontology_toml":` + strconv.Quote(ontologyTOML) + `,"mappings_toml":"","partial":["Invoice"]}}]}`
 	}

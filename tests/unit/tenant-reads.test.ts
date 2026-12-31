@@ -50,6 +50,40 @@ describe("tenant reads", () => {
     expect(calls).toBe(3);
   });
 
+  it("tells the limiter of each refusal, so everything behind it slows down", async () => {
+    const answers = [limited, ok];
+    let calls = 0,
+      refusals = 0;
+    const limiter = {
+      ...createRequestLimiter(),
+      refused: () => {
+        refusals += 1;
+      },
+    };
+    const execute: QueryExecutor = async () => answers[calls++]!;
+    expect(await pacedReads(limiter, execute, false, [0])(REQUEST)).toBe(ok);
+    expect(refusals).toBe(1);
+  });
+
+  it("paces a database by its plan's limit", async () => {
+    let sent = 0;
+    const execute: QueryExecutor = async () => {
+      sent += 1;
+      return ok;
+    };
+    const { readLater } = tenantReads(
+      { kind: "tenant", tenantId: "ten_1" },
+      execute,
+      { requestsPerSecond: 5, burst: 10 },
+    );
+    const reads = Array.from({ length: 9 }, () => readLater(REQUEST));
+    await Promise.all(reads.slice(0, 8));
+    // The burst it takes, 8 of the plan's 10; the ninth waits for a token.
+    expect(sent).toBe(8);
+    await reads[8];
+    expect(sent).toBe(9);
+  });
+
   it("stops retrying after its delays, and when cancelled", async () => {
     let calls = 0;
     const execute: QueryExecutor = async () => {

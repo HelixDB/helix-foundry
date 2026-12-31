@@ -269,7 +269,7 @@ func (r *runner) run(ctx context.Context, job *model.FoundryGraphJob) (*attempt,
 		if err := r.ingest(ctx, job, version, def, binding, target, ontologyVersion, item, profiles, a); err != nil {
 			return a, err
 		}
-		a.ingestDone = true
+		a.ingestDone, a.unsavedReport = true, true
 		if job.Kind == model.FoundryGraphJobReload {
 			countReloadRows(ctx, job, def, a.applied)
 			// The load's row may have moved with its marker (a remap): what
@@ -379,14 +379,20 @@ func (r *runner) timeStep(step string, start time.Time) {
 
 // update records the attempt's phase and progress; a lost lease ends the attempt.
 func (r *runner) update(ctx context.Context, job *model.FoundryGraphJob, phase model.FoundryGraphJobPhase, a *attempt) error {
+	var report json.RawMessage
+	if a.unsavedReport {
+		report = a.report()
+	}
 	err := r.db.UpdateFoundryGraphJob(ctx, job.ID, r.workerID, model.FoundryGraphJobUpdate{
-		Phase: phase, Progress: a.progress, IngestViolations: a.ingestViolations,
+		Phase: phase, Progress: a.progress, IngestViolations: a.ingestViolations, Report: report,
 	})
 	if errors.Is(err, foundrystore.ErrNotFound) {
 		return retry("the job's lease was lost", err)
 	}
 	if err != nil {
 		log.From(ctx).Warn("record graph job progress failed", "job", job.ID, "err", err)
+		return nil
 	}
+	a.unsavedReport = false
 	return nil
 }

@@ -529,3 +529,68 @@ test("hides what Revise measured on the load from one who can't query its databa
     0,
   );
 });
+
+test("removes a table mapping with what only it fills, and loads the smaller version", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadComparable(page);
+  await choose(page.getByLabel("Item to edit"), "mapping.invoices");
+  const removal = page.getByRole("region", { name: "Remove invoices" });
+  await expect(removal).toContainText("This version stays as it is.");
+  for (const goes of [
+    "type.Invoice Only invoices fills it.",
+    "link.billed_to Only invoices fills it.",
+    "rule.invoiced It reads billed_to.",
+  ])
+    await expect(
+      removal.getByRole("listitem").filter({ hasText: goes }),
+    ).toHaveCount(1);
+  await page.screenshot({ path: "test-results/remove-mapping.png" });
+  await removal
+    .getByRole("button", { name: "Remove invoices and what goes with it" })
+    .click();
+  const pending = page.getByRole("region", { name: "Pending edits" });
+  await expect(pending).toContainText("mapping.invoices · Remove");
+  // Undoing any of it brings all of it back.
+  await pending
+    .getByRole("button", { name: "Undo type.Invoice", exact: true })
+    .click();
+  await expect(pending).toHaveCount(0);
+  await choose(page.getByLabel("Item to edit"), "mapping.invoices");
+  await removal
+    .getByRole("button", { name: "Remove invoices and what goes with it" })
+    .click();
+  await page
+    .getByRole("button", { name: "Preview edits", exact: true })
+    .click();
+  const create = page.getByRole("button", {
+    name: "Create version",
+    exact: true,
+  });
+  await expect(create).toBeEnabled({ timeout: 30_000 });
+  await create.click();
+  await page.getByRole("link", { name: "View new version" }).click();
+  // Making it current says what it lacks.
+  await page.getByRole("button", { name: "Make current", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("invoices");
+});
+
+test("a load's page says how many rows its tables left out, and why", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadComparable(page);
+  await mock.configure({ rowsLeftOut: 1200 });
+  const { loads } = await (await page.request.get(`${API}/loads`)).json();
+  await page.goto(`${O}/loads/${loads[0].id}`);
+  const left = page
+    .getByRole("status")
+    .filter({ hasText: "1,200 rows were left out, whole or in part" });
+  await expect(left).toContainText("customers: 1,200.");
+  await expect(left.getByRole("listitem")).toHaveCount(3);
+  await expect(left).toContainText(
+    "equal after trimming surrounding whitespace",
+  );
+  await page.screenshot({ path: "test-results/rows-left-out.png" });
+});
