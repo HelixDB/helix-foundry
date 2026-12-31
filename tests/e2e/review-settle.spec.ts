@@ -1517,6 +1517,59 @@ test("says a decision this load read left the review open, without asking to rel
   await expect(page.getByLabel("Link this name to")).toBeEnabled();
 });
 
+test("says only that a decision is saved while the loads list, which dates the load, can't be read", async ({
+  page,
+}) => {
+  await setup(page);
+  const doc = await openDocument(page);
+  // Saved before the current load started, which left the review open.
+  await page.route("**/papi/**/review-decisions*", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        decisions: [
+          {
+            id: "decision_old",
+            kind: "resolve",
+            type: "Customer",
+            docId: doc.split("/").at(-1),
+            normName: "globexx corporation",
+            entityKey: "cus_GONE",
+            decidedAt: "2000-01-01T00:00:00Z",
+          },
+        ],
+      }),
+    }),
+  );
+  // An entity's page reads the load the ontology names without the list.
+  const list = "**/foundry/ontologies/ont_acme_contracts/loads";
+  await page.route(list, (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ code: 14, message: "upstream connect error" }),
+    }),
+  );
+  await page.goto(entity("Customer", "k:cus_GLOBEX01"));
+  await page.getByRole("tab", { name: /^Needs review/ }).click();
+  const card = reviews(page)
+      .getByRole("listitem")
+      .filter({ hasText: "Link this name to" }),
+    says = card.getByRole("status");
+  await expect(says).toHaveText("A decision is saved for this review.");
+  await expect(card.getByLabel("Link this name to")).toBeEnabled();
+  const others = page.getByText("Couldn’t load the other loads");
+  await expect(others).toBeVisible({ timeout: 10_000 });
+  await expect(says).toHaveText("A decision is saved for this review.");
+
+  await page.unroute(list);
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(others).toHaveCount(0);
+  await expect(says).toContainText(
+    "This load read the saved decision, and the review is still open",
+  );
+});
+
 test("keeps a table's value over a document's, and replaces it only by choice", async ({
   page,
 }) => {

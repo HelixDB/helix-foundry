@@ -1,8 +1,8 @@
 /**
  * Paces the explorer's own requests so they stay inside the gateway's
- * per-database rate limit. The default plan allows 1 request per second
- * with a burst of 2 (dev and prod alike); over it the gateway answers 429
- * `rate_limited` at once.
+ * per-database rate limit, which goes by the workspace's plan (pacingFor);
+ * the smallest, taken while the plan's isn't known, is 1 request a second
+ * with a burst of 2. Over it the gateway answers 429 `rate_limited` at once.
  *
  * Automatic requests (the boot, degree probes, connecting new nodes,
  * background label counts) wait for a slot (at most `maxInFlight` of them at
@@ -27,6 +27,41 @@ export const DEFAULT_PACING: Readonly<RequestPacing> = Object.freeze({
   burst: 2,
 });
 
+/** The part of a database's limit this page takes, leaving the rest to its other readers. */
+const SHARE = 0.8;
+
+/**
+ * How to pace a database's requests under its plan's limit. The limit is
+ * the database's, shared with everyone who reads it (another tab, a
+ * teammate, an agent), so a page takes four fifths of the rate and of the
+ * burst, but never less than the smallest plan's 1 a second and 2 at once
+ * where the limit allows them, nor more than the limit. A limit that is
+ * unknown, or not one, paces as the smallest plan. However fast the plan,
+ * two automatic requests are in flight at most: each may read thousands of
+ * rows, and more at once slows them all.
+ *
+ * @example
+ * pacingFor({ requestsPerSecond: 5, burst: 10 }); // { maxInFlight: 2, perSecond: 4, burst: 8 }
+ * pacingFor({ requestsPerSecond: 1, burst: 2 }); // { maxInFlight: 2, perSecond: 1, burst: 2 }
+ * pacingFor(undefined); // { maxInFlight: 2, perSecond: 1, burst: 2 }
+ */
+export function pacingFor(
+  limit: { requestsPerSecond: number; burst: number } | undefined,
+): RequestPacing {
+  if (!limit || !(limit.requestsPerSecond > 0) || !(limit.burst >= 1))
+    return DEFAULT_PACING;
+  const share = (value: number, least: number) =>
+    Math.min(value, Math.max(least, value * SHARE));
+  return {
+    maxInFlight: DEFAULT_PACING.maxInFlight,
+    perSecond: share(limit.requestsPerSecond, DEFAULT_PACING.perSecond),
+    burst: Math.floor(share(limit.burst, DEFAULT_PACING.burst)),
+  };
+}
+
+/** How long a refused limiter keeps to the smallest plan's pace. */
+export const SLOW_MS = 60_000;
+
 /** Waits before retrying an explorer read the database rate-limited (inner 429 `rate_limited`). */
 export const RATE_LIMIT_RETRY_DELAYS_MS: readonly number[] = Object.freeze([
   1000, 2000, 4000,
@@ -41,6 +76,14 @@ export interface RequestLimiter {
     automatic: boolean;
     signal?: AbortSignal;
   }): Promise<(() => void) | null>;
+  /** The database's pace changed (its plan did): applies from now on. */
+  pace(pacing: RequestPacing): void;
+  /**
+   * The database refused a request over its limit: others are reading it
+   * too, or the limit isn't what it was. No token is left, and for
+   * `SLOW_MS` the pace is the smallest plan's.
+   */
+  refused(): void;
 }
 
 interface Waiter {
@@ -59,17 +102,28 @@ export function createRequestLimiter(
     setTimeout: (run, ms) => setTimeout(run, ms),
   },
 ): RequestLimiter {
-  const { maxInFlight, perSecond, burst } = { ...DEFAULT_PACING, ...pacing };
-  let tokens = burst;
+  let full: RequestPacing = { ...DEFAULT_PACING, ...pacing };
+  let slowUntil = -Infinity;
+  /** The pace now: the full one, or no faster than the smallest plan's after a refusal. */
+  const now = (): RequestPacing =>
+    clock.now() >= slowUntil
+      ? full
+      : {
+          maxInFlight: full.maxInFlight,
+          perSecond: Math.min(full.perSecond, DEFAULT_PACING.perSecond),
+          burst: Math.min(full.burst, DEFAULT_PACING.burst),
+        };
+  let tokens = full.burst;
   let refilledAt = clock.now();
   let inFlight = 0;
   let timerPending = false;
   const queue: Waiter[] = [];
 
   const refill = () => {
-    const now = clock.now();
-    tokens = Math.min(burst, tokens + ((now - refilledAt) / 1000) * perSecond);
-    refilledAt = now;
+    const at = clock.now();
+    const { burst, perSecond } = now();
+    tokens = Math.min(burst, tokens + ((at - refilledAt) / 1000) * perSecond);
+    refilledAt = at;
   };
 
   const release = () => {
@@ -84,6 +138,7 @@ export function createRequestLimiter(
 
   const pump = () => {
     refill();
+    const { maxInFlight, perSecond } = now();
     while (queue.length > 0 && inFlight < maxInFlight && tokens >= 1) {
       const waiter = queue.shift()!;
       if (waiter.onAbort)
@@ -113,7 +168,7 @@ export function createRequestLimiter(
       if (signal?.aborted) return Promise.resolve(null);
       if (!automatic) {
         refill();
-        tokens = Math.max(-burst, tokens - 1);
+        tokens = Math.max(-now().burst, tokens - 1);
         return Promise.resolve(() => {});
       }
       return new Promise((resolve) => {
@@ -130,6 +185,18 @@ export function createRequestLimiter(
         pump();
       });
     },
+    pace(next) {
+      refill();
+      full = next;
+      // What waits was timed at the old pace: time it again.
+      timerPending = false;
+      pump();
+    },
+    refused() {
+      refill();
+      tokens = Math.min(tokens, 0);
+      slowUntil = clock.now() + SLOW_MS;
+    },
   };
 }
 
@@ -137,6 +204,8 @@ export function createRequestLimiter(
 export function unlimited(): RequestLimiter {
   return {
     acquire: ({ signal }) => Promise.resolve(signal?.aborted ? null : () => {}),
+    pace: () => {},
+    refused: () => {},
   };
 }
 

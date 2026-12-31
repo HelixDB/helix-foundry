@@ -48,19 +48,48 @@ const foundry = (workspaceId: string) =>
 const connectorPath = (workspaceId: string, connectorId: string) =>
   `${foundry(workspaceId)}/connectors/${enc(connectorId)}`;
 
-// While a sync is queued or running its page polls this often.
+// While a sync is queued or running its page polls this often at first.
 export const SYNC_POLL_MS = 1500;
+
+// How often a sync that has run at least this long is asked about, the
+// longest first: one of 30 seconds shows its end at once, and one of an hour
+// isn't asked about every other second. Steps, never a wait that grows with
+// the clock: a query's timer starts over whenever a render finds another
+// wait, so a page that renders often would never ask.
+const SLOWER_SYNC_POLLS = [
+  { afterMs: 10 * 60_000, pollMs: 10_000 },
+  { afterMs: 3 * 60_000, pollMs: 5000 },
+  { afterMs: 45_000, pollMs: 3000 },
+];
+
+/** How long to wait before asking about a live sync again. */
+export function syncPollMs(sync: ConnectorSync | null | undefined) {
+  const age = Date.now() - Date.parse(sync?.startedAt || sync?.createdAt || "");
+  return (
+    SLOWER_SYNC_POLLS.find((step) => age >= step.afterMs)?.pollMs ??
+    SYNC_POLL_MS
+  );
+}
+
 // While an API source shown waits for its pieces (model.ts's
 // eventSourceWaiting), its sends and the connectors are polled this often.
 export const EVENT_POLL_MS = 3000;
 
+// How long the connector kinds stay fresh. They change with the workspace's
+// plan, its Slack install and which connection reads through it, each of
+// which reads them again.
+const KINDS_STALE_MS = 5 * 60_000;
+
 /**
- * The kinds the WFE's catalog offers. A local build offers no API source: its
- * senders reach one only through the Helix MCP, which a local install doesn't
- * run, and the local API refuses its send tokens.
+ * The kinds the WFE's catalog offers. They sit under the connectors' key, so
+ * making, changing or deleting a connector refreshes them. A local build
+ * offers no API source: its senders reach one only through the Helix MCP,
+ * which a local install doesn't run, and the local API refuses its send
+ * tokens.
  */
 export const connectorKindsQuery = (workspaceId: string) => ({
-  queryKey: [workspaceId, "connector-kinds"],
+  queryKey: [workspaceId, "connectors", "kinds"],
+  staleTime: KINDS_STALE_MS,
   queryFn: async () => {
     const res = await api<ListConnectorKindsResponse>(
       `${foundry(workspaceId)}/connector-kinds`,
@@ -100,10 +129,13 @@ export const connectorsQuery = (workspaceId: string, waiting = false) => ({
     );
     return r;
   },
-  refetchInterval: (q: { state: { data?: ListConnectorsResponse } }) =>
-    q.state.data?.connectors?.some((c) => isLiveSync(c.lastSync))
-      ? SYNC_POLL_MS
-      : waiting && EVENT_POLL_MS,
+  refetchInterval: (q: { state: { data?: ListConnectorsResponse } }) => {
+    const waits = (q.state.data?.connectors || []).flatMap((c) =>
+      isLiveSync(c.lastSync) ? [syncPollMs(c.lastSync)] : [],
+    );
+    if (waiting) waits.push(EVENT_POLL_MS);
+    return waits.length > 0 && Math.min(...waits);
+  },
 });
 
 // How long the shell's read of the connectors that need signing in again
@@ -180,7 +212,8 @@ export const connectorSyncQuery = (workspaceId: string, syncId: string) => ({
       `${foundry(workspaceId)}/connector-syncs/${enc(syncId)}`,
     ),
   refetchInterval: (q: { state: { data?: ConnectorSyncResponse } }) =>
-    !q.state.data || isLiveSync(q.state.data.sync) ? SYNC_POLL_MS : false,
+    (!q.state.data || isLiveSync(q.state.data.sync)) &&
+    syncPollMs(q.state.data?.sync),
 });
 
 /** Tests a credential and settings without saving them. */

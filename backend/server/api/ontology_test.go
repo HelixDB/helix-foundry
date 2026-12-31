@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,16 @@ func (s *ontologyStore) GetActiveFoundryAIConfig(context.Context, string) (*foun
 // ontology_plans_test.go's real store does.
 func (s *ontologyStore) LiveOntologyPlan(context.Context, string) (*foundrymodel.OntologyPlan, error) {
 	return nil, foundrystore.ErrNotFound
+}
+
+// ListLiveOntologyPlans and ListPlanStepEntries answer none, as
+// LiveOntologyPlan does.
+func (s *ontologyStore) ListLiveOntologyPlans(context.Context, []string) (map[string]*foundrymodel.OntologyPlan, error) {
+	return nil, nil
+}
+
+func (s *ontologyStore) ListPlanStepEntries(context.Context, []string) (map[string]int, error) {
+	return nil, nil
 }
 
 // ListSubgraphReviews answers none.
@@ -127,6 +138,23 @@ func (s *ontologyStore) GetOntologyVersionScope(ctx context.Context, ontologyID,
 		return []string{}, nil
 	}
 	return *v.DocumentSetIDs, nil
+}
+
+// ListOntologyVersionSources is what a version was stored with, its scope
+// as GetOntologyVersionScope reads it.
+func (s *ontologyStore) ListOntologyVersionSources(ctx context.Context, ids []string) (map[string]*foundrymodel.OntologyVersionSources, error) {
+	out := map[string]*foundrymodel.OntologyVersionSources{}
+	for _, v := range s.versions {
+		if !slices.Contains(ids, v.ID) {
+			continue
+		}
+		scope, err := s.GetOntologyVersionScope(ctx, v.OntologyID, v.ID)
+		if err != nil {
+			return nil, err
+		}
+		out[v.ID] = &foundrymodel.OntologyVersionSources{OntologyID: v.OntologyID, GenerationID: v.GenerationID, DocumentSetIDs: scope, Subgraphs: v.Subgraphs}
+	}
+	return out, nil
 }
 
 // GetOntologyVersionSubgraphs is the list a version was stored with.

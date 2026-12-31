@@ -264,7 +264,7 @@
   grid-auto-rows: auto;
 }
 .db-tile > .ak-visual,
-.db-tile .ak-visual-wait {
+.db-row > .ak-visual-wait {
   margin: 0;
 }
 .db-tile > .ak-visual {

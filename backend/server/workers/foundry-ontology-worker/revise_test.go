@@ -60,6 +60,12 @@ type evaluationFixture struct {
 func (f *evaluationFixture) Get(context.Context, string) (ports.Database, error) {
 	return ports.Database{TenantID: "tenant", WorkspaceID: "ws"}, nil
 }
+
+// List is the API's alone: nothing here lists databases.
+func (*evaluationFixture) List(context.Context, []string) (map[string]ports.Database, error) {
+	return nil, errors.New("unexpected list of databases")
+}
+
 func (f *evaluationFixture) Live(ctx context.Context, id string) (ports.Database, error) {
 	return f.Get(ctx, id)
 }

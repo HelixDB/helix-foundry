@@ -153,6 +153,23 @@ describe("local /papi", () => {
     expect(rebound.res.status).toBe(403);
   });
 
+  it("ends a graph read at the API once its browser has gone", async () => {
+    const gone = new AbortController();
+    const { upstream } = await call(
+      "/v1/workspaces/ws_1/foundry/ontologies/ont_1/loads/load_1:read",
+      {
+        method: "POST",
+        body: "{}",
+        signal: gone.signal,
+        headers: csrfFor(createCsrfToken(config.csrfSecret, "local")),
+      },
+    );
+    const { signal } = upstream.mock.calls[0]![1]!;
+    expect(signal!.aborted).toBe(false);
+    gone.abort();
+    expect(signal!.aborted).toBe(true);
+  });
+
   it("refuses an unsafe call from another origin", async () => {
     const { res, upstream } = await call("/v1/workspaces", {
       method: "POST",

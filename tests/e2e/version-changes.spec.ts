@@ -8,7 +8,7 @@ import { expect, mock, signIn, test } from "./support/mock";
 
 const SALES = "/ontology/ont_acme_sales";
 const changesPanel = (page: Page, from: string) =>
-  page.locator(".hf-panel").filter({
+  page.getByRole("region", { name: "Changes" }).filter({
     has: page.getByRole("heading", { level: 3, name: `Changes from ${from}` }),
   });
 const setCurrents = async () =>
@@ -23,12 +23,18 @@ test("Make current lists what a version drops, and asks before it replaces the c
   await page.goto(`${SALES}/versions/ver_sales_1`);
   // Against the current version, version 1 lacks what enrichment added.
   const panel = changesPanel(page, "v2");
-  await expect(panel).toContainText(
-    "v2 is the current version. Making this one current replaces it.",
-  );
   await expect(panel.getByText("6 removed")).toBeVisible();
   await expect(panel.getByText("1 changed")).toBeVisible();
   await expect(panel.getByText(/\d+ added/)).toHaveCount(0);
+  // What each is opens on request.
+  await expect(panel.locator("details")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Show changes" }).click();
+  await expect(
+    panel.getByRole("button", { name: "Hide changes" }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await expect(panel).toContainText(
+    "v2 is the current version. Making this one current replaces it.",
+  );
   // What it removed is open; what changed, on request.
   const removed = panel.locator("details").filter({ hasText: "Removed (6)" });
   await expect(removed).toHaveAttribute("open", "");
@@ -99,6 +105,7 @@ test("Make current lists what a version drops, and asks before it replaces the c
   // Version 2 drops nothing of version 1: Make current asks as it always has.
   await page.goto(`${SALES}/versions/ver_sales_2`);
   const back = changesPanel(page, "v1");
+  await back.getByRole("button", { name: "Show changes" }).click();
   await expect(back).toContainText("v1 is the current version.");
   await expect(back.getByText("6 added")).toBeVisible();
   await expect(back.getByText("1 changed")).toBeVisible();
@@ -120,6 +127,23 @@ test("Make current lists what a version drops, and asks before it replaces the c
   expect(await setCurrents()).toHaveLength(2);
 });
 
+test("says it couldn't read what the current version came from, never that it came from none, and Retry reads it", async ({
+  page,
+}) => {
+  await signIn(page);
+  const generation = /\/generations\/[^/?]+$/;
+  await page.route(generation, (route) =>
+    route.fulfill({ status: 404, json: { code: 5, message: "not found" } }),
+  );
+  await page.goto(`${SALES}/versions/ver_sales_2`);
+  const row = page.getByRole("region", { name: "Changes" });
+  await expect(row).toContainText("Couldn’t read the version to compare with");
+  await expect(row).not.toContainText("drafted afresh");
+  await page.unroute(generation);
+  await row.getByRole("button", { name: "Retry" }).click();
+  await expect(changesPanel(page, "v1").getByText("6 added")).toBeVisible();
+});
+
 test("versions of two formats aren't compared, and Make current asks as it always has", async ({
   page,
 }) => {
@@ -138,7 +162,12 @@ test("versions of two formats aren't compared, and Make current asks as it alway
   await expect(
     dialog.getByRole("button", { name: "Make current" }),
   ).toBeEnabled();
-  await expect(page.locator(".on-changes")).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "What changed can’t be listed: it can’t be compared with the current version.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByText(/^Changes from/)).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
 });
 

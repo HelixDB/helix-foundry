@@ -34,12 +34,13 @@ export function createCsrfToken(
   return `${VERSION}.${expiresAt}.${nonce}.${signature(secret, sessionId, expiresAt, nonce)}`;
 }
 
-export function verifyCsrfToken(
+/** The seconds `token` has left for this session: 0 once it doesn't verify. */
+export function csrfSecondsLeft(
   token: string,
   secret: string,
   sessionId: string,
   nowSeconds = Math.floor(Date.now() / 1000),
-): boolean {
+): number {
   const [version, expiry, nonce, supplied, ...extra] = token.split(".");
   if (
     version !== VERSION ||
@@ -48,13 +49,19 @@ export function verifyCsrfToken(
     !BASE64URL_256_BIT.test(nonce || "") ||
     !BASE64URL_256_BIT.test(supplied || "")
   )
-    return false;
+    return 0;
   const expiresAt = Number(expiry);
-  if (!Number.isSafeInteger(expiresAt) || expiresAt <= nowSeconds) return false;
+  if (!Number.isSafeInteger(expiresAt) || expiresAt <= nowSeconds) return 0;
   const a = Buffer.from(supplied!, "utf8"),
     b = Buffer.from(signature(secret, sessionId, expiresAt, nonce!), "utf8");
-  return a.length === b.length && timingSafeEqual(a, b);
+  return a.length === b.length && timingSafeEqual(a, b)
+    ? expiresAt - nowSeconds
+    : 0;
 }
+
+export const verifyCsrfToken = (
+  ...token: Parameters<typeof csrfSecondsLeft>
+): boolean => csrfSecondsLeft(...token) > 0;
 
 /** One cookie's value from the request's Cookie header. */
 export function readCookie(request: Request, name: string): string | null {

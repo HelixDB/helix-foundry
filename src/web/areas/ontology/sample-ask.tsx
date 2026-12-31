@@ -1,3 +1,4 @@
+import "../agent/agent.css";
 import { useRef, useState } from "react";
 import { ArrowUp, CornerDownRight, Hourglass } from "lucide-react";
 import { Button, Panel, cx, formatKeys } from "../../kit";

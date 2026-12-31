@@ -4,6 +4,7 @@ import { THEME_BACKGROUNDS, THEME_BOOT } from "@/shared/theme";
 import { FONT_BOOT } from "@/shared/font";
 import { fontVariables } from "@/web/fonts";
 import { SLACK_RETURN_BOOT } from "@/web/areas/workspace/slack-return";
+import { SIDEBAR_WIDTH_BOOT } from "@/web/shell/sidebar-width";
 import { Telemetry } from "@/web/telemetry";
 // Global styles, in helix-foundry's order (apps/web/src/main.tsx).
 import "@/web/style.css";
@@ -32,16 +33,21 @@ export const viewport: Viewport = {
   ],
 };
 
-// THEME_BOOT and FONT_BOOT set data-theme and data-font on <html> before
-// first paint, so the server's <html> differs from the DOM React hydrates:
-// suppressHydrationWarning. Helix Mono, Geist and Geist Mono are self-hosted
-// by next/font (src/web/fonts.ts; only Helix Mono preloaded); their
-// variables feed the font tokens (src/web/workspace.css).
+// THEME_BOOT, FONT_BOOT and SIDEBAR_WIDTH_BOOT set data-theme, data-font and
+// the sidebar's width on <html> before first paint, so the server's <html>
+// differs from the DOM React hydrates: suppressHydrationWarning. Helix Mono,
+// Geist and Geist Mono are self-hosted by next/font (src/web/fonts.ts; only
+// Helix Mono preloaded); their variables feed the font tokens
+// (src/web/workspace.css).
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={fontVariables} suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT + FONT_BOOT }} />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: THEME_BOOT + FONT_BOOT + SIDEBAR_WIDTH_BOOT,
+          }}
+        />
         {/* Slack's and Helix's returns leave the URL before the tracker or
             the app reads it. */}
         <script dangerouslySetInnerHTML={{ __html: SLACK_RETURN_BOOT }} />
