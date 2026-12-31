@@ -398,7 +398,7 @@ func (r *runner) budget(ctx context.Context, job *model.FoundryGraphJob, a *atte
 		}
 		monthCap := month.CapFor(job.RequestedByUserID)
 		jobLeft := int64(g.MaxJobUSD*1e6) - job.Spend.USDMicros - a.spent
-		monthLeft := monthCap - monthSpent
+		monthLeft := monthCap.Left(monthSpent)
 		switch {
 		case jobLeft <= 0:
 			return 0, &failure{Budget: true, Message: fmt.Sprintf("the load spent its $%.2f cap", g.MaxJobUSD)}, nil

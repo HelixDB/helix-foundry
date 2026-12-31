@@ -1032,7 +1032,7 @@ func (s *Service) planResponse(ctx context.Context, ontologyID, planID string) (
 		Id: plan.ID, OntologyId: plan.OntologyID, State: string(plan.State), Revision: int32(plan.Revision), Plan: draftPlanToProto(plan.Plan),
 		ReviewAfterFirst: plan.ReviewAfterFirst, PauseRequested: plan.PauseRequested, MaxUsdMicros: plan.MaxUSDMicros, LoadWhenDone: plan.LoadWhenDone,
 		CreatedByUserId: plan.CreatedByUserID, CreatedAt: timestamppb.New(plan.CreatedAt), UpdatedAt: timestamppb.New(plan.UpdatedAt),
-		SpentUsdMicros: run.Spent(), MaxTables: int32(s.deps.Cfg.Foundry.Ontology.MaxTables),
+		SpentUsdMicros: run.Spent(), MaxTables: int32(max(s.deps.Cfg.Foundry.Ontology.MaxTables, 0)),
 	}
 	for _, f := range []struct{ src, dst *string }{{plan.BaseVersionID, &out.BaseVersionId}, {plan.ProposedByGenerationID, &out.ProposedByGenerationId},
 		{plan.DriverUserID, &out.DriverUserId}} {

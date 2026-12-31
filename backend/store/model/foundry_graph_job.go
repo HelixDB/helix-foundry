@@ -313,18 +313,19 @@ const (
 // person one job's worth of the month.
 type FoundryGraphBudget struct {
 	Since         time.Time
-	CapMicros     int64
+	CapMicros     Cap
 	ReserveMicros int64
 }
 
 // CapFor is the month's cap for a job requestedBy a person, or by nobody
 // (nil): a refresh, or an extract no one asked for, stops ReserveMicros
-// short of CapMicros.
-func (b FoundryGraphBudget) CapFor(requestedBy *string) int64 {
-	if requestedBy == nil {
-		return b.CapMicros - b.ReserveMicros
+// short of CapMicros, and is held back at nothing by no cap.
+func (b FoundryGraphBudget) CapFor(requestedBy *string) Cap {
+	if requestedBy != nil || b.CapMicros == NoCap {
+		return b.CapMicros
 	}
-	return b.CapMicros
+	// Never below 0, where a reserve past the cap could read as NoCap.
+	return max(b.CapMicros-Cap(b.ReserveMicros), 0)
 }
 
 // FoundrySetAllowance is what work no person started (refreshes, and

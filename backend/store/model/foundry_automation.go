@@ -394,7 +394,7 @@ const (
 // FoundryAutomationLimits are a workspace's limits on automations' runs.
 type FoundryAutomationLimits struct {
 	// RunsPerDay is how many runs its automations start in any 24 hours.
-	RunsPerDay int
+	RunsPerDay Cap
 }
 
 // FoundryAutomationRunEnd ends a claimed run: succeeded, or failed with why

@@ -1041,7 +1041,7 @@ func (s *mysqlDB) queueFoundryExtract(ctx context.Context, o *model.FoundryOntol
 	// A removal spends nothing, so only documents to extract wait for budget.
 	if removed == 0 {
 		spent, err := s.SumFoundryGraphJobSpend(ctx, o.WorkspaceID, budget.Since)
-		if err != nil || spent >= budget.CapFor(extract.RequestedByUserID) {
+		if err != nil || budget.CapFor(extract.RequestedByUserID).Left(spent) <= 0 {
 			return false, err
 		}
 	}

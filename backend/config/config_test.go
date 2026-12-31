@@ -83,7 +83,7 @@ func TestValidateRoles(t *testing.T) {
 			"foundry.onboarding.research.monthly_usd"},
 		"plan advice's hour": {func(c *Config) { c.Foundry.Ontology.PlanAdvice.PerUserPerHour = 0 }, Roles{API: true},
 			"foundry.ontology.plan_advice.per_user_per_hour"},
-		"plan advice's month": {func(c *Config) { c.Foundry.Ontology.PlanAdvice.MonthlyUSD = -1 }, Roles{API: true},
+		"plan advice's month": {func(c *Config) { c.Foundry.Ontology.PlanAdvice.MonthlyUSD = 0 }, Roles{API: true},
 			"foundry.ontology.plan_advice.monthly_usd"},
 		"the worker's answer wait": {func(c *Config) { c.Foundry.Ontology.AnswerDays = 0 }, Roles{OntologyWorker: true}, "foundry.ontology.answer_days"},
 		"the worker's question rounds": {func(c *Config) { c.Foundry.Ontology.MaxQuestionRounds = 0 }, Roles{OntologyWorker: true},
@@ -114,7 +114,6 @@ func TestValidateRoles(t *testing.T) {
 			c.Foundry.Automations.Enabled, c.Foundry.Automations.Lease = true, MinAutomationLease-time.Second
 		}, Roles{AutomationWorker: true}, "lease at least 4m0s"},
 		"the heal worker's every": {func(c *Config) { c.Foundry.Heal.Enabled, c.Foundry.Heal.Every = true, 0 }, Roles{HealWorker: true}, "foundry.heal"},
-		"review advice's month":   {func(c *Config) { c.Foundry.Reviews.Advise.MonthlyUSD = -1 }, Roles{GraphWorker: true}, "advise.monthly_usd"},
 		"review advice's cards a call": {func(c *Config) { c.Foundry.Reviews.Advise.CardsPerCall = 11 }, Roles{GraphWorker: true},
 			"cards_per_call must be 1 to 10"},
 		"review advice's no cards a call": {func(c *Config) { c.Foundry.Reviews.Advise.CardsPerCall = 0 }, Roles{API: true},
@@ -1493,10 +1492,129 @@ func TestCompanyResearchDefaults(t *testing.T) {
 	if r != (CompanyResearchConfig{PerUserPerHour: 20, MonthlyUSD: 2}) || r.MonthlyMicros() != 2_000_000 {
 		t.Fatalf("defaults = %+v", r)
 	}
-	for _, usd := range []float64{-1, math.NaN(), math.Inf(1)} {
-		r.MonthlyUSD = usd
-		if err := r.validate("foundry.onboarding.research"); err == nil {
-			t.Fatalf("monthly_usd %v passed", usd)
+}
+
+// Every setting that may be -1, no cap, is one only a self-hosted install
+// may set so: hosted refuses it by name, whatever the process runs. Any
+// other negative, NaN and an infinity are no cap's value on either, and 0 is
+// refused too, but where it means nothing is spent.
+func TestCaps(t *testing.T) {
+	type setting struct {
+		key string
+		set func(*Foundry, float64)
+		// run is what one run may cost, in dollars: a month under it is
+		// refused. 0 for a count, and for a month no run is checked against.
+		run float64
+		// spendsNothing is a month whose 0 turns the work off.
+		spendsNothing bool
+	}
+	settings := []setting{
+		{key: "foundry.ai.probe.per_hour", set: func(f *Foundry, v float64) { f.AI.Probe.PerHour = model.Cap(v) }},
+		{key: "foundry.agent.monthly_usd", set: func(f *Foundry, v float64) { f.Agent.MonthlyUSD = v }, run: 0.5},
+		{key: "foundry.agent.per_hour", set: func(f *Foundry, v float64) { f.Agent.PerHour = model.Cap(v) }},
+		{key: "foundry.ask.monthly_usd", set: func(f *Foundry, v float64) { f.Ask.MonthlyUSD = v }, run: 0.5},
+		{key: "foundry.ask.per_hour", set: func(f *Foundry, v float64) { f.Ask.PerHour = model.Cap(v) }},
+		{key: "foundry.ask.grantee_monthly_usd", set: func(f *Foundry, v float64) { f.Ask.GranteeMonthlyUSD = v }, run: 0.5},
+		{key: "foundry.ask.grantee_per_hour", set: func(f *Foundry, v float64) { f.Ask.GranteePerHour = model.Cap(v) }},
+		{key: "foundry.automations.max_per_workspace", set: func(f *Foundry, v float64) { f.Automations.MaxPerWorkspace = model.Cap(v) }},
+		{key: "foundry.automations.monthly_usd", set: func(f *Foundry, v float64) { f.Automations.MonthlyUSD = v }, run: 0.5},
+		{key: "foundry.automations.runs_per_day", set: func(f *Foundry, v float64) { f.Automations.RunsPerDay = model.Cap(v) }},
+		{key: "foundry.documents.deep_read.monthly_usd", set: func(f *Foundry, v float64) { f.Documents.DeepRead.MonthlyUSD = v }, spendsNothing: true},
+		{key: "foundry.documents.max_per_workspace", set: func(f *Foundry, v float64) { f.Documents.MaxPerWorkspace = model.Cap(v) }},
+		{key: "foundry.graph.monthly_usd", set: func(f *Foundry, v float64) { f.Graph.MonthlyUSD = v }, run: 10},
+		{key: "foundry.onboarding.research.monthly_usd", set: func(f *Foundry, v float64) { f.Onboarding.Research.MonthlyUSD = v }},
+		{key: "foundry.onboarding.research.per_user_per_hour", set: func(f *Foundry, v float64) { f.Onboarding.Research.PerUserPerHour = model.Cap(v) }},
+		{key: "foundry.ontology.max_tables", set: func(f *Foundry, v float64) { f.Ontology.MaxTables = model.Cap(v) }},
+		{key: "foundry.ontology.per_hour", set: func(f *Foundry, v float64) { f.Ontology.PerHour = model.Cap(v) }},
+		{key: "foundry.ontology.plan_advice.monthly_usd", set: func(f *Foundry, v float64) { f.Ontology.PlanAdvice.MonthlyUSD = v }},
+		{key: "foundry.ontology.plan_advice.per_user_per_hour", set: func(f *Foundry, v float64) { f.Ontology.PlanAdvice.PerUserPerHour = model.Cap(v) }},
+		{key: "foundry.reviews.advise.monthly_usd", set: func(f *Foundry, v float64) { f.Reviews.Advise.MonthlyUSD = v }, spendsNothing: true},
+		{key: "foundry.workflows.assess.monthly_usd", set: func(f *Foundry, v float64) { f.Workflows.Assess.MonthlyUSD = v }, spendsNothing: true},
+	}
+	everywhere := every
+	everywhere.AutomationWorker = true
+	// with is what a host running every part says of the setting as v.
+	with := func(local bool, s setting, v float64) error {
+		c := Defaults()
+		c.Foundry.Agent.Enabled, c.Foundry.Automations.Enabled = true, true
+		c.Foundry.Sync.DataBucket = "foundry-data"
+		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+		c.Foundry.AI.Default = helixClaude()
+		if local {
+			c.Host.Local = true
+			c.Read.Address = "127.0.0.1:50068"
+			plans := DefaultPlans()
+			c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Kinds: plans[len(plans)-1].Kinds, Sync: plans[len(plans)-1].Sync}}
+		}
+		s.set(&c.Foundry, v)
+		return c.Validate(everywhere)
+	}
+	for _, s := range settings {
+		t.Run(s.key, func(t *testing.T) {
+			if err := with(true, s, -1); err != nil {
+				t.Fatalf("a self-hosted install may not lift the cap: %v", err)
+			}
+			if err, want := with(false, s, -1), s.key+" is -1 (no cap), which only a self-hosted install may set"; err == nil || err.Error() != want {
+				t.Fatalf("hosted took -1: %v, want %q", err, want)
+			}
+			dollars := strings.HasSuffix(s.key, "_usd")
+			for _, local := range []bool{false, true} {
+				if err := with(local, s, 1000); err != nil {
+					t.Fatalf("local %v, a cap of 1000: %v", local, err)
+				}
+				refused := []float64{-2}
+				if dollars {
+					refused = append(refused, -0.5, -1.000001, math.NaN(), math.Inf(1), math.Inf(-1))
+				}
+				if s.run > 0 {
+					refused = append(refused, s.run-0.01)
+				}
+				if !s.spendsNothing {
+					refused = append(refused, 0)
+				}
+				for _, v := range refused {
+					// A group's own check names its settings after the group.
+					if err := with(local, s, v); err == nil || !contains(err.Error(), s.key[strings.LastIndex(s.key, ".")+1:]) {
+						t.Errorf("local %v took %v: %v", local, v, err)
+					}
+				}
+				if s.spendsNothing {
+					if err := with(local, s, 0); err != nil {
+						t.Errorf("local %v, spending nothing: %v", local, err)
+					}
+				}
+			}
+		})
+	}
+
+	// The guard isn't a role's: a process that never reads the setting
+	// refuses it too, so none of a deployment starts uncapped.
+	c := Defaults()
+	c.Foundry.Ask.PerHour = model.NoCap
+	if err := c.Validate(Roles{}); err == nil || !contains(err.Error(), "foundry.ask.per_hour is -1") {
+		t.Fatalf("Validate with no roles = %v", err)
+	}
+}
+
+// A month in dollars is a cap in millionths of one, and -1 is no cap for a
+// person's work and for work no one started alike.
+func TestMonthlyMicros(t *testing.T) {
+	for name, month := range map[string]func(usd float64) model.Cap{
+		"ask":         func(usd float64) model.Cap { return AskConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"a grantee":   func(usd float64) model.Cap { return AskConfig{GranteeMonthlyUSD: usd}.GranteeMonthlyMicros() },
+		"Founder":     func(usd float64) model.Cap { return AssistantConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"automations": func(usd float64) model.Cap { return AutomationsConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"research":    func(usd float64) model.Cap { return CompanyResearchConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"deep reads":  func(usd float64) model.Cap { return DeepReadConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"advice":      func(usd float64) model.Cap { return ReviewAdviceConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"assessments": func(usd float64) model.Cap { return WorkflowAssessConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"loads":       func(usd float64) model.Cap { return GraphConfig{MonthlyUSD: usd}.MonthBudget(time.Now()).CapMicros },
+		"refreshes": func(usd float64) model.Cap {
+			return GraphConfig{MonthlyUSD: usd}.MonthBudget(time.Now()).CapFor(nil)
+		},
+	} {
+		if got := []model.Cap{month(-1), month(0), month(2.01)}; !slices.Equal(got, []model.Cap{model.NoCap, 0, 2_010_000}) {
+			t.Errorf("%s: %v", name, got)
 		}
 	}
 }

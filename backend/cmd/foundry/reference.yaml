@@ -99,7 +99,8 @@ foundry:
     # the agent's internal error (INTERNAL) gets at most
     # engine.InternalAttempts.
     max_attempts: 3
-    # MaxTables caps the tables, synced and table files, one generation reads.
+    # MaxTables caps the tables, synced and table files, one generation
+    # reads. It and PerHour may be -1, no cap, on a self-hosted install.
     max_tables: 200
     # PerHour caps the generations a workspace may start in an hour; the
     # backend checks it when one is requested.
@@ -162,7 +163,8 @@ foundry:
     # answers one draft with no reason, as any failure of advice does.
     plan_advice:
       # PerUserPerHour is how many calls one person makes in an hour:
-      # research and goals together, or advice alone.
+      # research and goals together, or advice alone. Both limits may be -1,
+      # no cap, on a self-hosted install.
       per_user_per_hour: 30
       # MonthlyUSD is a workspace's monthly budget for them, apart from every
       # other: a call is made only while what the month spent plus the
@@ -224,7 +226,8 @@ foundry:
     media_types: ["text/markdown", "text/mdx", "text/plain", "application/json", "text/csv", "text/tab-separated-values", "application/x-ndjson", "application/vnd.apache.parquet", "application/pdf", "text/vtt"]
     # MaxPerWorkspace caps a workspace's uploads: those uploaded, and those
     # waiting for their bytes for less than UploadTTL (an older one was
-    # abandoned). A connector's documents take no place in it.
+    # abandoned). A connector's documents take no place in it. -1 is no cap,
+    # on a self-hosted install.
     max_per_workspace: 200
     # MaxPerStream caps the documents a connector keeps of one stream: a
     # full read keeps the newest MaxPerStream at the source, 1 to
@@ -251,7 +254,7 @@ foundry:
       # MonthlyUSD is a workspace's monthly budget for deep reads, apart from
       # every other task's: a read is queued only while what the month's
       # reads spent, what the live ones hold back and its own worst case fit
-      # it.
+      # it. 0 spends nothing; -1 is no cap, on a self-hosted install.
       monthly_usd: 10
       # Concurrency is how many pages of one read are read at once.
       concurrency: 4
@@ -311,7 +314,8 @@ foundry:
     # MaxJobUSD caps one job's model spend; MonthlyUSD a workspace's per
     # calendar month, across its ontologies, checked before work is queued
     # and when it runs (MonthBudget). Work no person started stops MaxJobUSD
-    # short of MonthlyUSD, which must be above it.
+    # short of MonthlyUSD, which must be above it, or -1, no cap, on a
+    # self-hosted install.
     max_job_usd: 20
     monthly_usd: 100
     # Apply makes a refresh bring the current load up to date in place,
@@ -408,7 +412,8 @@ foundry:
     read_scan_entities: 20000
     # MonthlyUSD is a workspace's monthly budget for questions, separate
     # from foundry.graph.monthly_usd; MaxRunning and PerHour bound its
-    # questions at once and asked in an hour.
+    # questions at once and asked in an hour. MonthlyUSD, PerHour and the
+    # grantee's two may be -1, no cap, on a self-hosted install.
     monthly_usd: 30
     max_running: 2
     per_hour: 30
@@ -727,7 +732,8 @@ foundry:
       # MonthlyUSD is a workspace's monthly budget for assessments, apart
       # from its questions' and loads'. An assessment is skipped once what
       # the month's charged plus MaxUSD would pass it; several workers may
-      # each start one at that edge, so it can pass by MaxUSD a worker.
+      # each start one at that edge, so it can pass by MaxUSD a worker. 0
+      # spends nothing; -1 is no cap, on a self-hosted install.
       monthly_usd: 20
       # MaxUSD is what one attempt is expected to spend at most: the agent
       # fits the run to the model's context, about 100,000 tokens at most.
@@ -748,7 +754,8 @@ foundry:
       # Founder's, questions' and loads'. A batch is sent only while what the
       # month spent plus the batch's worst case fits it; replicas advising
       # loads of one workspace at once can each pass that check, so a month
-      # may pass it by a batch's worst case a replica.
+      # may pass it by a batch's worst case a replica. 0 spends nothing; -1 is
+      # no cap, on a self-hosted install.
       monthly_usd: 10
       # MaxPerLoad is how many cards one claim of a load sends at most; a
       # load owed again (made current, or new cards indexed) may send more.
@@ -781,7 +788,8 @@ foundry:
     max_wall_secs: 240
     # PerHour is how many messages one user may send in an hour;
     # MonthlyUSD a workspace's monthly budget, reserved as each turn is
-    # claimed; MaxRunning its turns at once.
+    # claimed; MaxRunning its turns at once. PerHour and MonthlyUSD may be
+    # -1, no cap, on a self-hosted install.
     per_hour: 30
     monthly_usd: 30
     max_running: 2
@@ -824,7 +832,8 @@ foundry:
     # WatchBatch how many look in one tick.
     watch_every: 30s
     watch_batch: 200
-    # MaxPerWorkspace is how many automations a workspace keeps.
+    # MaxPerWorkspace is how many automations a workspace keeps. It,
+    # RunsPerDay and MonthlyUSD may be -1, no cap, on a self-hosted install.
     max_per_workspace: 50
     # RunsPerDay is how many runs a workspace's automations start in any 24
     # hours; past it a trigger's run is recorded skipped, and Run now refused.
@@ -1013,7 +1022,8 @@ foundry:
   onboarding:
     research:
       # PerUserPerHour is how many calls one person makes in an hour:
-      # research and goals together, or advice alone.
+      # research and goals together, or advice alone. Both limits may be -1,
+      # no cap, on a self-hosted install.
       per_user_per_hour: 20
       # MonthlyUSD is a workspace's monthly budget for them, apart from every
       # other: a call is made only while what the month spent plus the

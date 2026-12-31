@@ -524,7 +524,7 @@ type Store interface {
 	CreateOntologyVersion(ctx context.Context, v *model.OntologyVersion) error
 	SetCurrentOntologyVersion(ctx context.Context, workspaceID, ontologyID, versionID string, expected, by *string) (*model.FoundryLoadMove, error)
 	SameFoundrySplitRoot(ctx context.Context, ontologyID, a, b string) (bool, error)
-	EnqueueOntologyGeneration(ctx context.Context, gen *model.OntologyGeneration, perHour int) error
+	EnqueueOntologyGeneration(ctx context.Context, gen *model.OntologyGeneration, perHour model.Cap) error
 	CreateOntologyPlan(ctx context.Context, p *model.OntologyPlan) error
 	UpdateOntologyPlan(ctx context.Context, edit model.OntologyPlanEdit) (*model.OntologyPlan, error)
 	AdvanceOntologyPlan(ctx context.Context, args model.AdvanceArgs) (*model.OntologyPlan, error)
@@ -687,7 +687,7 @@ type Store interface {
 	HaltFoundryEnrichmentProvider(ctx context.Context, provider string, until time.Time, code string) error
 	ClearFoundryEnrichmentFiles(ctx context.Context, sweep model.FoundryEnrichmentSweep) error
 	AdvanceFoundryEnrichmentPurge(ctx context.Context, ontologyID string, load *model.FoundryGraphJob, nextJobID string, retryAfter time.Duration, maxAttempts int) (model.FoundryEnrichmentPurgeStep, error)
-	CreateFoundryAIConfig(ctx context.Context, c *model.FoundryAIConfig, perHour int) error
+	CreateFoundryAIConfig(ctx context.Context, c *model.FoundryAIConfig, perHour model.Cap) error
 	ClaimFoundryAIProbe(ctx context.Context, owner string, lease time.Duration, maxAttempts int) (*model.FoundryAIConfig, error)
 	ReleaseFoundryAIProbe(ctx context.Context, configID, owner string, maxAttempts int) error
 	ReturnFoundryAIProbe(ctx context.Context, configID, owner string) error
@@ -896,7 +896,7 @@ type Store interface {
 
 	// Automations: people's edits, approvals and runs by hand, and the
 	// foundry-automation-worker's fires and runs (foundry_automations.go)
-	CreateFoundryAutomation(ctx context.Context, a *model.FoundryAutomation, max int) error
+	CreateFoundryAutomation(ctx context.Context, a *model.FoundryAutomation, max model.Cap) error
 	UpdateFoundryAutomation(ctx context.Context, workspaceID, id, ownerUserID string, expected int64, u model.FoundryAutomationUpdate) (*model.FoundryAutomation, error)
 	ApproveFoundryAutomation(ctx context.Context, workspaceID, id, ownerUserID string, expected int64, next *time.Time) (*model.FoundryAutomation, error)
 	PauseFoundryAutomation(ctx context.Context, workspaceID, id string, by model.FoundryAutomationActor) (*model.FoundryAutomation, error)
@@ -934,7 +934,7 @@ type Store interface {
 
 	// Company research for a new ontology's goal (foundry_company_research.go):
 	// each model call started under its limits, then finished with its spend.
-	CheckFoundryCompanyResearchHour(ctx context.Context, userID string, perUserPerHour int) error
+	CheckFoundryCompanyResearchHour(ctx context.Context, userID string, perUserPerHour model.Cap) error
 	StartFoundryCompanyResearch(ctx context.Context, r *model.FoundryCompanyResearch, limits model.FoundryCompanyResearchLimits) error
 	FinishFoundryCompanyResearch(ctx context.Context, workspaceID, id string, result json.RawMessage, spend model.FoundryCompanyResearchSpend) error
 

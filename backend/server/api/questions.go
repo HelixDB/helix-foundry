@@ -405,10 +405,13 @@ func (s *Service) ListFoundryQuestions(ctx context.Context, req *foundryv1.ListF
 		log.From(ctx).Warn("read whether the workspace's questions are priced; listing them as metered", "workspace", o.WorkspaceID, "err", err)
 	}
 	a := s.deps.Cfg.Foundry.Ask
+	// No monthly budget binds the questions either way: the site and the MCP
+	// say so by unmetered, and 0 an hour is no hourly limit.
+	unmetered = unmetered || budget == foundrymodel.NoCap
 	resp := &foundryv1.ListFoundryQuestionsResponse{NextPageToken: next, Budget: &foundryv1.FoundryQuestionBudget{
-		MonthlyUsdMicros: budget, SpentUsdMicros: spend.SpentMicros, ReservedUsdMicros: spend.ReservedMicros,
+		MonthlyUsdMicros: int64(max(budget, 0)), SpentUsdMicros: spend.SpentMicros, ReservedUsdMicros: spend.ReservedMicros,
 		QuestionUsdMicros: a.MaxMicros(), MaxSteps: int32(a.MaxSteps), MaxWallSecs: int32(a.MaxWallSecs),
-		ConcurrentLimit: int32(limits.Running), HourlyLimit: int32(hourly), Unmetered: unmetered,
+		ConcurrentLimit: int32(limits.Running), HourlyLimit: int32(max(hourly, 0)), Unmetered: unmetered,
 	}}
 	for _, q := range questions {
 		listed := *q

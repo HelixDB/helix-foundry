@@ -388,7 +388,7 @@ func (s *foundryStore) CreateFoundryDocument(ctx context.Context, d *foundrymode
 	}
 	if err == nil {
 		if n, _ := s.CountFoundryDocuments(ctx, d.WorkspaceID, limit.PendingSince); found.Status == foundrymodel.FoundryDocumentPendingUpload &&
-			found.CreatedAt.Before(limit.PendingSince) && n >= limit.Max {
+			found.CreatedAt.Before(limit.PendingSince) && !limit.Max.Allows(int64(n)+1) {
 			return nil, false, foundrystore.ErrLimitExceeded
 		}
 		return found, true, nil
@@ -399,7 +399,7 @@ func (s *foundryStore) CreateFoundryDocument(ctx context.Context, d *foundrymode
 	case set.Owner != nil:
 		return nil, false, foundrystore.ErrConnectorOwned
 	}
-	if n, _ := s.CountFoundryDocuments(ctx, d.WorkspaceID, limit.PendingSince); n >= limit.Max {
+	if n, _ := s.CountFoundryDocuments(ctx, d.WorkspaceID, limit.PendingSince); !limit.Max.Allows(int64(n) + 1) {
 		return nil, false, foundrystore.ErrLimitExceeded
 	}
 	copied := *d

@@ -83,9 +83,9 @@ const generationStateColumn = `, turn_state`
 // that one's turn state under the ontology's lock (ErrNotContinuable when it
 // holds none). Every draft queued drops the states the ontology's other
 // stopped-early drafts kept.
-func (s *mysqlDB) EnqueueOntologyGeneration(ctx context.Context, gen *model.OntologyGeneration, perHour int) error {
-	if perHour < 1 {
-		return fmt.Errorf("ontology generations per hour must be positive")
+func (s *mysqlDB) EnqueueOntologyGeneration(ctx context.Context, gen *model.OntologyGeneration, perHour model.Cap) error {
+	if perHour == 0 {
+		return fmt.Errorf("ontology generations per hour must be set")
 	}
 	if gen.Input.Plan != nil {
 		return fmt.Errorf("a plan step is queued by AdvanceOntologyPlan")
@@ -115,13 +115,13 @@ func (s *mysqlDB) EnqueueOntologyGeneration(ctx context.Context, gen *model.Onto
 // checkGenerationHour is ErrLimitExceeded when the workspace started
 // perHour counted generations (generationCounted) in the past hour. The
 // caller holds the workspace's lock.
-func (s *mysqlDB) checkGenerationHour(ctx context.Context, workspaceID string, perHour int) error {
-	var lastHour int
+func (s *mysqlDB) checkGenerationHour(ctx context.Context, workspaceID string, perHour model.Cap) error {
+	var lastHour int64
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_ontology_generations
 WHERE workspace_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR AND `+generationCounted, workspaceID).Scan(&lastHour); err != nil {
 		return err
 	}
-	if lastHour >= perHour {
+	if !perHour.Allows(lastHour + 1) {
 		return ErrLimitExceeded
 	}
 	return nil

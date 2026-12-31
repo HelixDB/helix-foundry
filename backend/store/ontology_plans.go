@@ -438,8 +438,8 @@ func (s *mysqlDB) AdvanceOntologyPlan(ctx context.Context, args model.AdvanceArg
 			return nil, fmt.Errorf("a plan's step names its plan")
 		case !step.Mode.Valid():
 			return nil, fmt.Errorf("unknown plan step mode %q", step.Mode)
-		case step.Counted && args.PerHour < 1:
-			return nil, fmt.Errorf("ontology generations per hour must be positive")
+		case step.Counted && args.PerHour == 0:
+			return nil, fmt.Errorf("ontology generations per hour must be set")
 		case (step.Mode == model.PlanStepExports) != (gen.Input.Revise != nil):
 			return nil, fmt.Errorf("a plan's exports step, and only it, is a revision")
 		}

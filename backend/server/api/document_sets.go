@@ -399,7 +399,7 @@ func (s *Service) foundryDocumentSetProtos(ctx context.Context, workspaceID stri
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "read the month's graph spend: %v", err)
 		}
-		monthSpent = spent >= budget.CapFor(nil)
+		monthSpent = budget.CapFor(nil).Left(spent) <= 0
 	}
 	out := make([]*foundryv1.FoundryDocumentSet, len(sets))
 	for i, set := range sets {

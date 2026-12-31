@@ -181,8 +181,9 @@ type OnboardingConfig struct {
 // whatever came of it.
 type CompanyResearchConfig struct {
 	// PerUserPerHour is how many calls one person makes in an hour:
-	// research and goals together, or advice alone.
-	PerUserPerHour int `koanf:"per_user_per_hour"`
+	// research and goals together, or advice alone. Both limits may be -1,
+	// no cap, on a self-hosted install.
+	PerUserPerHour model.Cap `koanf:"per_user_per_hour"`
 	// MonthlyUSD is a workspace's monthly budget for them, apart from every
 	// other: a call is made only while what the month spent plus the
 	// call's worst case fits it.
@@ -190,14 +191,14 @@ type CompanyResearchConfig struct {
 }
 
 // MonthlyMicros is MonthlyUSD in millionths of a US dollar.
-func (r CompanyResearchConfig) MonthlyMicros() int64 { return int64(math.Round(r.MonthlyUSD * 1e6)) }
+func (r CompanyResearchConfig) MonthlyMicros() model.Cap { return capMicros(r.MonthlyUSD) }
 
 // validate checks the limits at key, their place in the config.
 func (r CompanyResearchConfig) validate(key string) error {
 	switch {
-	case r.PerUserPerHour < 1:
+	case r.PerUserPerHour == 0:
 		return fmt.Errorf("%s.per_user_per_hour must be positive", key)
-	case !(r.MonthlyUSD > 0) || math.IsInf(r.MonthlyUSD, 0):
+	case r.MonthlyUSD == 0:
 		return fmt.Errorf("%s.monthly_usd must be positive", key)
 	}
 	return nil
@@ -271,6 +272,9 @@ func (c *Config) Validate(roles Roles) error {
 			return err
 		}
 	}
+	if err := c.validateCaps(); err != nil {
+		return err
+	}
 	if err := c.validateRoles(roles); err != nil {
 		return err
 	}
@@ -287,6 +291,61 @@ func (c *Config) Validate(roles Roles) error {
 	if f.Events.MaxExtracted > f.Documents.MaxPerStream {
 		return fmt.Errorf("foundry.events.max_extracted is %d; it must be at most foundry.documents.max_per_stream (%d), the most a stream keeps",
 			f.Events.MaxExtracted, f.Documents.MaxPerStream)
+	}
+	return nil
+}
+
+// noCapUSD is a monthly budget in dollars that is no cap, as model.NoCap is
+// for a count.
+const noCapUSD = float64(model.NoCap)
+
+// capMicros is a monthly budget in dollars as a cap in millionths of one:
+// model.NoCap for noCapUSD.
+func capMicros(usd float64) model.Cap {
+	if usd == noCapUSD {
+		return model.NoCap
+	}
+	return model.Cap(math.Round(usd * 1e6))
+}
+
+// validateCaps checks every setting that may be -1, no cap: a hosted
+// deployment may never set it, so none is uncapped by a mistake in its
+// config, and any other negative is no cap's value anywhere. What 0 means is
+// each setting's own (validateRoles): refused, or nothing may be spent.
+func (c *Config) validateCaps() error {
+	f := c.Foundry
+	for _, limit := range []struct {
+		key   string
+		value float64
+	}{
+		{"foundry.ai.probe.per_hour", float64(f.AI.Probe.PerHour)},
+		{"foundry.agent.monthly_usd", f.Agent.MonthlyUSD},
+		{"foundry.agent.per_hour", float64(f.Agent.PerHour)},
+		{"foundry.ask.monthly_usd", f.Ask.MonthlyUSD},
+		{"foundry.ask.per_hour", float64(f.Ask.PerHour)},
+		{"foundry.ask.grantee_monthly_usd", f.Ask.GranteeMonthlyUSD},
+		{"foundry.ask.grantee_per_hour", float64(f.Ask.GranteePerHour)},
+		{"foundry.automations.max_per_workspace", float64(f.Automations.MaxPerWorkspace)},
+		{"foundry.automations.monthly_usd", f.Automations.MonthlyUSD},
+		{"foundry.automations.runs_per_day", float64(f.Automations.RunsPerDay)},
+		{"foundry.documents.deep_read.monthly_usd", f.Documents.DeepRead.MonthlyUSD},
+		{"foundry.documents.max_per_workspace", float64(f.Documents.MaxPerWorkspace)},
+		{"foundry.graph.monthly_usd", f.Graph.MonthlyUSD},
+		{"foundry.onboarding.research.monthly_usd", f.Onboarding.Research.MonthlyUSD},
+		{"foundry.onboarding.research.per_user_per_hour", float64(f.Onboarding.Research.PerUserPerHour)},
+		{"foundry.ontology.max_tables", float64(f.Ontology.MaxTables)},
+		{"foundry.ontology.per_hour", float64(f.Ontology.PerHour)},
+		{"foundry.ontology.plan_advice.monthly_usd", f.Ontology.PlanAdvice.MonthlyUSD},
+		{"foundry.ontology.plan_advice.per_user_per_hour", float64(f.Ontology.PlanAdvice.PerUserPerHour)},
+		{"foundry.reviews.advise.monthly_usd", f.Reviews.Advise.MonthlyUSD},
+		{"foundry.workflows.assess.monthly_usd", f.Workflows.Assess.MonthlyUSD},
+	} {
+		switch {
+		case limit.value == noCapUSD && !c.Host.Local:
+			return fmt.Errorf("%s is -1 (no cap), which only a self-hosted install may set", limit.key)
+		case limit.value != noCapUSD && !(limit.value >= 0) || math.IsInf(limit.value, 0):
+			return fmt.Errorf("%s is %v; it must be positive, or -1 for no cap on a self-hosted install", limit.key, limit.value)
+		}
 	}
 	return nil
 }
@@ -478,8 +537,11 @@ func (c *Config) validateRoles(roles Roles) error {
 		return fmt.Errorf("foundry.ai.probe.lease %s must be at least its timeout %s plus %s, and %s for Founder's tool check while foundry.agent is on",
 			p.Lease, p.Timeout, AIProbeOverhead, AIToolCheckTimeout)
 	}
-	if roles.API && f.Ontology.PerHour < 1 {
+	if roles.API && f.Ontology.PerHour == 0 {
 		return fmt.Errorf("foundry.ontology.per_hour must be positive")
+	}
+	if (roles.API || roles.OntologyWorker) && f.Ontology.MaxTables == 0 {
+		return fmt.Errorf("foundry.ontology.max_tables must be positive")
 	}
 	if (roles.API || roles.OntologyWorker || roles.NotifyWorker) && f.Ontology.AnswerDays < 1 {
 		return fmt.Errorf("foundry.ontology.answer_days must be positive")
@@ -615,7 +677,7 @@ func (c *Config) validateGraphWorker() error {
 		// An attempt stops writing a Helix timeout before its lease could lapse (the rest is its time between
 		// renewals), and a retry reads the store once a write that timed out has committed or not.
 		return c.graphFloorError(g)
-	case g.MaxJobUSD <= 0 || g.MonthlyUSD <= g.MaxJobUSD:
+	case g.MaxJobUSD <= 0 || g.MonthlyUSD != noCapUSD && g.MonthlyUSD <= g.MaxJobUSD:
 		// Work no person started stops max_job_usd short of the month: at or below it, none would run.
 		return fmt.Errorf("foundry.graph max_job_usd must be positive and monthly_usd above max_job_usd")
 	case g.RebuildEvery <= 0:

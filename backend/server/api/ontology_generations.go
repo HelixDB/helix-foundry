@@ -313,7 +313,7 @@ func (s *Service) checkDraftSize(ctx context.Context, ws string, input foundrymo
 				"one CSV, TSV, JSON, JSONL or Parquet file that has been read, or one document set holding Markdown, MDX, text, a WebVTT transcript or a PDF whose text has been read")
 		}
 	}
-	if limit := s.deps.Cfg.Foundry.Ontology.MaxTables; limit > 0 && tables > limit {
+	if limit := s.deps.Cfg.Foundry.Ontology.MaxTables; !limit.Allows(int64(tables)) {
 		return status.Errorf(codes.InvalidArgument,
 			"these connectors and sets have %d tables (%d synced, %d files) and one generation covers at most %d; choose fewer connectors or sets",
 			tables, len(input.Tables), len(input.Documents), limit)

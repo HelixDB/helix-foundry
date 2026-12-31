@@ -92,6 +92,13 @@ func TestFoundryDeepReadQuote(t *testing.T) {
 			t.Fatalf("quote = %v", q)
 		}
 	})
+	t.Run("has no month's end with no cap", func(t *testing.T) {
+		s := deepReadService(t, &deepReadStore{doc: scannedDoc(), spend: foundrymodel.FoundryDeepReadSpend{SpentMicros: 1_000_000_000_000}})
+		s.deps.Cfg.Foundry.Documents.DeepRead.MonthlyUSD = -1
+		if q := quote(s); !q.GetAvailable() || q.GetMonthLeftUsdMicros() != 0 {
+			t.Fatalf("quote = %v", q)
+		}
+	})
 	t.Run("offers none for a PDF that read", func(t *testing.T) {
 		doc := scannedDoc()
 		doc.Read.Status, doc.Read.Error = foundrymodel.FoundryFileReadSucceeded, nil

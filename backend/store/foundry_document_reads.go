@@ -577,7 +577,7 @@ func (s *mysqlDB) RequestFoundryDeepRead(ctx context.Context, workspaceID, docum
 		if err != nil {
 			return err
 		}
-		if spend.SpentMicros+spend.ReservedMicros+int64(pages)*budget.WorstPageMicros > budget.CapMicros {
+		if !budget.CapMicros.Allows(spend.SpentMicros + spend.ReservedMicros + int64(pages)*budget.WorstPageMicros) {
 			return ErrLimitExceeded
 		}
 		if _, err := tx.db.ExecContext(ctx, `

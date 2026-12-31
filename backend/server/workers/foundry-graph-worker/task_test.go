@@ -2302,6 +2302,38 @@ func TestLoadOutcomes(t *testing.T) {
 		}
 	})
 
+	// With no monthly cap neither the month's spend nor what other loads hold
+	// of it bounds a load, a refresh no more than a person's: only its own
+	// cap does, which still stops it.
+	t.Run("sends what is left of the load's own cap with no monthly cap", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			requester *string
+			jobSpent  int64
+			maxUSD    float64
+		}{
+			"a person's load":     {new("user-1"), 2_000_000, 18},
+			"work no one started": {nil, 2_000_000, 18},
+			"a load at its cap":   {new("user-1"), 20_000_000, 0},
+		} {
+			t.Run(name, func(t *testing.T) {
+				h := newHarness(t)
+				h.task.cfg.MonthlyUSD = -1
+				h.task.runner.cfg.Foundry.Graph.MonthlyUSD = -1
+				release, _ := h.task.runner.grants.take("ws-1", 1_000_000_000, model.NoCap.Left(0))
+				defer release()
+				h.store.spent = 1_000_000_000_000
+				job := loadJob()
+				job.RequestedByUserID = tc.requester
+				job.Spend.USDMicros = tc.jobSpent
+				h.run(t, job)
+				_, extracts := h.agent.calls()
+				if extract := decodeExtract(t, extracts[0]); extract.Limits.MaxUSD != tc.maxUSD {
+					t.Fatalf("max_usd = %v, want %v", extract.Limits.MaxUSD, tc.maxUSD)
+				}
+			})
+		}
+	})
+
 	// Two loads of one workspace at once never spend past its month together:
 	// while another holds what the month can't spare, a load waits for it,
 	// and once that one gives its grant back the load extracts with all that

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	foundryconfig "github.com/helixdb/helix-foundry/backend/config"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
@@ -235,6 +236,26 @@ func TestLimitsFromEnvironment(t *testing.T) {
 	}
 	if s := f.Sync; s.Concurrency != 4 || s.MaxRunningPerWorkspace != 2 || s.MaxRowsPerTable != 5_000_000 || s.MaxTableBytes != 1<<30 {
 		t.Fatalf("foundry.sync = %+v", s)
+	}
+}
+
+// An install may lift a cap with -1, a count's and a month's alike: only
+// what may have none, and nothing else below zero.
+func TestNoCapFromEnvironment(t *testing.T) {
+	secrets(t)
+	t.Setenv("HELIX_FOUNDRY__ASK__PER_HOUR", "-1")
+	t.Setenv("HELIX_FOUNDRY__ASK__MONTHLY_USD", "-1")
+	t.Setenv("HELIX_FOUNDRY__GRAPH__MONTHLY_USD", "-1")
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := cfg.Foundry; f.Ask.PerHour != model.NoCap || f.Ask.MonthlyMicros() != model.NoCap || f.Graph.MonthBudget(time.Now()).CapFor(nil) != model.NoCap {
+		t.Fatalf("foundry.ask per_hour %v, monthly_usd %v; foundry.graph monthly_usd %v", f.Ask.PerHour, f.Ask.MonthlyUSD, f.Graph.MonthlyUSD)
+	}
+	t.Setenv("HELIX_FOUNDRY__ASK__MAX_RUNNING", "-1")
+	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), "max_running") {
+		t.Fatalf("-1 at once = %v", err)
 	}
 }
 

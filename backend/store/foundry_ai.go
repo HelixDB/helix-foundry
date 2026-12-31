@@ -54,10 +54,10 @@ func scanFoundryAIConfig(row rowScanner) (*model.FoundryAIConfig, error) {
 // dropped, and the call's audit event is staged. ErrLimitExceeded once the
 // workspace saved perHour configs in the last hour; ErrNotFound for a
 // workspace that is gone.
-func (s *mysqlDB) CreateFoundryAIConfig(ctx context.Context, c *model.FoundryAIConfig, perHour int) error {
+func (s *mysqlDB) CreateFoundryAIConfig(ctx context.Context, c *model.FoundryAIConfig, perHour model.Cap) error {
 	switch {
-	case perHour < 1:
-		return fmt.Errorf("foundry ai configs per hour must be positive")
+	case perHour == 0:
+		return fmt.Errorf("foundry ai configs per hour must be set")
 	case c.ID == "" || c.WorkspaceID == "" || c.Kind == "" || c.CreatedBy == "" || len(c.Settings) == 0:
 		return fmt.Errorf("invalid foundry ai config")
 	}
@@ -70,12 +70,12 @@ func (s *mysqlDB) CreateFoundryAIConfig(ctx context.Context, c *model.FoundryAIC
 		if err := tx.lockFoundryAIWorkspace(ctx, c.WorkspaceID); err != nil {
 			return err
 		}
-		var lastHour int
+		var lastHour int64
 		if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_ai_configs
 WHERE workspace_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR`, c.WorkspaceID).Scan(&lastHour); err != nil {
 			return err
 		}
-		if lastHour >= perHour {
+		if !perHour.Allows(lastHour + 1) {
 			return ErrLimitExceeded
 		}
 		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_ai_configs SET probe_state='superseded', `+dropFoundryAISecret+`

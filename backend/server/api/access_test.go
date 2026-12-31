@@ -1068,11 +1068,11 @@ func TestGranteeAnswers(t *testing.T) {
 		}
 		ask := s.deps.Cfg.Foundry.Ask
 		if b := listed.GetBudget(); b.GetSpentUsdMicros() != 7 || b.GetReservedUsdMicros() != 3 ||
-			b.GetMonthlyUsdMicros() != ask.GranteeMonthlyMicros() || b.GetHourlyLimit() != int32(ask.GranteePerHour) {
+			b.GetMonthlyUsdMicros() != int64(ask.GranteeMonthlyMicros()) || b.GetHourlyLimit() != int32(ask.GranteePerHour) {
 			t.Fatalf("budget %+v", b)
 		}
 		hostList, err := client.ListFoundryQuestions(as(person), &foundryv1.ListFoundryQuestionsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
-		if err != nil || hostList.GetBudget().GetMonthlyUsdMicros() != ask.MonthlyMicros() || len(hostList.GetQuestions()) != 6 {
+		if err != nil || hostList.GetBudget().GetMonthlyUsdMicros() != int64(ask.MonthlyMicros()) || len(hostList.GetQuestions()) != 6 {
 			t.Fatalf("the host's caller keeps every question and the workspace's budget: %+v, %v", hostList.GetBudget(), err)
 		}
 		// Asking again with the token of a question it can no longer read

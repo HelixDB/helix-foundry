@@ -35,11 +35,11 @@ const (
 
 // Deps are what StepInput reads: the store, the workspace's AI setting
 // (ai.Resolver, whose Usable refuses model work as the workers would), and
-// foundry.ontology.max_tables (0 for no cap).
+// foundry.ontology.max_tables (model.NoCap for none).
 type Deps struct {
 	Store     Store
 	AI        AISetting
-	MaxTables int
+	MaxTables model.Cap
 }
 
 // AISetting refuses a workspace's model work before any is queued, as
@@ -166,7 +166,7 @@ func StepInput(ctx context.Context, deps Deps, plan *model.OntologyPlan, step En
 	if err != nil {
 		return nil, nil, err
 	}
-	if reads := len(own.tables) + len(own.files) + len(iface.tables) + len(iface.files); deps.MaxTables > 0 && reads > deps.MaxTables {
+	if reads := len(own.tables) + len(own.files) + len(iface.tables) + len(iface.files); !deps.MaxTables.Allows(int64(reads)) {
 		return nil, refused("%s reads %d tables and files with those it uses, and one generation covers at most %d: give it fewer sources",
 			entry.Name, reads, deps.MaxTables), nil
 	}

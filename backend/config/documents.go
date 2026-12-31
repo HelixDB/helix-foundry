@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -24,8 +23,9 @@ type DocumentsConfig struct {
 	MediaTypes []model.FoundryMediaType `koanf:"media_types"`
 	// MaxPerWorkspace caps a workspace's uploads: those uploaded, and those
 	// waiting for their bytes for less than UploadTTL (an older one was
-	// abandoned). A connector's documents take no place in it.
-	MaxPerWorkspace int `koanf:"max_per_workspace"`
+	// abandoned). A connector's documents take no place in it. -1 is no cap,
+	// on a self-hosted install.
+	MaxPerWorkspace model.Cap `koanf:"max_per_workspace"`
 	// MaxPerStream caps the documents a connector keeps of one stream: a
 	// full read keeps the newest MaxPerStream at the source, 1 to
 	// MaxDocumentsPerStream.
@@ -45,7 +45,7 @@ type DeepReadConfig struct {
 	// MonthlyUSD is a workspace's monthly budget for deep reads, apart from
 	// every other task's: a read is queued only while what the month's
 	// reads spent, what the live ones hold back and its own worst case fit
-	// it.
+	// it. 0 spends nothing; -1 is no cap, on a self-hosted install.
 	MonthlyUSD float64 `koanf:"monthly_usd"`
 	// Concurrency is how many pages of one read are read at once.
 	Concurrency int `koanf:"concurrency"`
@@ -57,12 +57,10 @@ type DeepReadConfig struct {
 }
 
 // MonthlyMicros is MonthlyUSD in millionths of a US dollar.
-func (r DeepReadConfig) MonthlyMicros() int64 { return int64(math.Round(r.MonthlyUSD * 1e6)) }
+func (r DeepReadConfig) MonthlyMicros() model.Cap { return capMicros(r.MonthlyUSD) }
 
 func (r DeepReadConfig) validate() error {
 	switch {
-	case r.MonthlyUSD < 0 || math.IsNaN(r.MonthlyUSD):
-		return fmt.Errorf("foundry.documents.deep_read.monthly_usd must not be negative")
 	case r.Concurrency < 1 || r.Concurrency > 16:
 		return fmt.Errorf("foundry.documents.deep_read.concurrency must be 1 to 16")
 	case r.MaxPageOutputTokens < 256 || r.MaxPageOutputTokens > 16_384:
@@ -119,7 +117,7 @@ const MaxDocumentBytes = 3 << 20
 const MaxDocumentsPerStream = 1000
 
 func (d DocumentsConfig) validate() error {
-	if d.MaxPerWorkspace < 1 || d.UploadTTL <= 0 || d.UploadTTL > 7*24*time.Hour {
+	if d.MaxPerWorkspace == 0 || d.UploadTTL <= 0 || d.UploadTTL > 7*24*time.Hour {
 		return fmt.Errorf("foundry.documents max_per_workspace and upload_ttl (at most 7 days) must be positive")
 	}
 	if d.MaxPerStream < 1 || d.MaxPerStream > MaxDocumentsPerStream {

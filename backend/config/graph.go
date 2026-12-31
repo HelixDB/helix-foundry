@@ -50,7 +50,8 @@ type GraphConfig struct {
 	// MaxJobUSD caps one job's model spend; MonthlyUSD a workspace's per
 	// calendar month, across its ontologies, checked before work is queued
 	// and when it runs (MonthBudget). Work no person started stops MaxJobUSD
-	// short of MonthlyUSD, which must be above it.
+	// short of MonthlyUSD, which must be above it, or -1, no cap, on a
+	// self-hosted install.
 	MaxJobUSD  float64 `koanf:"max_job_usd"`
 	MonthlyUSD float64 `koanf:"monthly_usd"`
 	// Apply makes a refresh bring the current load up to date in place,
@@ -123,7 +124,7 @@ func (g GraphConfig) MonthBudget(now time.Time) model.FoundryGraphBudget {
 	now = now.UTC()
 	return model.FoundryGraphBudget{
 		Since:         time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC),
-		CapMicros:     int64(math.Round(g.MonthlyUSD * 1e6)),
+		CapMicros:     capMicros(g.MonthlyUSD),
 		ReserveMicros: int64(math.Round(g.MaxJobUSD * 1e6)),
 	}
 }

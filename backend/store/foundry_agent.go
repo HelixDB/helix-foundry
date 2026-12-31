@@ -114,7 +114,7 @@ func (s *mysqlDB) CreateFoundryAgentTurn(ctx context.Context, t *model.FoundryAg
 		return fmt.Errorf("foundry agent turn %s isn't of its new thread", t.ID)
 	case t.LeavesHelper && thread != nil:
 		return fmt.Errorf("foundry agent turn %s: only an existing thread leaves its helper", t.ID)
-	case limits.PerHour < 1 || limits.CapMicros <= 0:
+	case limits.PerHour == 0 || limits.CapMicros == 0:
 		return fmt.Errorf("foundry agent limits must be positive")
 	}
 	if _, err := model.ParseFoundryAgentSurface(t.Surface.String()); err != nil {
@@ -207,8 +207,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 				return err
 			}
 		}
-		var lastHour int
-		var settled int64
+		var lastHour, settled int64
 		since := limits.Since.UTC()
 		if err := tx.db.QueryRowContext(ctx, `SELECT
   (SELECT COUNT(*) FROM foundry_agent_turns WHERE workspace_id=? AND user_id=? AND principal_kind=? AND kind IN ('message', 'answers')
@@ -218,10 +217,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 			return err
 		}
 		switch {
-		case lastHour >= limits.PerHour:
+		case !limits.PerHour.Allows(lastHour + 1):
 			return model.FoundryAgentRefusal{Reason: model.FoundryAgentPerHour,
 				Detail: fmt.Sprintf("you have sent %d messages in the last hour; try again later", lastHour)}
-		case maxMicros > 0 && settled+maxMicros > limits.CapMicros:
+		case maxMicros > 0 && !limits.CapMicros.Allows(settled+maxMicros):
 			return model.FoundryAgentRefusal{Reason: model.FoundryAgentBudget,
 				Detail: fmt.Sprintf("the workspace has spent this month's $%.2f of Founder", float64(limits.CapMicros)/1e6)}
 		}

@@ -129,8 +129,8 @@ func (s *automationStore) GetFoundryDashboard(_ context.Context, ws, id string) 
 	return &foundrymodel.FoundryDashboard{ID: id, WorkspaceID: ws}, nil
 }
 
-func (s *automationStore) CreateFoundryAutomation(_ context.Context, a *foundrymodel.FoundryAutomation, max int) error {
-	if len(s.automations) >= max {
+func (s *automationStore) CreateFoundryAutomation(_ context.Context, a *foundrymodel.FoundryAutomation, max foundrymodel.Cap) error {
+	if !max.Allows(int64(len(s.automations)) + 1) {
 		return foundrymodel.FoundryAutomationRefusal{Reason: foundrymodel.FoundryAutomationLimit, Detail: "too many"}
 	}
 	stored := *a

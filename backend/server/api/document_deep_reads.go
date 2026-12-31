@@ -121,9 +121,13 @@ func (s *Service) GetFoundryDeepReadQuote(ctx context.Context, req *foundryv1.Ge
 		}
 		quote.EstimateUsdMicros = int64(pages) * plan.typicalPage
 		quote.MaxUsdMicros = int64(pages) * plan.budget.WorstPageMicros
-		quote.MonthLeftUsdMicros = max(plan.budget.CapMicros-spend.SpentMicros-spend.ReservedMicros, 0)
+		// With no cap the quote names nothing left: no month's budget binds it.
+		left := max(plan.budget.CapMicros.Left(spend.SpentMicros+spend.ReservedMicros), 0)
+		if plan.budget.CapMicros != foundrymodel.NoCap {
+			quote.MonthLeftUsdMicros = left
+		}
 		if quote.Unavailable == foundryv1.FoundryDeepReadUnavailable_FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED &&
-			quote.MaxUsdMicros > quote.MonthLeftUsdMicros {
+			quote.MaxUsdMicros > left {
 			quote.Unavailable = foundryv1.FoundryDeepReadUnavailable_FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET
 		}
 	}

@@ -726,6 +726,18 @@ func TestFoundryQuestionReads(t *testing.T) {
 		}
 	})
 
+	// With no monthly cap nothing meters the questions, whatever model answers
+	// them, and with no hourly one the limit reads 0, never -1.
+	t.Run("lists questions with no cap as unmetered", func(t *testing.T) {
+		s, _ := questionService(t)
+		s.deps.Cfg.Foundry.Ask.MonthlyUSD, s.deps.Cfg.Foundry.Ask.PerHour = -1, foundrymodel.NoCap
+		s.deps.AI = hostedAI(t)
+		list, err := s.ListFoundryQuestions(ctx, &foundryv1.ListFoundryQuestionsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if b := list.GetBudget(); err != nil || !b.GetUnmetered() || b.GetMonthlyUsdMicros() != 0 || b.GetHourlyLimit() != 0 || b.GetConcurrentLimit() != 2 {
+			t.Fatalf("budget = %+v, %v", b, err)
+		}
+	})
+
 	// A page of answers leaves out their queries' outputs, up to 512 KiB
 	// each; the question itself keeps them for its visuals. A 3.10.0 result,
 	// with none, lists as stored.

@@ -469,7 +469,7 @@ func TestAdvisorLeavesRoomForThinking(t *testing.T) {
 			b.Model = at.model
 			return b, nil
 		}
-		at.mem.spent = at.a.cfg.MonthlyMicros() - left
+		at.mem.spent = at.a.cfg.MonthlyMicros().Left(left)
 		at.a.tick(context.Background())
 		return at
 	}
@@ -481,6 +481,11 @@ func TestAdvisorLeavesRoomForThinking(t *testing.T) {
 	worst := adviceCalls * bound.Pricer.Micros(llm.Usage{In: prompt, Out: room})
 	assert.Len(t, advise(worst).model.requests, 1, "a month that holds its calls at their most")
 	assert.Empty(t, advise(worst-1).model.requests, "and one that doesn't")
+
+	uncapped := newAdvisor(t, tied("n1", 2))
+	uncapped.a.cfg.MonthlyUSD, uncapped.mem.spent = -1, 1_000_000_000_000
+	uncapped.a.tick(context.Background())
+	assert.Len(t, uncapped.model.requests, 1, "any month with no cap")
 }
 
 func TestAdvisorGate(t *testing.T) {

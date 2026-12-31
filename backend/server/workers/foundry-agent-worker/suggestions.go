@@ -72,7 +72,7 @@ type suggester struct {
 	ai       resolver
 	models   func(r ai.Resolved, catalog *ai.Catalog, role ai.Role) (llm.Binding, error)
 	catalog  *ai.Catalog
-	monthly  int64
+	monthly  model.Cap
 	workerID string
 	now      func() time.Time
 	// writers is how many writes run at once; retryWait the first wait
@@ -153,7 +153,7 @@ func (s *suggester) write(ctx context.Context, row *model.FoundryAutomationSugge
 	}
 	prompt := int64((len(system)+len(user)+len(suggest.ToolSchema))/charsPerToken + 1)
 	worst := suggestionCalls * binding.Pricer.Micros(llm.Usage{In: prompt, Out: int64(req.MaxOutput)})
-	if spent+worst > s.monthly {
+	if !s.monthly.Allows(spent + worst) {
 		s.finish(ctx, row, model.FoundryAutomationSuggestionsEnd{Failure: "Founder's monthly budget is spent"})
 		return
 	}

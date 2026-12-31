@@ -2,6 +2,8 @@ package config
 
 import (
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // AgentAttemptMargin is what an agent generation's attempt needs beyond the
@@ -23,11 +25,12 @@ type OntologyConfig struct {
 	// the agent's internal error (INTERNAL) gets at most
 	// engine.InternalAttempts.
 	MaxAttempts int `koanf:"max_attempts"`
-	// MaxTables caps the tables, synced and table files, one generation reads.
-	MaxTables int `koanf:"max_tables"`
+	// MaxTables caps the tables, synced and table files, one generation
+	// reads. It and PerHour may be -1, no cap, on a self-hosted install.
+	MaxTables model.Cap `koanf:"max_tables"`
 	// PerHour caps the generations a workspace may start in an hour; the
 	// backend checks it when one is requested.
-	PerHour int `koanf:"per_hour"`
+	PerHour model.Cap `koanf:"per_hour"`
 	// AnswerDays is how long a generation waits for answers to the agent's
 	// questions: after it, the worker answers each with the agent's default
 	// and carries on, so an ontology is never held by questions no one

@@ -61,10 +61,10 @@ type FoundryCompanyResearch struct {
 // Since (the month's start) with the call's worst case, which its row holds
 // until it ends.
 type FoundryCompanyResearchLimits struct {
-	PerUserPerHour int
+	PerUserPerHour Cap
 	Since          time.Time
 	WorstUSDMicros int64
-	MonthlyMicros  int64
+	MonthlyMicros  Cap
 }
 
 // FoundryCompanyResearchSpend is what an ended call is charged.

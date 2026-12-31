@@ -186,14 +186,14 @@ func TestGetFoundryUsage(t *testing.T) {
 	// reads it.
 	t.Run("carries the deployment's fixed limits", func(t *testing.T) {
 		svc := usageService(&usageStore{})
-		svc.deps.Cfg.Foundry.Ontology.MaxTables = 0
+		svc.deps.Cfg.Foundry.Ontology.MaxTables = foundrymodel.NoCap
 		out, err := svc.GetFoundryUsage(ctx, &foundryv1.GetFoundryUsageRequest{WorkspaceId: "ws-1"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		cfg := svc.deps.Cfg.Foundry
 		want := &foundryv1.FoundryLimits{
-			LoadMaxUsdMicros: 10_000_000, QuestionMaxUsdMicros: cfg.Ask.MaxMicros(), GranteeQuestionsMonthlyUsdMicros: cfg.Ask.GranteeMonthlyMicros(),
+			LoadMaxUsdMicros: 10_000_000, QuestionMaxUsdMicros: cfg.Ask.MaxMicros(), GranteeQuestionsMonthlyUsdMicros: int64(cfg.Ask.GranteeMonthlyMicros()),
 			TextDocumentMaxBytes: cfg.Documents.MaxBytes, TableDocumentMaxBytes: cfg.Documents.MaxTableBytes, PdfDocumentMaxBytes: cfg.Documents.MaxPDFBytes,
 			PdfMaxPages: int32(cfg.Documents.Worker.MaxPages), UploadedDocuments: int32(cfg.Documents.MaxPerWorkspace), DocumentSets: 20,
 			ConnectorSetDocuments: int32(cfg.Documents.MaxPerStream), SyncedTableMaxRows: cfg.Sync.MaxRowsPerTable, SyncedTableMaxBytes: cfg.Sync.MaxTableBytes,
@@ -238,6 +238,34 @@ func TestGetFoundryUsage(t *testing.T) {
 		got := entries(u)
 		if want := entry(foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_DEEP_READS, 700_000, 90_000, 10_000_000); got[len(got)-1] != want {
 			t.Fatalf("entries = %q", got)
+		}
+	})
+
+	// With no cap a task shows what it spent and no cap at all, and a limit
+	// reads 0: never the -1 the configuration writes.
+	t.Run("leaves out the caps an install doesn't have", func(t *testing.T) {
+		svc := usageService(&usageStore{loads: 5_000_000})
+		cfg := &svc.deps.Cfg.Foundry
+		cfg.Graph.MonthlyUSD, cfg.Ask.MonthlyUSD, cfg.Workflows.Assess.MonthlyUSD, cfg.Reviews.Advise.MonthlyUSD = -1, -1, -1, -1
+		cfg.Documents.DeepRead.Enabled, cfg.Documents.DeepRead.MonthlyUSD = true, -1
+		cfg.Ask.GranteeMonthlyUSD, cfg.Ask.PerHour, cfg.Ask.GranteePerHour = -1, foundrymodel.NoCap, foundrymodel.NoCap
+		cfg.Documents.MaxPerWorkspace, cfg.Ontology.PerHour, cfg.Ontology.MaxTables = foundrymodel.NoCap, foundrymodel.NoCap, foundrymodel.NoCap
+		out, err := svc.GetFoundryUsage(ctx, &foundryv1.GetFoundryUsageRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.GetUsage().GetTasks()) != 6 || out.GetUsage().GetTasks()[0].GetSpentUsdMicros() != 5_000_000 {
+			t.Fatalf("tasks = %v", out.GetUsage().GetTasks())
+		}
+		for _, e := range out.GetUsage().GetTasks() {
+			// API sources share a set allowance, which isn't a cap to lift.
+			if capped := e.GetTask() == foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_API_SOURCES; (e.CapUsdMicros != nil) != capped {
+				t.Fatalf("%s cap = %v", e.GetTask(), e.CapUsdMicros)
+			}
+		}
+		if l := out.GetLimits(); l.GetGranteeQuestionsMonthlyUsdMicros() != 0 || l.GetQuestionsPerHour() != 0 || l.GetGranteeQuestionsPerHour() != 0 ||
+			l.GetUploadedDocuments() != 0 || l.GetGenerationsPerHour() != 0 || l.GetGenerationTables() != 0 {
+			t.Fatalf("limits = %v", l)
 		}
 	})
 

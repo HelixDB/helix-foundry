@@ -719,7 +719,7 @@ func (t *Task) versionLoad(ctx context.Context, v *model.OntologyVersion, reques
 	case err != nil:
 		logger.Warn("sum the month's load spend failed; the version waits for review", "err", err)
 		return nil
-	case spent >= budget.CapMicros:
+	case budget.CapMicros.Left(spent) <= 0:
 		logger.Info("the workspace has spent this month's loads; the version waits for review", "workspace", v.WorkspaceID, "spent_micros", spent)
 		return nil
 	}

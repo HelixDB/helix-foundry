@@ -79,7 +79,7 @@ type aiStore struct {
 	foundrystore.Unimplemented
 	view     foundrymodel.FoundryAIView
 	saved    []*foundrymodel.FoundryAIConfig
-	perHour  []int
+	perHour  []foundrymodel.Cap
 	defaults []string
 	// full refuses every save as over the hourly cap.
 	full bool
@@ -115,7 +115,7 @@ func (s *aiStore) GetActiveFoundryAIConfig(context.Context, string) (*foundrymod
 	return s.view.Active, nil
 }
 
-func (s *aiStore) CreateFoundryAIConfig(_ context.Context, c *foundrymodel.FoundryAIConfig, perHour int) error {
+func (s *aiStore) CreateFoundryAIConfig(_ context.Context, c *foundrymodel.FoundryAIConfig, perHour foundrymodel.Cap) error {
 	s.perHour = append(s.perHour, perHour)
 	if s.deleting {
 		return foundrystore.ErrNotFound

@@ -42,7 +42,7 @@ type generationStore struct {
 	// setsErr, when set, is what ListFoundryDocumentSets returns.
 	setsErr error
 	// perHour is the workspace cap the last enqueue was given.
-	perHour int
+	perHour foundrymodel.Cap
 	// enqueueErr, when set, is what EnqueueOntologyGeneration returns.
 	enqueueErr error
 	// titleErr, when set, is what SetOntologyGenerationTitle returns.
@@ -125,7 +125,7 @@ func (s *generationStore) GetActiveOntologyGeneration(_ context.Context, ontolog
 	return nil, foundrystore.ErrNotFound
 }
 
-func (s *generationStore) EnqueueOntologyGeneration(_ context.Context, gen *foundrymodel.OntologyGeneration, perHour int) error {
+func (s *generationStore) EnqueueOntologyGeneration(_ context.Context, gen *foundrymodel.OntologyGeneration, perHour foundrymodel.Cap) error {
 	s.perHour = perHour
 	if s.enqueueErr != nil {
 		return s.enqueueErr
@@ -181,7 +181,7 @@ func (s *generationStore) ListOntologyGenerations(_ context.Context, ontologyID 
 
 // generationService has one Stripe connector with a synced customers table
 // and allows maxTables tables per generation.
-func generationService(t *testing.T, maxTables int) (*Service, *generationStore) {
+func generationService(t *testing.T, maxTables foundrymodel.Cap) (*Service, *generationStore) {
 	t.Helper()
 	s, ontologies := ontologyService(t)
 	store := &generationStore{ontologyStore: ontologies}
@@ -854,7 +854,7 @@ func TestGenerateOntologyEventSources(t *testing.T) {
 	//   - ev-3 never synced, with no text field;
 	//   - ev-4 synced with rows, its text field reply, its set 2 documents;
 	//   - ev-5 with a text field no sync has used yet, so no set.
-	sourced := func(t *testing.T, maxTables int) (*Service, *generationStore) {
+	sourced := func(t *testing.T, maxTables foundrymodel.Cap) (*Service, *generationStore) {
 		t.Helper()
 		s, store := generationService(t, maxTables)
 		for _, c := range []struct{ id, name, config string }{
@@ -900,6 +900,26 @@ func TestGenerateOntologyEventSources(t *testing.T) {
 		}
 		if got, want := tablesOf(store.generations[0]), []string{"conn-1/customers@", "ev-1/events@sync-ev-1"}; !slices.Equal(got, want) {
 			t.Fatalf("tables = %v, want %v", got, want)
+		}
+	})
+	t.Run("reads any number of tables with no cap", func(t *testing.T) {
+		for _, tc := range []struct {
+			cap  foundrymodel.Cap
+			want codes.Code
+		}{{foundrymodel.NoCap, codes.OK}, {201, codes.OK}, {200, codes.InvalidArgument}} {
+			s, store := generationService(t, tc.cap)
+			store.tables = nil
+			for n := range 201 {
+				store.tables = append(store.tables, &foundrymodel.ConnectorTable{ConnectorID: "conn-1", WorkspaceID: "ws-1",
+					TableName: fmt.Sprintf("t%03d", n), RowCount: 1, Columns: []byte(`[]`)})
+			}
+			_, err := s.GenerateOntology(ctx, &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+			if status.Code(err) != tc.want {
+				t.Fatalf("cap %d: %v", tc.cap, err)
+			}
+			if tc.want == codes.OK && len(store.generations[0].Input.Tables) != 201 {
+				t.Fatalf("cap %d: %d tables", tc.cap, len(store.generations[0].Input.Tables))
+			}
 		}
 	})
 	// A Clay source takes pieces as an API source does, so a generation picks

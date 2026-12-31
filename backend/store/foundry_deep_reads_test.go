@@ -16,7 +16,7 @@ import (
 
 // deepBudget is a month's deep reads: 20 pages at most a read, 1,000 micros
 // a page at worst, within cap.
-func deepBudget(capMicros int64) model.FoundryDeepReadBudget {
+func deepBudget(capMicros model.Cap) model.FoundryDeepReadBudget {
 	return model.FoundryDeepReadBudget{Since: time.Now().Add(-time.Hour), CapMicros: capMicros, WorstPageMicros: 1_000, MaxPages: 20}
 }
 
