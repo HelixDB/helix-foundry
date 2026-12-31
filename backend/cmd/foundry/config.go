@@ -19,6 +19,7 @@ import (
 	foundryconfig "github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/host/local"
 	localmail "github.com/helixdb/helix-foundry/backend/host/local/mail"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
@@ -233,10 +234,26 @@ type LogConfig struct {
 }
 
 // defaults are Foundry's own defaults under the install's. An install
-// keeps its audit log for ever: its owner decides, not a hosted policy.
+// keeps its audit log for ever: its owner decides, not a hosted policy. And
+// it has no usage limits: every cap that may be none is (model.NoCap), as
+// the machine and the model key are the owner's. What bounds one run or the
+// machine stays, in foundry.yaml.
 func defaults() Config {
 	f := foundryconfig.Defaults()
 	f.Foundry.Audit.Retention = 0
+	const noCapUSD = float64(model.NoCap)
+	f.Foundry.AI.Probe.PerHour = model.NoCap
+	f.Foundry.Agent.PerHour, f.Foundry.Agent.MonthlyUSD = model.NoCap, noCapUSD
+	f.Foundry.Ask.PerHour, f.Foundry.Ask.MonthlyUSD = model.NoCap, noCapUSD
+	f.Foundry.Ask.GranteePerHour, f.Foundry.Ask.GranteeMonthlyUSD = model.NoCap, noCapUSD
+	f.Foundry.Automations.MaxPerWorkspace, f.Foundry.Automations.RunsPerDay, f.Foundry.Automations.MonthlyUSD = model.NoCap, model.NoCap, noCapUSD
+	f.Foundry.Documents.MaxPerWorkspace, f.Foundry.Documents.DeepRead.MonthlyUSD = model.NoCap, noCapUSD
+	f.Foundry.Graph.MonthlyUSD = noCapUSD
+	f.Foundry.Onboarding.Research = foundryconfig.CompanyResearchConfig{PerUserPerHour: model.NoCap, MonthlyUSD: noCapUSD}
+	f.Foundry.Ontology.MaxTables, f.Foundry.Ontology.PerHour = model.NoCap, model.NoCap
+	f.Foundry.Ontology.PlanAdvice = foundryconfig.CompanyResearchConfig{PerUserPerHour: model.NoCap, MonthlyUSD: noCapUSD}
+	f.Foundry.Reviews.Advise.MonthlyUSD = noCapUSD
+	f.Foundry.Workflows.Assess.MonthlyUSD = noCapUSD
 	c := Config{
 		Foundry: f.Foundry,
 		Backend: BackendConfig{FoundryRead: f.Read},
@@ -272,9 +289,10 @@ func (c *Config) foundry() *foundryconfig.Config {
 // variable names a key by its segments joined with "_" (HELIX_DB_DSN is
 // db.dsn) or, for keys with underscores of their own, with "__"
 // (HELIX_LOCAL__SITE_TOKEN is local.site_token); an empty one is unset.
-// Secrets it still lacks come from local.secrets_dir. A foundry.ai.default
-// with no provider is one found on this machine as the install starts
-// (package ai/detect), extras and all; "none" is none, and no extras either.
+// A month an owner caps bounds one run too. Secrets it still lacks come from
+// local.secrets_dir. A foundry.ai.default with no provider is one found on
+// this machine as the install starts (package ai/detect), extras and all;
+// "none" is none, and no extras either.
 func load(path string) (*Config, error) {
 	k := koanf.New(".")
 	if err := k.Load(structs.Provider(defaults(), "koanf"), nil); err != nil {
@@ -300,10 +318,14 @@ func load(path string) (*Config, error) {
 		}
 		return strings.ToLower(strings.ReplaceAll(s, "__", ".")), v
 	})
+	owner := koanf.New(".")
 	for _, p := range []*env.Env{single, nested} {
-		if err := k.Load(p, nil); err != nil {
+		if err := owner.Load(p, nil); err != nil {
 			return nil, fmt.Errorf("load env: %w", err)
 		}
+	}
+	if err := k.Merge(owner); err != nil {
+		return nil, fmt.Errorf("load env: %w", err)
 	}
 	// local.mail has no password field, so one set here would be dropped
 	// unread: refused, naming where it goes.
@@ -324,6 +346,25 @@ func load(path string) (*Config, error) {
 		},
 	}); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
+	}
+	// An owner may cap what a month spends on their key. One run then spends
+	// at most a fifth of that month, unless they set the run's cap too: the
+	// file's, sized for no month, could take a small month whole, or pass it,
+	// which is refused.
+	f := &cfg.Foundry
+	for _, spend := range []struct {
+		month float64
+		key   string
+		run   *float64
+	}{
+		{f.Graph.MonthlyUSD, "foundry.graph.max_job_usd", &f.Graph.MaxJobUSD},
+		{f.Ask.MonthlyUSD, "foundry.ask.max_usd", &f.Ask.MaxUSD},
+		{f.Agent.MonthlyUSD, "foundry.agent.max_usd", &f.Agent.MaxUSD},
+		{f.Automations.MonthlyUSD, "foundry.automations.max_usd", &f.Automations.MaxUSD},
+	} {
+		if spend.month > 0 && !owner.Exists(spend.key) {
+			*spend.run = min(*spend.run, spend.month/5)
+		}
 	}
 	if err := cfg.fillSecrets(); err != nil {
 		return nil, err

@@ -101,10 +101,10 @@ foundry:
     max_attempts: 3
     # MaxTables caps the tables, synced and table files, one generation
     # reads. It and PerHour may be -1, no cap, on a self-hosted install.
-    max_tables: 200
+    max_tables: -1
     # PerHour caps the generations a workspace may start in an hour; the
     # backend checks it when one is requested.
-    per_hour: 10
+    per_hour: -1
     # AnswerDays is how long a generation waits for answers to the agent's
     # questions: after it, the worker answers each with the agent's default
     # and carries on, so an ontology is never held by questions no one
@@ -171,11 +171,11 @@ foundry:
       # PerUserPerHour is how many calls one person makes in an hour:
       # research and goals together, or advice alone. Both limits may be -1,
       # no cap, on a self-hosted install.
-      per_user_per_hour: 30
+      per_user_per_hour: -1
       # MonthlyUSD is a workspace's monthly budget for them, apart from every
       # other: a call is made only while what the month spent plus the
       # call's worst case fits it.
-      monthly_usd: 1
+      monthly_usd: -1
 
   ai:
     # Default is the deployment's provider. Hosted it is Helix's Claude and
@@ -215,7 +215,7 @@ foundry:
       poll_interval: 2s
       timeout: 2m0s
       lease: 5m0s
-      per_hour: 10
+      per_hour: -1
       max_attempts: 3
 
   documents:
@@ -234,7 +234,7 @@ foundry:
     # waiting for their bytes for less than UploadTTL (an older one was
     # abandoned). A connector's documents take no place in it. -1 is no cap,
     # on a self-hosted install.
-    max_per_workspace: 2000
+    max_per_workspace: -1
     # MaxPerStream caps the documents a connector keeps of one stream: a
     # full read keeps the newest MaxPerStream at the source, 1 to
     # MaxDocumentsPerStream.
@@ -261,7 +261,7 @@ foundry:
       # every other task's: a read is queued only while what the month's
       # reads spent, what the live ones hold back and its own worst case fit
       # it. 0 spends nothing; -1 is no cap, on a self-hosted install.
-      monthly_usd: 10
+      monthly_usd: -1
       # Concurrency is how many pages of one read are read at once.
       concurrency: 4
       # MaxPageOutputTokens is the most a page's call may write, and the
@@ -329,7 +329,7 @@ foundry:
     # short of MonthlyUSD, which must be above it, or -1, no cap, on a
     # self-hosted install.
     max_job_usd: 20
-    monthly_usd: 100
+    monthly_usd: -1
     # Apply makes a refresh bring the current load up to date in place,
     # writing only what changed; off, every refresh builds a new load.
     apply: true
@@ -426,14 +426,14 @@ foundry:
     # from foundry.graph.monthly_usd; MaxRunning and PerHour bound its
     # questions at once and asked in an hour. MonthlyUSD, PerHour and the
     # grantee's two may be -1, no cap, on a self-hosted install.
-    monthly_usd: 30
+    monthly_usd: -1
     max_running: 4
-    per_hour: 200
+    per_hour: -1
     # GranteeMonthlyUSD and GranteePerHour bound one grantee of a workspace's
     # source grants (a member, or an agent's key) within those, so one of them
     # can't spend the workspace's questions.
-    grantee_monthly_usd: 10
-    grantee_per_hour: 10
+    grantee_monthly_usd: -1
+    grantee_per_hour: -1
 
   enrichment:
     http:
@@ -746,7 +746,7 @@ foundry:
       # the month's charged plus MaxUSD would pass it; several workers may
       # each start one at that edge, so it can pass by MaxUSD a worker. 0
       # spends nothing; -1 is no cap, on a self-hosted install.
-      monthly_usd: 20
+      monthly_usd: -1
       # MaxUSD is what one attempt is expected to spend at most: the agent
       # fits the run to the model's context, about 100,000 tokens at most.
       max_usd: 1
@@ -768,7 +768,7 @@ foundry:
       # loads of one workspace at once can each pass that check, so a month
       # may pass it by a batch's worst case a replica. 0 spends nothing; -1 is
       # no cap, on a self-hosted install.
-      monthly_usd: 10
+      monthly_usd: -1
       # MaxPerLoad is how many cards one claim of a load sends at most; a
       # load owed again (made current, or new cards indexed) may send more.
       max_per_load: 200
@@ -802,8 +802,8 @@ foundry:
     # MonthlyUSD a workspace's monthly budget, reserved as each turn is
     # claimed; MaxRunning its turns at once. PerHour and MonthlyUSD may be
     # -1, no cap, on a self-hosted install.
-    per_hour: 30
-    monthly_usd: 30
+    per_hour: -1
+    monthly_usd: -1
     max_running: 4
     # ContextTokens is about how much of the transcript a call sends: the
     # oldest turns past it are left out (the first message stays).
@@ -846,14 +846,14 @@ foundry:
     watch_batch: 200
     # MaxPerWorkspace is how many automations a workspace keeps. It,
     # RunsPerDay and MonthlyUSD may be -1, no cap, on a self-hosted install.
-    max_per_workspace: 50
+    max_per_workspace: -1
     # RunsPerDay is how many runs a workspace's automations start in any 24
     # hours; past it a trigger's run is recorded skipped, and Run now refused.
-    runs_per_day: 2000
+    runs_per_day: -1
     # MonthlyUSD is a workspace's monthly budget for its automations'
     # Assistant steps, reserved as each turn is claimed; MaxUSD caps one
     # step's turn; MaxRunning is how many of those turns run at once.
-    monthly_usd: 20
+    monthly_usd: -1
     max_usd: 0.5
     max_running: 2
     # PauseAfterFailures pauses an automation whose runs failed that many
@@ -1036,11 +1036,11 @@ foundry:
       # PerUserPerHour is how many calls one person makes in an hour:
       # research and goals together, or advice alone. Both limits may be -1,
       # no cap, on a self-hosted install.
-      per_user_per_hour: 20
+      per_user_per_hour: -1
       # MonthlyUSD is a workspace's monthly budget for them, apart from every
       # other: a call is made only while what the month spent plus the
       # call's worst case fits it.
-      monthly_usd: 2
+      monthly_usd: -1
 
   audit:
     # Retention is how long an event is kept; 0 keeps every one. Otherwise

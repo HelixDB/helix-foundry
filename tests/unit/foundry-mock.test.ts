@@ -1184,6 +1184,24 @@ describe("mock document sets", () => {
     ).not.toBe(200);
   });
 
+  it("reads a PDF of up to 1,000 pages on an install", async () => {
+    vi.stubEnv("MOCK_LOCAL_TOKEN", "local-token");
+    vi.resetModules();
+    try {
+      const { readPdfText } = await import("../../mock/pdf-text");
+      const read = (n: number) =>
+        readPdfText(textPdf(Array.from({ length: n }, () => ["A page."])));
+      expect(await read(1_000)).toMatchObject({ ok: true, pages: 1_000 });
+      expect(await read(1_001)).toMatchObject({
+        ok: false,
+        message: "the PDF has 1001 pages; Helix reads PDFs of up to 1000",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
   it("reads a PDF's text once, page by page, and says why one can't be read", async () => {
     const terms = await uploaded("terms.pdf", TERMS),
       scan = await uploaded("scan.pdf", textPdf([[], []])),

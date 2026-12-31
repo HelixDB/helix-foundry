@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -149,7 +150,7 @@ func TestBakedFoundryConfig(t *testing.T) {
 	defaults := foundryconfig.Defaults()
 	if got := f.Foundry.AI; !slices.Equal(got.Kinds, []string{"ollama", "anthropic", "openai", "azure_openai", "openai_compatible", "bedrock", "cohere"}) ||
 		got.Default.Provider != "" || !got.AllowPrivateHosts || got.CallTimeout != 30*time.Minute ||
-		got.Probe.Timeout != 15*time.Minute || got.Probe.Lease != 20*time.Minute || got.Probe.PerHour != 120 ||
+		got.Probe.Timeout != 15*time.Minute || got.Probe.Lease != 20*time.Minute ||
 		got.Probe.PollInterval != defaults.Foundry.AI.Probe.PollInterval || got.Probe.MaxAttempts != 3 {
 		t.Fatalf("foundry.ai = %+v", got)
 	}
@@ -170,7 +171,7 @@ func TestBakedFoundryConfig(t *testing.T) {
 	// unpack up to 100 GiB, keeping 4 GiB of what none uses.
 	const workBytes, keepBytes = 100 << 30, 4 << 30
 	if g := f.Foundry.Graph; g.Concurrency != 3 || g.DocumentsInFlight != 12 || g.Agent.MaxWorkBytes != workBytes ||
-		g.Agent.CacheKeepBytes != keepBytes || g.MaxJobUSD != 20 || g.MonthlyUSD != 100 {
+		g.Agent.CacheKeepBytes != keepBytes {
 		t.Fatalf("foundry.graph = %+v", g)
 	}
 	if o := f.Foundry.Ontology; o.Agent.MaxWorkBytes != workBytes || o.Agent.CacheKeepBytes != keepBytes {
@@ -184,6 +185,153 @@ func TestBakedFoundryConfig(t *testing.T) {
 	if o := f.Foundry.Ontology; o.Agent.Limits.MaxWallSecs != 2400 || o.Timeout != 40*time.Minute+foundryconfig.AgentAttemptMargin {
 		t.Fatalf("foundry.ontology timeout %s, agent.limits %+v", o.Timeout, o.Agent.Limits)
 	}
+}
+
+// uncapped is every cap that may be none, by its key: those
+// foundryconfig's validateCaps lets an install set to -1, events' aside,
+// which no install serves.
+func uncapped(f foundryconfig.Foundry) map[string]float64 {
+	return map[string]float64{
+		"ai.probe.per_hour":                      float64(f.AI.Probe.PerHour),
+		"agent.monthly_usd":                      f.Agent.MonthlyUSD,
+		"agent.per_hour":                         float64(f.Agent.PerHour),
+		"ask.grantee_monthly_usd":                f.Ask.GranteeMonthlyUSD,
+		"ask.grantee_per_hour":                   float64(f.Ask.GranteePerHour),
+		"ask.monthly_usd":                        f.Ask.MonthlyUSD,
+		"ask.per_hour":                           float64(f.Ask.PerHour),
+		"automations.max_per_workspace":          float64(f.Automations.MaxPerWorkspace),
+		"automations.monthly_usd":                f.Automations.MonthlyUSD,
+		"automations.runs_per_day":               float64(f.Automations.RunsPerDay),
+		"documents.deep_read.monthly_usd":        f.Documents.DeepRead.MonthlyUSD,
+		"documents.max_per_workspace":            float64(f.Documents.MaxPerWorkspace),
+		"graph.monthly_usd":                      f.Graph.MonthlyUSD,
+		"onboarding.research.monthly_usd":        f.Onboarding.Research.MonthlyUSD,
+		"onboarding.research.per_user_per_hour":  float64(f.Onboarding.Research.PerUserPerHour),
+		"ontology.max_tables":                    float64(f.Ontology.MaxTables),
+		"ontology.per_hour":                      float64(f.Ontology.PerHour),
+		"ontology.plan_advice.monthly_usd":       f.Ontology.PlanAdvice.MonthlyUSD,
+		"ontology.plan_advice.per_user_per_hour": float64(f.Ontology.PlanAdvice.PerUserPerHour),
+		"reviews.advise.monthly_usd":             f.Reviews.Advise.MonthlyUSD,
+		"workflows.assess.monthly_usd":           f.Workflows.Assess.MonthlyUSD,
+	}
+}
+
+// An install has no usage limits: every cap that may be none is, and the
+// same settings are refused where Foundry is hosted.
+func TestAnInstallHasNoUsageLimits(t *testing.T) {
+	secrets(t)
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := cfg.foundry()
+	for key, value := range uncapped(f.Foundry) {
+		if value != float64(model.NoCap) {
+			t.Errorf("foundry.%s = %v, a limit", key, value)
+		}
+	}
+	roles := foundryconfig.Roles{API: true}
+	if err := f.Validate(roles); err != nil {
+		t.Fatal(err)
+	}
+	f.Host.Local = false
+	if err := f.Validate(roles); err == nil || !strings.Contains(err.Error(), "which only a self-hosted install may set") {
+		t.Fatalf("the same settings hosted = %v", err)
+	}
+}
+
+// What one run may spend and take, and how large a file may be, stay
+// bounded, generously: no run goes on without end. A document's text is
+// what a load can write in one piece.
+func TestBakedRunLimits(t *testing.T) {
+	secrets(t)
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := cfg.Foundry
+	if f.Graph.MaxJobUSD != 100 || f.Ontology.Agent.Limits != (foundryconfig.AgentLimits{MaxUSD: 30, MaxSteps: 400, MaxWallSecs: 2400}) {
+		t.Errorf("a load $%v, a draft %+v", f.Graph.MaxJobUSD, f.Ontology.Agent.Limits)
+	}
+	if a := f.Ask; a.MaxUSD != 2 || a.MaxSteps != 40 || a.MaxReads != 24 || a.MaxRunning != 4 || a.MaxRunning > a.Concurrency {
+		t.Errorf("a question: $%v, %d steps, %d reads, %d of %d at once", a.MaxUSD, a.MaxSteps, a.MaxReads, a.MaxRunning, a.Concurrency)
+	}
+	if a := f.Agent; a.MaxUSD != 2 || a.MaxSteps != 40 || a.MaxWallSecs != 600 || a.MaxRunning != 4 {
+		t.Errorf("a turn: $%v, %d steps, %d s, %d at once", a.MaxUSD, a.MaxSteps, a.MaxWallSecs, a.MaxRunning)
+	}
+	if a := f.Automations; a.MaxUSD != 2 || a.MaxRunning != 4 {
+		t.Errorf("an agent's step: $%v, %d at once", a.MaxUSD, a.MaxRunning)
+	}
+	if n := f.Reviews.Advise.MaxPerLoad; n != 2000 {
+		t.Errorf("review advice: %d a load", n)
+	}
+	if d := f.Documents; d.MaxBytes != 1<<20 || d.MaxTableBytes != 3<<20 || d.MaxPDFBytes != 3<<20 || d.Worker.MaxPages != 1000 || d.DeepRead.Timeout != 2*time.Hour {
+		t.Errorf("a text %d, a table %d, a PDF %d bytes and %d pages, deep read in %s", d.MaxBytes, d.MaxTableBytes, d.MaxPDFBytes, d.Worker.MaxPages, d.DeepRead.Timeout)
+	}
+	if s := f.Sync; s.MaxSourceBytes != 4<<30 || s.MaxConnectorBytes != 100<<30 {
+		t.Errorf("a source %d, a connector %d bytes", s.MaxSourceBytes, s.MaxConnectorBytes)
+	}
+}
+
+// An owner may cap a month on their own key, however small: the install
+// starts, holds it, and one run spends at most a fifth of it, unless its cap
+// is set too. No month caps another's.
+func TestAnOwnersMonth(t *testing.T) {
+	type spend struct{ month, run float64 }
+	read := func(t *testing.T) map[string]spend {
+		t.Helper()
+		secrets(t)
+		cfg, err := load("foundry.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := cfg.Foundry
+		return map[string]spend{
+			"GRAPH":           {f.Graph.MonthlyUSD, f.Graph.MaxJobUSD},
+			"ASK":             {f.Ask.MonthlyUSD, f.Ask.MaxUSD},
+			"AGENT":           {f.Agent.MonthlyUSD, f.Agent.MaxUSD},
+			"AUTOMATIONS":     {f.Automations.MonthlyUSD, f.Automations.MaxUSD},
+			"REVIEWS__ADVISE": {f.Reviews.Advise.MonthlyUSD, 0},
+		}
+	}
+	none := map[string]spend{"GRAPH": {-1, 100}, "ASK": {-1, 2}, "AGENT": {-1, 2}, "AUTOMATIONS": {-1, 2}, "REVIEWS__ADVISE": {-1, 0}}
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want map[string]spend
+	}{
+		"none":                       {nil, nil},
+		"left blank":                 {map[string]string{"GRAPH__MONTHLY_USD": "", "ASK__MONTHLY_USD": "", "AGENT__MONTHLY_USD": "", "AUTOMATIONS__MONTHLY_USD": "", "REVIEWS__ADVISE__MONTHLY_USD": ""}, nil},
+		"loads, as the run's cap":    {map[string]string{"GRAPH__MONTHLY_USD": "100"}, map[string]spend{"GRAPH": {100, 20}}},
+		"loads, under the run's cap": {map[string]string{"GRAPH__MONTHLY_USD": "15"}, map[string]spend{"GRAPH": {15, 3}}},
+		"loads, far above it":        {map[string]string{"GRAPH__MONTHLY_USD": "2000"}, map[string]spend{"GRAPH": {2000, 100}}},
+		"loads, and a load":          {map[string]string{"GRAPH__MONTHLY_USD": "50", "GRAPH__MAX_JOB_USD": "40"}, map[string]spend{"GRAPH": {50, 40}}},
+		"loads, a load left blank":   {map[string]string{"GRAPH__MONTHLY_USD": "50", "GRAPH__MAX_JOB_USD": ""}, map[string]spend{"GRAPH": {50, 10}}},
+		"questions":                  {map[string]string{"ASK__MONTHLY_USD": "1"}, map[string]spend{"ASK": {1, 0.2}}},
+		"questions, amply":           {map[string]string{"ASK__MONTHLY_USD": "30"}, map[string]spend{"ASK": {30, 2}}},
+		"the Assistant":              {map[string]string{"AGENT__MONTHLY_USD": "5"}, map[string]spend{"AGENT": {5, 1}}},
+		"workflows":                  {map[string]string{"AUTOMATIONS__MONTHLY_USD": "2"}, map[string]spend{"AUTOMATIONS": {2, 0.4}}},
+		"review advice":              {map[string]string{"REVIEWS__ADVISE__MONTHLY_USD": "2.5"}, map[string]spend{"REVIEWS__ADVISE": {2.5, 0}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for key, value := range tc.env {
+				t.Setenv("HELIX_FOUNDRY__"+key, value)
+			}
+			want := maps.Clone(none)
+			maps.Copy(want, tc.want)
+			if got := read(t); !maps.Equal(got, want) {
+				t.Fatalf("months and runs = %v, want %v", got, want)
+			}
+		})
+	}
+	// Both set by the owner and at odds is theirs to put right.
+	t.Run("a load past its own month", func(t *testing.T) {
+		secrets(t)
+		t.Setenv("HELIX_FOUNDRY__GRAPH__MONTHLY_USD", "30")
+		t.Setenv("HELIX_FOUNDRY__GRAPH__MAX_JOB_USD", "40")
+		if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), "max_job_usd") {
+			t.Fatalf("load = %v", err)
+		}
+	})
 }
 
 // An install raises or lowers its questions' read caps with HELIX_
@@ -207,7 +355,7 @@ func TestAskReadCapsFromEnvironment(t *testing.T) {
 	}
 }
 
-// An install sets its spend caps and how much runs at once in local/.env,
+// An install sets spend caps and how much runs at once in local/.env,
 // which local/compose.yaml passes to foundry as these variables.
 func TestLimitsFromEnvironment(t *testing.T) {
 	secrets(t)
@@ -241,10 +389,20 @@ func TestLimitsFromEnvironment(t *testing.T) {
 	}
 }
 
-// An install may lift a cap with -1, a count's and a month's alike: only
-// what may have none, and nothing else below zero.
+// An owner may set a cap Foundry leaves out, or say there is none with -1, a
+// count's and a month's alike: only what may have none, and nothing else
+// below zero.
 func TestNoCapFromEnvironment(t *testing.T) {
 	secrets(t)
+	t.Setenv("HELIX_FOUNDRY__ASK__PER_HOUR", "200")
+	t.Setenv("HELIX_FOUNDRY__DOCUMENTS__MAX_PER_WORKSPACE", "2000")
+	capped, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := capped.Foundry; f.Ask.PerHour != 200 || f.Documents.MaxPerWorkspace != 2000 {
+		t.Fatalf("caps an owner set: %v questions an hour, %v documents", f.Ask.PerHour, f.Documents.MaxPerWorkspace)
+	}
 	t.Setenv("HELIX_FOUNDRY__ASK__PER_HOUR", "-1")
 	t.Setenv("HELIX_FOUNDRY__ASK__MONTHLY_USD", "-1")
 	t.Setenv("HELIX_FOUNDRY__GRAPH__MONTHLY_USD", "-1")
@@ -341,16 +499,16 @@ func TestAskCapsFromEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := cfg.Foundry.Ask; a.MaxReads != 12 || a.MaxSteps != 20 || a.ReadScanEntities != 1_000_000 {
+	if a := cfg.Foundry.Ask; a.MaxReads != 24 || a.MaxSteps != 40 || a.ReadScanEntities != 1_000_000 {
 		t.Fatalf("foundry.ask max_reads %d, max_steps %d, read_scan_entities %d", a.MaxReads, a.MaxSteps, a.ReadScanEntities)
 	}
 	t.Setenv("HELIX_FOUNDRY__ASK__MAX_READS", "30")
-	t.Setenv("HELIX_FOUNDRY__ASK__MAX_STEPS", "40")
+	t.Setenv("HELIX_FOUNDRY__ASK__MAX_STEPS", "50")
 	t.Setenv("HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES", "500000")
 	if cfg, err = load("foundry.yaml"); err != nil {
 		t.Fatal(err)
 	}
-	if a := cfg.Foundry.Ask; a.MaxReads != 30 || a.MaxSteps != 40 || a.ReadScanEntities != 500_000 {
+	if a := cfg.Foundry.Ask; a.MaxReads != 30 || a.MaxSteps != 50 || a.ReadScanEntities != 500_000 {
 		t.Fatalf("foundry.ask max_reads %d, max_steps %d, read_scan_entities %d", a.MaxReads, a.MaxSteps, a.ReadScanEntities)
 	}
 	t.Setenv("HELIX_FOUNDRY__ASK__MAX_READS", "0")

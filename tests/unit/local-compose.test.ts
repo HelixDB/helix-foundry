@@ -317,10 +317,10 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
     expect(aiDefault(example())).toEqual(NONE);
   });
 
-  // The reads and steps foundry.yaml's while local/.env leaves them out,
-  // never empty (an older foundry reads an empty cap as 0 and won't start),
-  // the matches a read holds the install's own; set, as it is.
-  it("passes the question caps from FOUNDRY_ASK_*, foundry.yaml's when unset", () => {
+  // The reads and steps empty while local/.env leaves them out, which foundry
+  // reads as unset (its foundry.yaml's hold), the matches a read holds the
+  // install's own; set, as it is.
+  it("passes the question caps from FOUNDRY_ASK_*, empty when unset", () => {
     const caps = (env: Record<string, string>) =>
       Object.fromEntries(
         Object.entries(
@@ -334,8 +334,8 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
         ),
       );
     expect(caps({})).toEqual({
-      HELIX_FOUNDRY__ASK__MAX_READS: "12",
-      HELIX_FOUNDRY__ASK__MAX_STEPS: "20",
+      HELIX_FOUNDRY__ASK__MAX_READS: "",
+      HELIX_FOUNDRY__ASK__MAX_STEPS: "",
       HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES: "1000000",
     });
     expect(
@@ -350,8 +350,38 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
       HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES: "500000",
     });
     expect(readFileSync("local/.env.example", "utf8")).toMatch(
-      /^# FOUNDRY_ASK_MAX_READS=12$/m,
+      /^# FOUNDRY_ASK_MAX_READS=24$/m,
     );
+  });
+
+  // Foundry's own caps on one run, and none on a month, come from the image;
+  // an owner's go through as they wrote them.
+  it("passes what a run and a month may spend only when the owner sets it", () => {
+    const keys = {
+      FOUNDRY_LOAD_MAX_USD: "HELIX_FOUNDRY__GRAPH__MAX_JOB_USD",
+      FOUNDRY_DRAFT_MAX_USD: "HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_USD",
+      FOUNDRY_ASK_MAX_USD: "HELIX_FOUNDRY__ASK__MAX_USD",
+      FOUNDRY_MONTHLY_USD: "HELIX_FOUNDRY__GRAPH__MONTHLY_USD",
+      FOUNDRY_ASK_MONTHLY_USD: "HELIX_FOUNDRY__ASK__MONTHLY_USD",
+      FOUNDRY_ASSISTANT_MONTHLY_USD: "HELIX_FOUNDRY__AGENT__MONTHLY_USD",
+      FOUNDRY_WORKFLOWS_MONTHLY_USD: "HELIX_FOUNDRY__AUTOMATIONS__MONTHLY_USD",
+      FOUNDRY_REVIEW_ADVICE_MONTHLY_USD:
+        "HELIX_FOUNDRY__REVIEWS__ADVISE__MONTHLY_USD",
+    };
+    const unset = composed({}).services.foundry.environment;
+    for (const [variable, key] of Object.entries(keys)) {
+      expect(unset[key], variable).toBe("");
+      expect(
+        composed({ [variable]: "7.5" }).services.foundry.environment[key],
+        variable,
+      ).toBe("7.5");
+    }
+    const env = readFileSync("local/.env.example", "utf8");
+    for (const variable of Object.keys(keys).filter((v) =>
+      v.endsWith("MONTHLY_USD"),
+    )) {
+      expect(env).toMatch(new RegExp(`^# ${variable}=$`, "m"));
+    }
   });
 
   it("passes the shell's API keys to foundry, which finds its default", () => {
@@ -758,9 +788,9 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
       HELIX_DB_DSN:
         "helix@tcp(mysql:3306)/helix?parseTime=true&multiStatements=true",
       HELIX_LOCAL__SECRETS_DIR: "/secrets",
-      // Review advice is on, at $10 a month, unless local/.env says not.
+      // Review advice is on, with no monthly cap, unless local/.env says so.
       HELIX_FOUNDRY__REVIEWS__ADVISE__ENABLED: "true",
-      HELIX_FOUNDRY__REVIEWS__ADVISE__MONTHLY_USD: "10",
+      HELIX_FOUNDRY__REVIEWS__ADVISE__MONTHLY_USD: "",
     });
     expect(
       composed({
