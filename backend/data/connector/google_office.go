@@ -41,14 +41,15 @@ const (
 	googleWordTableDepth = 16
 	// googleWordColumns is the most columns a table in a Word file has.
 	googleWordColumns = 63
-	// googleSheetRetries is how often a Sheet's export is tried again after a
-	// 5xx: one Drive can't make fails each time, after minutes.
+	// googleSheetRetries is how often a Sheet's or presentation's export is
+	// tried again after a 5xx: one Drive can't make fails each time, after
+	// minutes.
 	googleSheetRetries = 1
-	// googleSheetStalled is how long a read spends on Sheets Drive fails to
-	// export before it asks for each one left once, for at most
-	// googleSheetHurriedTimeout: the others still get their turn. Past
-	// googleSheetGivenUp it asks for no more, so that Sheets' exports alone
-	// being down leaves the read time for everything else.
+	// googleSheetStalled is how long a read spends on Sheets and
+	// presentations Drive fails to export before it asks for each one left
+	// once, for at most googleSheetHurriedTimeout: the others still get their
+	// turn. Past googleSheetGivenUp it asks for no more, so that their exports
+	// alone being down leaves the read time for everything else.
 	googleSheetStalled        = 10 * time.Minute
 	googleSheetGivenUp        = 30 * time.Minute
 	googleSheetHurriedTimeout = 20 * time.Second
@@ -94,11 +95,11 @@ func (e *googleExporter) textText(ctx context.Context, doc googleDoc) ([]byte, e
 // textContent is the file's text, or a sentence saying why it was not read.
 func (e *googleExporter) textContent(ctx context.Context, doc googleDoc) (string, error) {
 	if doc.mimeType == googleSlidesType {
-		text, err := e.c.export(ctx, doc.id, "text/plain")
+		body, err := e.c.exportConverted(ctx, doc.id, "text/plain", e.stalled >= googleSheetStalled)
 		if errors.Is(err, errExportTooLarge) {
 			return "Content not read: the presentation is over Drive's 10 MB export limit.", nil
 		}
-		return strings.TrimSpace(text), err
+		return strings.TrimSpace(googlePlainExport(body)), err
 	}
 	const tooLarge = "Content not read: the file is over 10 MiB."
 	if doc.size > googleOfficeMaxBytes {
@@ -148,7 +149,7 @@ func (e *googleExporter) officeContent(ctx context.Context, doc googleDoc) (cont
 	var body []byte
 	switch {
 	case doc.mimeType == googleSheetType:
-		body, err = e.c.exportSheet(ctx, doc.id, e.stalled >= googleSheetStalled)
+		body, err = e.c.exportConverted(ctx, doc.id, googleExcelType, e.stalled >= googleSheetStalled)
 		if errors.Is(err, errExportTooLarge) {
 			return "", "the spreadsheet is over Drive's 10 MB export limit", nil
 		}

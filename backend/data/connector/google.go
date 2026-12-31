@@ -58,11 +58,12 @@ const (
 	googleTokenMargin = 5 * time.Minute
 	// googleExportTimeout bounds one export, which Drive makes of up to
 	// 10 MB as it is asked, slower than a page of a list, and one download
-	// of a transcript.
+	// of a file.
 	googleExportTimeout = 2 * time.Minute
-	// googleExportFailures is how many Docs, transcripts and PDFs in a row
-	// Drive may fail to export or download, each skipped, before the read
-	// fails: that many is Drive failing, not the files.
+	// googleExportFailures is how many files in a row, but Sheets and
+	// presentations (googleExporter), Drive may fail to export or download,
+	// each skipped, before the read fails: that many is Drive failing, not
+	// the files.
 	googleExportFailures = 3
 	// googleTranscriptType is the type Drive gives a WebVTT file.
 	googleTranscriptType = "text/vtt"
@@ -1302,20 +1303,20 @@ func (c *googleClient) drives(ctx context.Context) ([]string, error) {
 	return drives, err
 }
 
-// googleExporter offers a read's Docs, transcripts and PDFs to their
-// documents, exports the Docs they want (export) and downloads the
-// transcripts and PDFs (download): an unchanged one costs nothing. One
+// googleExporter offers a read's files to their documents, exports the
+// Docs they want (export), the Sheets and presentations (exportConverted),
+// and downloads the others (download): an unchanged one costs nothing. One
 // Drive refuses to export or download now is dropped, as is a .vtt file
 // that holds no WebVTT. One Drive fails to give is skipped and counted,
 // keeping what the stream holds of it until a later sync gets it, unless
-// googleExportFailures fail in a row. A Sheet doesn't count toward those:
-// Drive makes an Excel file of it as it is asked, and some Sheets it never
+// googleExportFailures fail in a row. A Sheet or a presentation doesn't
+// count toward those: Drive converts it as it is asked, and some it never
 // manages, which must not fail every sync. stalled bounds what those cost.
 type googleExporter struct {
 	c       *googleClient
 	docs    DocumentWriter
 	failed  int           // in a row
-	stalled time.Duration // spent on Sheets Drive failed to export
+	stalled time.Duration // spent on Sheets and presentations Drive failed to export
 }
 
 // errNotTranscript is a .vtt file whose bytes are no WebVTT.
@@ -1339,14 +1340,15 @@ func (e *googleExporter) offer(ctx context.Context, doc googleDoc) error {
 		// The file as Drive holds it: the syncer drops one over its cap.
 		read = func(ctx context.Context, doc googleDoc) ([]byte, error) { return e.c.download(ctx, doc.id) }
 	}
-	if doc.mimeType == googleSheetType && e.stalled >= googleSheetGivenUp {
+	converted := doc.mimeType == googleSheetType || doc.mimeType == googleSlidesType
+	if converted && e.stalled >= googleSheetGivenUp {
 		googleDocsSkipped.Inc()
 		return e.docs.Missed(doc.stream, doc.id, MissSkipped)
 	}
 	start := time.Now()
 	text, err := read(ctx, doc)
 	if errors.Is(err, errUnreachable) {
-		if doc.mimeType == googleSheetType {
+		if converted {
 			e.stalled += time.Since(start)
 		} else if e.failed++; e.failed == googleExportFailures {
 			return err
@@ -1427,20 +1429,20 @@ func (c *googleClient) downloadUpTo(ctx context.Context, id string, limit int64)
 	return body, nil
 }
 
-// errExportTooLarge is a file whose export is over Drive's limit. It wraps
-// errNoAccess, so a Doc's document is dropped.
-var errExportTooLarge = fmt.Errorf("google: the export is over Drive's limit: %w", errNoAccess)
+// errExportTooLarge is a Sheet or presentation whose export is over Drive's
+// limit.
+var errExportTooLarge = errors.New("google: the export is over Drive's limit")
 
-// exportSheet is Sheet id as an Excel file, every sheet of it. hurried asks
-// once and briefly.
-func (c *googleClient) exportSheet(ctx context.Context, id string, hurried bool) ([]byte, error) {
+// exportConverted is Sheet or presentation id as Drive converts it to
+// mediaType. hurried asks once and briefly.
+func (c *googleClient) exportConverted(ctx context.Context, id, mediaType string, hurried bool) ([]byte, error) {
 	hc, retries := c.exports, googleSheetRetries
 	if hurried {
 		brief := *c.exports
 		brief.Timeout = googleSheetHurriedTimeout
 		hc, retries = &brief, 0
 	}
-	target := "/drive/v3/files/" + url.PathEscape(id) + "/export?" + url.Values{"mimeType": {googleExcelType}}.Encode()
+	target := "/drive/v3/files/" + url.PathEscape(id) + "/export?" + url.Values{"mimeType": {mediaType}}.Encode()
 	status, body, err := c.getRetrying(ctx, hc, googleDrive, target, retries, maxPageBytes)
 	if err != nil {
 		return nil, err
@@ -1451,14 +1453,19 @@ func (c *googleClient) exportSheet(ctx context.Context, id string, hurried bool)
 	return body, c.status(status, body, googleDrive, target)
 }
 
+// googlePlainExport is the text of an export: a plain text one starts with a
+// byte order mark, and ends its lines with CRLF.
+func googlePlainExport(body []byte) string {
+	return strings.ReplaceAll(strings.TrimPrefix(strings.ToValidUTF8(string(body), "\uFFFD"), "\uFEFF"), "\r\n", "\n")
+}
+
 // export is Doc id's text as Drive exports it as mediaType, under
 // googleExportTimeout: Markdown without its images, whose bytes Drive
 // writes into it as data URIs, keeping their alt text; or plain text, which
 // has none, when the Markdown with its images is over Drive's 10 MB limit.
 // err wraps errNoAccess when Drive won't export the Doc to the user (its
-// owner keeps viewers from downloading it, or it is gone or unshared since
-// the listing); it is errExportTooLarge, which wraps errNoAccess, when the
-// file is over the limit as plain text too; and
+// owner keeps viewers from downloading it, it is over the limit as plain
+// text too, or it is gone or unshared since the listing), and
 // errUnreachable when Drive gave no answer, or a server error after the
 // retries; any other fails the read: a refused token, a disabled API, a
 // rate limit that outlasted the retries.
@@ -1468,17 +1475,14 @@ func (c *googleClient) export(ctx context.Context, id, mediaType string) (string
 	if err != nil {
 		return "", err
 	}
-	if reasons, _ := googleError(body); status == http.StatusForbidden && slices.Contains(reasons, "exportSizeLimitExceeded") {
-		if mediaType == "text/markdown" {
-			return c.export(ctx, id, "text/plain")
-		}
-		return "", errExportTooLarge
+	if reasons, _ := googleError(body); status == http.StatusForbidden && mediaType == "text/markdown" &&
+		slices.Contains(reasons, "exportSizeLimitExceeded") {
+		return c.export(ctx, id, "text/plain")
 	}
 	if err := c.status(status, body, googleDrive, target); err != nil {
 		return "", err
 	}
-	// A plain text export starts with a byte order mark, and ends its lines with CRLF.
-	text := strings.ReplaceAll(strings.TrimPrefix(strings.ToValidUTF8(string(body), "\uFFFD"), "\uFEFF"), "\r\n", "\n")
+	text := googlePlainExport(body)
 	if mediaType != "text/markdown" {
 		return text, nil
 	}

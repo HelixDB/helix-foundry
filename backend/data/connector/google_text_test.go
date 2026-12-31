@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -78,5 +79,38 @@ func TestGoogleTextBounds(t *testing.T) {
 		if !slices.Contains(asked, want) {
 			t.Errorf("asked = %v, want %s", asked, want)
 		}
+	}
+}
+
+// Presentations Drive can't export never fail the sync, however many, as
+// Sheets don't: a connection from before they were read must not stop syncing
+// over them. The files after them are still read, and what the stream holds
+// of the failed ones stays.
+func TestGoogleTextSlidesDriveFails(t *testing.T) {
+	noBackoff(t)
+	var files []string
+	routes := map[string]func(*http.Request) (int, string){
+		"/drive/v3/drives":            googleDrivesRoute(t, map[string]string{"": `{"drives":[]}`}),
+		"/drive/v3/files/good/export": func(*http.Request) (int, string) { return http.StatusOK, "Kickoff" },
+		"/drive/v3/files/doc/export":  func(*http.Request) (int, string) { return http.StatusOK, "text" },
+	}
+	for i := range 5 {
+		id := fmt.Sprintf("bad%d", i)
+		files = append(files, googleChangeFile(id, googleSlidesType, fmt.Sprintf("2026-11-0%dT08:00:00Z", 9-i), "1", ""))
+		routes["/drive/v3/files/"+id+"/export"] = func(*http.Request) (int, string) { return http.StatusInternalServerError, `{}` }
+	}
+	files = append(files, googleChangeFile("good", googleSlidesType, "2026-10-02T08:00:00Z", "1", ""),
+		googleChangeFile("doc", googleDocType, "2026-10-01T08:00:00Z", "1", ""))
+	routes["/drive/v3/files"] = func(*http.Request) (int, string) {
+		return http.StatusOK, `{"files":[` + strings.Join(files, ",") + `]}`
+	}
+	w := &googleWorkspace{routes: routes}
+	docs := &granolaDocs{want: map[string]bool{"text": true, "docs": true}}
+	_, err := googleAt(t, w).SyncPass(context.Background(), googleSource(), []Table{{Name: "files"}}, map[string]RowWriter{"files": &rowSink{}}, docs)
+	if err != nil || fmt.Sprint(docs.putNames()) != "[text good docs doc]" || len(docs.drops) != 0 || len(docs.missed) != 5 {
+		t.Fatalf("SyncPass = %v, puts = %v, drops = %v, missed = %v", err, docs.putNames(), docs.drops, docs.missed)
+	}
+	if exports := len(w.requested("/drive/v3/files/bad0/export")); exports != 1+googleSheetRetries {
+		t.Errorf("exported a failing presentation %d times", exports)
 	}
 }
