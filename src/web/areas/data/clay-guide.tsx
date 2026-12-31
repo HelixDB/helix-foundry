@@ -47,8 +47,8 @@ export function ClayGuide({
         <li>
           Under <strong>Account</strong>, add a new account with one header,{" "}
           <code>Authorization</code>, whose value is <code>Bearer </code> and
-          the token. Clay keeps an account’s headers encrypted. Never put the
-          token in the column’s own headers: anyone who can open the table reads
+          the API key. Clay keeps an account’s headers encrypted. Never put the
+          key in the column’s own headers: anyone who can open the table reads
           those.
         </li>
         <li>
@@ -138,7 +138,7 @@ export function ClayGuide({
           )}
         </li>
         <li>
-          If Clay shows 401, the token is wrong or was revoked: create another
+          If Clay shows 401, the API key is wrong or was revoked: create another
           and put it in the account.
         </li>
       </ul>

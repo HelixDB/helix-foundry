@@ -692,13 +692,7 @@ describe("an API source in the Data routes", () => {
     const made = ok(
       await call("POST", `${base(GLOBEX)}/connectors`, {
         name: " Orders ",
-        // Fields are learned from pieces, never taken from a request.
-        config: {
-          events: {
-            description: "  One order line  ",
-            fields: [{ name: "x", type: "string" }],
-          },
-        },
+        config: { events: { description: "  One order line  " } },
       }),
     );
     expect(made.connector).toMatchObject({
@@ -722,6 +716,106 @@ describe("an API source in the Data routes", () => {
       }),
     ]);
   });
+
+  it("declares its fields when it is made, which its pieces must then fit", async () => {
+    const { connector: c } = ok(
+      await call("POST", `${base(ACME)}/connectors`, {
+        name: "Incidents",
+        config: {
+          events: {
+            fields: [
+              { name: "title", type: "string" },
+              { name: "severity", type: "number" },
+              { name: "owner", type: "null" },
+            ],
+          },
+        },
+      }),
+    );
+    const held = async () =>
+      ok(await call("GET", `${base(ACME)}/connectors/${c.id}`)).connector.config
+        .events.fields;
+    expect(await held()).toEqual([
+      { name: "owner", type: "null" },
+      { name: "severity", type: "number" },
+      { name: "title", type: "string" },
+    ]);
+    // A piece of another type is refused; one with a new field adds it, and
+    // the undecided one takes its first value's type.
+    const incident = (data: object) => send(c.id, [{ id: "inc-1", data }]);
+    expect(refusal(incident({ severity: "high" }))).toMatchObject({
+      status: 400,
+      message: expect.stringContaining("severity"),
+    });
+    expect(await held()).toHaveLength(3);
+    ok(incident({ title: "Latency", owner: { team: "web" }, resolved: false }));
+    expect(await held()).toEqual([
+      { name: "owner", type: "object" },
+      { name: "resolved", type: "boolean" },
+      { name: "severity", type: "number" },
+      { name: "title", type: "string" },
+    ]);
+  });
+
+  it("changes declared fields until something is sent, never after", async () => {
+    const { connector: c } = ok(
+      await call("POST", `${base(ACME)}/connectors`, {
+        name: "Incidents",
+        config: { events: { fields: [{ name: "title", type: "string" }] } },
+      }),
+    );
+    const update = (fields: object[]) =>
+      call("PATCH", `${base(ACME)}/connectors/${c.id}`, {
+        config: { events: { fields } },
+      });
+    const next = [{ name: "name", type: "string" }];
+    expect(ok(await update(next)).connector.config.events.fields).toEqual(next);
+    sent(c.id, [{ id: "1", data: { name: "a" } }]);
+    // The same ones again change nothing; others are refused.
+    ok(await update(next));
+    const refused = await update([{ name: "title", type: "string" }]);
+    expect(refused.status).toBe(400);
+    expect(
+      ok(await call("GET", `${base(ACME)}/connectors/${c.id}`)).connector.config
+        .events.fields,
+    ).toEqual(next);
+  });
+
+  it.each([
+    ["an unknown type", [{ name: "a", type: "date" }], "use string, number"],
+    ["no name", [{ name: "", type: "string" }], "1 to 64 bytes"],
+    ["a column", [{ name: "received_at", type: "string" }], "received_at"],
+    [
+      "one twice",
+      [
+        { name: "a", type: "string" },
+        { name: "a", type: "number" },
+      ],
+      '"a" is declared twice',
+    ],
+    [
+      "201 fields",
+      Array.from({ length: 201 }, (_, i) => ({ name: `f${i}`, type: "null" })),
+      "a source may have 200 fields; this one declares 201",
+    ],
+  ])(
+    "refuses %s among declared fields, and makes nothing",
+    async (_, fields, why) => {
+      const reply = await call("POST", `${base(ACME)}/connectors`, {
+        name: "Refused",
+        config: { events: { fields } },
+      });
+      expect(reply.status).toBe(400);
+      expect(JSON.stringify(reply.body)).toContain(
+        JSON.stringify(why).slice(1, -1),
+      );
+      expect(
+        ok(await call("GET", `${base(ACME)}/connectors`)).connectors.map(
+          (c: { name: string }) => c.name,
+        ),
+      ).not.toContain("Refused");
+    },
+  );
 
   it("refuses a long description, a taken name and a 21st source", async () => {
     expect(
@@ -1593,7 +1687,7 @@ describe("an API source's text field", () => {
         refusal(await call("PATCH", `${base()}/connectors/${c.id}`, body)),
       ).toEqual({
         status: 400,
-        message: "set a name, description or text field to update",
+        message: "set a name, description, text field or fields to update",
         reason: undefined,
       });
     expect(

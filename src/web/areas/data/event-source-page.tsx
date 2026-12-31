@@ -135,6 +135,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
     // set up: undefined until its sends say. It stays so as its first
     // records arrive, for the step after them.
     [setup, setSetup] = useState<boolean | undefined>(
+      // events-only: a Clay source's setup is its guide, in its form.
       c.kind === "events" ? undefined : false,
     ),
     [deleting, setDeleting] = useState<"confirm" | "pending" | null>(null);

@@ -1961,17 +1961,17 @@ export const CATALOG_GROUPS: readonly {
 export const catalogTitle = (slug: string) => catalogEntry(slug)?.title;
 
 /**
- * What a kind reads, as its tile says it. An API source takes pieces over
+ * What a kind reads, as its tile says it. An API source takes records over
  * HTTP too where the stamp has an events URL (`overHttp`).
  *
  * @example
  * catalogDescription(CATALOG.find((e) => e.kind === "events")!, true);
- * // "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece."
+ * // "Push JSON from your own app into Foundry, over HTTP."
  */
 export const catalogDescription = (entry: CatalogEntry, overHttp: boolean) =>
   // events-only: a Clay source's tile says Clay sends it, never HTTP.
   entry.kind === "events" && overHttp
-    ? "Push JSON from your own app into Foundry."
+    ? "Push JSON from your own app into Foundry, over HTTP."
     : entry.description;
 
 /** A kind the workspace may add: its catalog entry, and whether its plan includes it. */

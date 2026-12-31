@@ -120,6 +120,7 @@ export function NewConnectionPage() {
             draft
             // Its setup goes on here; a reload goes on on its own page.
             onCreated={(c) =>
+              // events-only: Clay's form ends on its own guide.
               c.kind === "events" &&
               setParams({ source: c.id }, { replace: true })
             }
