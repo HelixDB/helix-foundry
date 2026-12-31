@@ -304,9 +304,10 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
       open={t.id === open}
       side={t.id === side}
       onNavigate={onNavigate}
-      intent={intent(
-        () => void qc.prefetchQuery(agentQueries.thread(ws, t.id)),
-      )}
+      intent={intent(() => {
+        // One that read its person's Gmail is read only once opened.
+        if (!t.mail) void qc.prefetchQuery(agentQueries.thread(ws, t.id));
+      })}
       edit={edit}
       menuOpen={menu?.id === t.id}
       onMenu={(at) => setMenu({ id: t.id, title: t.title, at })}

@@ -769,6 +769,9 @@ describe("restricted mode", () => {
       // and its old address, which goes there.
       "/data/slack",
       "/settings/slack",
+      // Its own Gmail, and Google's return from signing in to it.
+      "/data/gmail",
+      "/gmail/connected",
       // A partner app's consent page, which tells them only owners and
       // admins connect apps.
       "/oauth/authorize",
@@ -779,6 +782,7 @@ describe("restricted mode", () => {
       "/data/connections/c",
       "/data/databases",
       "/data/slack/more",
+      "/data/gmail/more",
       "/settings",
       "/settings/access",
       "/settings/apps",

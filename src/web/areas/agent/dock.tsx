@@ -59,6 +59,7 @@ import {
   writeStorage,
   usePreview,
 } from "../../kit";
+import { GMAIL_LINK_TEXT } from "../../../shared/gmail-link";
 import type { DockSeed } from "../../shell/context";
 import { activeSection } from "../../shell/nav";
 import { recordQuestionAsked } from "../../shell/star-prompt";
@@ -114,6 +115,11 @@ import {
   pickKey,
   turnPick,
   EFFORT_NAMES,
+  GMAIL_READ,
+  GMAIL_SEARCH,
+  gmailChatEnds,
+  gmailNamed,
+  gmailSummary,
   pageContext,
   pretty,
   questionOf,
@@ -130,6 +136,7 @@ import {
   type SentMessage,
   type ThreadRuntime,
   type AgentBlock,
+  type AgentStep,
   type RailItem,
   type TurnStream,
   streamWords,
@@ -312,6 +319,7 @@ export function AgentDock({
               hostState={where?.state ?? "ready"}
               minRows={threadId ? 1 : 2}
               onNavigate={onNavigate}
+              onNewChat={() => open("")}
               onSent={(id) => {
                 if (id !== threadId) open(id);
                 void qc.invalidateQueries({
@@ -633,6 +641,7 @@ export function Transcript({
               <TurnView
                 key={t.id}
                 turn={t}
+                closed={!!data.thread.deletesAt}
                 runtime={data.thread.runtime ?? "api"}
                 recent={all.length - i <= RECENT_TURNS}
                 compact={compact}
@@ -741,6 +750,7 @@ function useTurnStream(turn: FoundryAgentTurn, enabled: boolean) {
 
 function TurnView({
   turn,
+  closed,
   runtime,
   recent,
   compact,
@@ -752,6 +762,8 @@ function TurnView({
   onNavigate,
 }: {
   turn: FoundryAgentTurn;
+  // Its chat read the person's Gmail: no answer of it offers a way out.
+  closed: boolean;
   // Whether it asked its person, and how that stands: open (the thread's
   // newest turn, done: answered here), answered by a later turn, or passed
   // (the conversation went on).
@@ -849,11 +861,12 @@ function TurnView({
   const trace = useMemo<TurnTrace>(
     () => ({
       open: working || opened,
+      closed,
       slot: (id) => slots.get(id) ?? null,
       reveal: () => setOpened(true),
       count,
     }),
-    [working, opened, slots, count],
+    [working, opened, closed, slots, count],
   );
   // What the person sent from Slack (through Helix Foundry's Slack app) says so.
   const slack = turn.surface === "FOUNDRY_AGENT_SURFACE_SLACK" && (
@@ -1209,6 +1222,9 @@ function StepRail({
                 )}
                 {s.result?.kind === "returned" && s.name === SLACK_SEARCH ? (
                   <SlackFound output={s.result.output} />
+                ) : s.result?.kind === "returned" &&
+                  (s.name === GMAIL_SEARCH || s.name === GMAIL_READ) ? (
+                  <MailFound step={s} />
                 ) : (
                   s.result?.kind === "returned" && (
                     <>
@@ -1564,7 +1580,10 @@ function LiveText({
   final?: boolean;
   onDone?: () => void;
 }) {
-  const words = useMemo(() => streamWords(text, final), [text, final]);
+  const words = useMemo(
+    () => streamWords(gmailNamed(text, final), final),
+    [text, final],
+  );
   const [shown, setShown] = useState(0),
     [still] = useState(
       () => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
@@ -1609,7 +1628,10 @@ function LiveText({
 // A word's fade in (agent.css .ag-word).
 const WORD_IN = 360;
 
-/** The model's words as plain text, with only paths into this app as links. */
+/**
+ * The model's words as plain text, with only paths into this app, Slack
+ * messages and the person's own Gmail threads as links.
+ */
 function PlainText({
   text,
   onNavigate,
@@ -1625,7 +1647,7 @@ function PlainText({
           <Link key={i} to={p.to} onClick={onNavigate}>
             {p.text}
           </Link>
-        ) : p.kind === "slack" ? (
+        ) : p.kind === "slack" || p.kind === "gmail" ? (
           <a key={i} href={p.href} target="_blank" rel="noopener noreferrer">
             {p.text}
           </a>
@@ -1722,6 +1744,75 @@ function SlackFound({ output }: { output: unknown }) {
 }
 
 /**
+ * What a Gmail step kept (its disclosure): each email it found, or the
+ * thread it read, as a link that opens Gmail. Its address is never shown,
+ * as it holds the person's own.
+ */
+function MailFound({ step }: { step: AgentStep }) {
+  const mail = gmailSummary(step),
+    at = useId();
+  return (
+    <>
+      <span className="ag-label">
+        {step.name === GMAIL_SEARCH ? "What it found" : "What it read"}
+      </span>
+      {mail?.links.length ? (
+        <ul className="ag-mail-found" aria-label="Emails">
+          {mail.links.map((href, i) => (
+            <li key={href}>
+              <span id={`${at}-${i}`}>Email {i + 1}</span>
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-describedby={`${at}-${i}`}
+              >
+                {GMAIL_LINK_TEXT}
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="ag-note">
+          {mail?.count ? "They have no links to open." : "No emails."}
+        </p>
+      )}
+      <p className="ag-note">
+        Foundry keeps no email text here, only how many it found and their
+        links.
+      </p>
+    </>
+  );
+}
+
+/**
+ * Over the composer of a chat that read its person's Gmail: what Founder
+ * can still do in it, when Foundry deletes it, and the way out.
+ */
+function MailChatNote({
+  deletesAt,
+  onNewChat,
+}: {
+  deletesAt?: string | null;
+  onNewChat: () => void;
+}) {
+  const ends = gmailChatEnds(deletesAt);
+  return (
+    ends && (
+      <div className="ag-closed">
+        <p>
+          This chat read your email, so Founder can only use Gmail here. It’s
+          deleted on {ends}.
+        </p>
+        <Button size="sm" onClick={onNewChat}>
+          New chat
+        </Button>
+      </div>
+    )
+  );
+}
+
+/**
  * What the person writes, in a box over a strip that says the page they're
  * on (which they can take off) and the model the message runs on, which
  * they may pick (ModelPicker) among those the thread's runtime offers
@@ -1763,7 +1854,10 @@ function FounderComposer({
   about,
   minRows = 2,
   takeFocus = "always",
+  onNewChat,
 }: {
+  // Opens a new chat: for a thread that can only read Gmail from now on.
+  onNewChat?: () => void;
   // How it takes the focus as it mounts (useComposerFocus).
   takeFocus?: ComposerFocus;
   // The open thread; empty for a new one. `thread` once it is read.
@@ -1790,7 +1884,9 @@ function FounderComposer({
       ? `${page.ontologyId || ""}/${page.loadId || ""}/${page.dashboardId || ""}/${page.newAutomation ? "new" : ""}/${page.reviewCardId || ""}`
       : "";
   const [dropped, setDropped] = useState("");
-  const context = page && dropped !== pageKey ? page : null;
+  // A chat that read mail reads nothing of the page.
+  const context =
+    page && dropped !== pageKey && !thread?.thread.deletesAt ? page : null;
   const [text, setText] = useState(initialText),
     // The last unqueued send's token and the pick it went with: a send
     // that failed goes again under it, unless the pick changed since,
@@ -1979,6 +2075,12 @@ function FounderComposer({
         void submit();
       }}
     >
+      {onNewChat && (
+        <MailChatNote
+          deletesAt={thread?.thread.deletesAt}
+          onNewChat={onNewChat}
+        />
+      )}
       <MessageQueue
         key={threadId}
         threadId={threadId}

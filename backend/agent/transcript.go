@@ -192,9 +192,9 @@ func unreasoned(m llm.Message) llm.Message {
 }
 
 // asStored is all as an attempt of turnID that goes on from it sends it: the
-// replies the turn wrote after a Slack search lose their reasoning, which
-// followed what the search returned, and the transcript keeps its summary
-// alone (slackResultsNotKept).
+// replies the turn wrote after a Slack search or a Gmail read lose their
+// reasoning, which followed what it returned, and the transcript keeps its
+// summary alone (slackResultsNotKept, mailNotKept).
 func asStored(all []entry, turnID string) []entry {
 	searched := false
 	for i, e := range all {
@@ -206,7 +206,7 @@ func asStored(all []entry, turnID string) []entry {
 		}
 		searched = searched || slices.ContainsFunc(e.msg.Content, func(b llm.Block) bool {
 			r, ok := b.(llm.ToolResult)
-			return ok && strings.HasPrefix(r.Content, slackResultsNotKept)
+			return ok && (strings.HasPrefix(r.Content, slackResultsNotKept) || strings.HasPrefix(r.Content, mailNotKept))
 		})
 	}
 	return all

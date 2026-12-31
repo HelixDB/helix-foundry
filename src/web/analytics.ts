@@ -46,6 +46,7 @@ import type {
   RelayLinkFailure,
   RelayLinkRefusal,
 } from "./areas/workspace/relay-api";
+import type { GmailFailure } from "./areas/data/gmail-api";
 import type { FeedbackKind } from "./feedback";
 import type { SignInError } from "./sign-in";
 import { inAppBrowser, type InApp, type InAppBrowser } from "./in-app-browser";
@@ -621,6 +622,13 @@ export type AnalyticsEvents = {
   slack_search_connected: { conversations: "all" | "some" };
   slack_search_connect_failed: { reason: SlackConnectFailure };
   slack_search_disconnected: undefined;
+  // A person's own Gmail for Founder (Connectors › Gmail,
+  // /gmail/connected): leaving for Google, back signed in or why not, and
+  // signing out. Never an address, a count or what was searched for.
+  gmail_connect_started: undefined;
+  gmail_connected: undefined;
+  gmail_connect_failed: { reason: GmailFailure };
+  gmail_disconnected: undefined;
   // Connectors › Slack's mode: each linked person as themselves, or the
   // shared bot (turned on or off by an owner or admin).
   slack_mode_changed: { mode: "per_person" | "bot" };

@@ -137,6 +137,8 @@ func agentRefusal(workspaceID string, err error) (error, bool) {
 		foundrymodel.FoundryAgentTurnNotHeld: "FOUNDRY_AGENT_TURN_NOT_HELD",
 		// A channel's turn in a thread that searched someone's own Slack.
 		foundrymodel.FoundryAgentSlackSearched: "FOUNDRY_AGENT_THREAD_SLACK_SEARCHED",
+		// A Slack turn in a thread that read someone's own Gmail.
+		foundrymodel.FoundryAgentMailRead: "FOUNDRY_AGENT_THREAD_MAIL_READ",
 	}[r.Reason]
 	if r.Reason == foundrymodel.FoundryAgentPerHour {
 		return status.Error(codes.ResourceExhausted, r.Detail), true
@@ -1006,6 +1008,9 @@ func agentThreadToProto(t *foundrymodel.FoundryAgentThread) *foundryv1.FoundryAg
 		UpdatedAt: timestamppb.New(t.UpdatedAt), Live: t.Live}
 	if t.Surface == foundrymodel.FoundryAgentSurfaceSlack {
 		out.Surface = foundryv1.FoundryAgentSurface_FOUNDRY_AGENT_SURFACE_SLACK
+	}
+	if t.MailRead != nil {
+		out.DeletesAt = timestamppb.New(t.MailRead.DeletesAt())
 	}
 	threadMarkToProto(out, t)
 	return out

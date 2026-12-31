@@ -144,7 +144,7 @@ type slackSearcher struct {
 	slackUserID string
 }
 
-// offeredSlackSearch is the turn's toolSlackSearch, nil when it offers none:
+// offeredSlackSearch is the toolSlackSearch of turn, of thread, nil when it offers none:
 // while search is off (nil); for an automation's turn, which runs with no
 // one reading it; for anyone but a person (a Slack install's shared bot);
 // in Slack anywhere but a direct message with the app (a channel thread's
@@ -158,19 +158,12 @@ type slackSearcher struct {
 // install's colleagues, who ask as its owner through read links, never get
 // the owner's token. A store that
 // can't tell offers none: the turn runs without it.
-func offeredSlackSearch(ctx context.Context, search SlackSearch, db Store, turn *model.FoundryAgentTurn) *slackSearcher {
+func offeredSlackSearch(ctx context.Context, search SlackSearch, db Store, turn *model.FoundryAgentTurn, thread *model.FoundryAgentThread) *slackSearcher {
 	person, ok := turn.Principal.(model.AgentPerson)
-	if search == nil || turn.Kind == model.FoundryAgentTurnAutomation || !ok {
+	if search == nil || turn.Kind == model.FoundryAgentTurnAutomation || !ok || thread.SlackChannel || thread.Kind != model.FoundryAgentThreadChat {
 		return nil
 	}
 	if turn.Surface == model.FoundryAgentSurfaceSlack && (turn.Slack == nil || !turn.Slack.Private) {
-		return nil
-	}
-	switch thread, err := db.GetFoundryAgentThread(ctx, turn.WorkspaceID, turn.ThreadID); {
-	case err != nil:
-		log.From(ctx).Warn("where the thread is answered couldn't be read; the turn runs without Slack's search", "turn", turn.ID, "err", err)
-		return nil
-	case thread.SlackChannel || thread.Kind != model.FoundryAgentThreadChat:
 		return nil
 	}
 	connected, err := search.Connected(ctx, turn.WorkspaceID, person.UserID)

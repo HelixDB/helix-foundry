@@ -129,6 +129,11 @@ type FoundryAgentThread struct {
 	// threads leaves it out, since Slack's terms forbid copying what the
 	// search returned.
 	SlackSearched bool
+	// MailRead is that a turn of it read its person's Gmail, or tried to
+	// (MarkFoundryAgentThreadMailRead); nil when none did. Set, Founder uses
+	// nothing but the Gmail tools in it, and it is erased GmailThreadKept
+	// after its first read, or once that sign-in is gone.
+	MailRead *FoundryThreadMailRead
 	// How its person keeps it (FoundryAgentThreadChange), none of it
 	// activity: when they pinned it (nil: not pinned), the group of theirs
 	// it is in ("" none), and their settle mark (nil: never marked).
@@ -601,6 +606,9 @@ const (
 	// FoundryAgentSlackSearched: a Slack turn that posts to a channel, in a
 	// thread a turn of which searched someone's own Slack.
 	FoundryAgentSlackSearched FoundryAgentRefusalReason = "slack_searched"
+	// FoundryAgentMailRead: a Slack turn, whose answer would be kept in
+	// Slack, in a thread a turn of which read someone's own Gmail.
+	FoundryAgentMailRead FoundryAgentRefusalReason = "mail_read"
 )
 
 // FoundryAgentRefusal is a write the Assistant's rules refuse now.

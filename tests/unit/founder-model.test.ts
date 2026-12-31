@@ -152,6 +152,7 @@ describe("Founder's threads in the sidebar", () => {
         last: "2026-11-16T09:00:00Z",
         live: true,
         slack: false,
+        mail: false,
       },
       {
         id: "t2",
@@ -159,9 +160,19 @@ describe("Founder's threads in the sidebar", () => {
         last: "2026-11-15T09:00:00Z",
         live: false,
         slack: true,
+        mail: false,
       },
     ]);
     expect(founderThreads(undefined)).toEqual([]);
+  });
+
+  it("says which read its person's Gmail", () => {
+    expect(
+      founderThreads([
+        { id: "t1", deletesAt: "2027-01-25T12:00:00Z" },
+        { id: "t2", deletesAt: null },
+      ]).map((t) => t.mail),
+    ).toEqual([true, false]);
   });
 
   it("dates a thread by its last change over its start, and leaves one without either undated", () => {
@@ -187,8 +198,16 @@ describe("Founder's threads in the sidebar", () => {
         last: "2026-11-16T09:00:00Z",
         live: false,
         slack: false,
+        mail: false,
       },
-      { id: "t2", title: "Untitled", last: "", live: false, slack: false },
+      {
+        id: "t2",
+        title: "Untitled",
+        last: "",
+        live: false,
+        slack: false,
+        mail: false,
+      },
     ]);
   });
 });

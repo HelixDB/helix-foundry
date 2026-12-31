@@ -151,6 +151,9 @@ const (
 	ActionOntologySubgraphVerified
 	ActionLoadReloaded
 	ActionLoadRetried
+	ActionGmailConnectStarted
+	ActionGmailConnected
+	ActionGmailDisconnected
 
 	actionCount
 )
@@ -307,6 +310,9 @@ var actionSpecs = [...]actionSpec{
 	ActionOntologySubgraphVerified:    {"ontology_subgraph_verified", AreaOntology, byAPI, "Verified a subgraph"},
 	ActionLoadReloaded:                {"load_reloaded", AreaOntology, byAPI, "Reloaded subgraphs of a load"},
 	ActionLoadRetried:                 {"load_retried", AreaOntology, byAPI, "Continued a load"},
+	ActionGmailConnectStarted:         {"gmail_connect_started", AreaGmail, byAPI, "Started connecting Gmail"},
+	ActionGmailConnected:              {"gmail_connected", AreaGmail, byAPI, "Connected Gmail"},
+	ActionGmailDisconnected:           {"gmail_disconnected", AreaGmail, byAPI, "Disconnected Gmail"},
 }
 
 // Every action has a spec: the table is as long as the set.
