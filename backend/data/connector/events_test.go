@@ -306,8 +306,31 @@ func TestEventsKind(t *testing.T) {
 	}
 	t.Run("prepare refuses a key column on an API source", func(t *testing.T) {
 		_, err := (&eventsKind{}).Prepare(Source{Settings: json.RawMessage(`{"key_column":"Domain"}`)})
-		if msg := invalidMessage(t, err); !strings.Contains(msg, "an API source takes a description and a text field") {
+		if msg := invalidMessage(t, err); !strings.Contains(msg, "an API source takes a description, a text field and an id field") {
 			t.Fatalf("refusal = %q", msg)
+		}
+	})
+	t.Run("prepare takes an API source's id field", func(t *testing.T) {
+		// "id" is the one beside the data; any other names a field of it.
+		for _, settings := range []string{`{"id_field":"incident_id"}`, `{"id_field":"id"}`, `{"id_field":""}`} {
+			got, err := (&eventsKind{}).Prepare(Source{Settings: json.RawMessage(settings)})
+			if err != nil || string(got) != settings {
+				t.Errorf("Prepare(%s) = (%s, %v)", settings, got, err)
+			}
+		}
+		for settings, says := range map[string]string{
+			`{"id_field":"received_at"}`:           "received_at is a column of every piece",
+			`{"id_field":"a` + "`" + `b"}`:         "backtick",
+			`{"text_field":"id","id_field":"sku"}`: "id is a column of every piece",
+		} {
+			_, err := (&eventsKind{}).Prepare(Source{Settings: json.RawMessage(settings)})
+			if msg := invalidMessage(t, err); !strings.Contains(msg, says) {
+				t.Errorf("Prepare(%s) refusal = %q, want %q", settings, msg, says)
+			}
+		}
+		_, err := (&eventsKind{clay: true}).Prepare(Source{Settings: json.RawMessage(`{"id_field":"sku"}`)})
+		if msg := invalidMessage(t, err); !strings.Contains(msg, "a Clay source takes") {
+			t.Errorf("a Clay source's refusal = %q", msg)
 		}
 	})
 	// A stored text field turns the pieces stream on, keeping the newest

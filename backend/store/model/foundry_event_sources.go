@@ -105,6 +105,8 @@ type EventSourceUpdate struct {
 	Description *string
 	// KeyColumn is a Clay source's key column (config.key_column).
 	KeyColumn *string
+	// IDField is an API source's id field (config.id_field).
+	IDField *string
 	// Fields replaces the fields declared for a source nothing was ever sent
 	// to (events.Declare); its text field stays locked in them.
 	Fields *EventSourceFields

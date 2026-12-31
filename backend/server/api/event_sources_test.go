@@ -380,6 +380,9 @@ func (s *eventStore) UpdateEventSource(ctx context.Context, workspaceID, id stri
 	if u.KeyColumn != nil {
 		config["key_column"], _ = json.Marshal(*u.KeyColumn)
 	}
+	if u.IDField != nil {
+		config["id_field"], _ = json.Marshal(*u.IDField)
+	}
 	if declared := u.Fields; declared != nil {
 		schema := declared.Schema
 		if stored.TextField != "" {
@@ -2090,7 +2093,7 @@ func TestEventSourceConnectorRPCs(t *testing.T) {
 	t.Run("declares a source's fields, its text field locked in them", func(t *testing.T) {
 		h := newEventHarness(t, nil)
 		config := declares("severity", "number", "title", "string", "notes", "null")
-		config.GetEvents().TextField = proto.String("notes")
+		config.GetEvents().TextField, config.GetEvents().IdField = proto.String("notes"), proto.String("title")
 		resp, err := h.s.CreateConnector(ports.WithActor(ctx, person), &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Incidents", Config: config})
 		if err != nil {
 			t.Fatal(err)
@@ -2098,6 +2101,19 @@ func TestEventSourceConnectorRPCs(t *testing.T) {
 		c := resp.GetConnector()
 		if got := fieldsOf(c); got != "notes string, severity number, title string" {
 			t.Fatalf("fields = %s", got)
+		}
+		if got := c.GetConfig().GetEvents().GetIdField(); got != "title" {
+			t.Fatalf("id field = %q", got)
+		}
+		// Changed alone, even once something is sent, it leaves the rest.
+		updated, err := h.s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: c.GetId(),
+			Config: &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Events{Events: &foundryv1.EventsConnectorConfig{IdField: proto.String("id")}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := updated.GetConnector(); got.GetConfig().GetEvents().GetIdField() != "id" || got.GetConfig().GetEvents().GetTextField() != "notes" ||
+			fieldsOf(got) != "notes string, severity number, title string" {
+			t.Fatalf("after its id field changed = %+v", got.GetConfig())
 		}
 		_, err = h.send(c.GetId(), "", `i-1={"severity":"high"}`)
 		if status.Code(err) != codes.InvalidArgument || !strings.Contains(status.Convert(err).Message(), `this source holds "severity" as a number`) {

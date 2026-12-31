@@ -12214,6 +12214,10 @@
         "textField": {
           "type": "string",
           "description": "The top-level field holding each piece's text: the body of the piece's\ndocument in the source's own set, which entity extraction reads. It\nnames a field the pieces have carried as a string (or only as null), or\none they have not carried yet, and locks it as a string: later pieces\nmust comply. Absent on update leaves it unchanged; \"\" clears it, and the\nsource then has no documents and no extraction. Changing it re-renders\nthe newest pieces in one full sync."
+        },
+        "idField": {
+          "type": "string",
+          "description": "The field of its maker's records whose value is each piece's id, for the\ncode its page writes: \"id\" when they carry it under that name, beside\nthe data. Foundry reads the id from the piece, never by this name.\nAbsent on update leaves it unchanged; \"\" clears it."
         }
       },
       "description": "EventsConnectorConfig is an event source: pieces of data, JSON objects\nwith an id, that people and their agents send to Foundry. It has no\ncredential."

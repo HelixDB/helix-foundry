@@ -130,8 +130,8 @@ ORDER BY created_at, id LIMIT 1`, workspaceID, name, exceptID).Scan(&taken)
 }
 
 // UpdateEventSource renames a live event source of the workspace, replaces
-// its description (config.description) or a Clay source's key column
-// (config.key_column), or changes its text field (config.text_field), in
+// its description (config.description), an API source's id field
+// (config.id_field) or a Clay source's key column (config.key_column), or changes its text field (config.text_field), in
 // one transaction that holds the source's row lock,
 // the one a send takes (FOR UPDATE), from before it reads the source:
 //
@@ -162,7 +162,7 @@ ORDER BY created_at, id LIMIT 1`, workspaceID, name, exceptID).Scan(&taken)
 // this id in the workspace. A change stages the call's audit event with it
 // (a run again stages it again, under the same id).
 func (s *mysqlDB) UpdateEventSource(ctx context.Context, workspaceID, connectorID string, update model.EventSourceUpdate) error {
-	if update.Name == nil && update.Description == nil && update.KeyColumn == nil && update.Fields == nil && update.Text == nil {
+	if update.Name == nil && update.Description == nil && update.KeyColumn == nil && update.IDField == nil && update.Fields == nil && update.Text == nil {
 		return fmt.Errorf("event source update is empty")
 	}
 	attempt := func(txDB Store) error {
@@ -180,8 +180,9 @@ func (s *mysqlDB) UpdateEventSource(ctx context.Context, workspaceID, connectorI
 			args = append(args, *update.Name)
 		}
 		var config string
-		err := tx.db.QueryRowContext(ctx, `SELECT config FROM connectors
-WHERE id=? AND workspace_id=? AND kind IN (`+model.PieceKindsSQL+`) AND deleted_at IS NULL FOR UPDATE`, connectorID, workspaceID).Scan(&config)
+		var merged bool
+		err := tx.db.QueryRowContext(ctx, `SELECT config, COALESCE(JSON_EXTRACT(change_cursor, '$.seq'), 0) > 0 FROM connectors
+WHERE id=? AND workspace_id=? AND kind IN (`+model.PieceKindsSQL+`) AND deleted_at IS NULL FOR UPDATE`, connectorID, workspaceID).Scan(&config, &merged)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -193,6 +194,9 @@ WHERE id=? AND workspace_id=? AND kind IN (`+model.PieceKindsSQL+`) AND deleted_
 		}
 		if update.KeyColumn != nil {
 			paths, values = append(paths, "'$.key_column', ?"), append(values, *update.KeyColumn)
+		}
+		if update.IDField != nil {
+			paths, values = append(paths, "'$.id_field', ?"), append(values, *update.IDField)
 		}
 		if update.Fields != nil || update.Text != nil {
 			var stored struct {
@@ -211,12 +215,15 @@ WHERE id=? AND workspace_id=? AND kind IN (`+model.PieceKindsSQL+`) AND deleted_
 					}
 				}
 				if !slices.Equal(schema.Fields(), stored.Schema.Fields()) {
-					var sent bool
-					if err := tx.db.QueryRowContext(ctx, `SELECT COALESCE(JSON_EXTRACT(c.change_cursor, '$.seq'), 0) > 0
-  OR EXISTS (SELECT 1 FROM foundry_event_batches WHERE connector_id=c.id) FROM connectors c WHERE c.id=?`, connectorID).Scan(&sent); err != nil {
+					// A locking read, so it sees a send that committed while this waited
+					// for the row: a rename's name check has fixed the transaction's
+					// snapshot before then, and a plain read would miss it.
+					var batch string
+					err := tx.db.QueryRowContext(ctx, `SELECT id FROM foundry_event_batches WHERE connector_id=? LIMIT 1 FOR SHARE`, connectorID).Scan(&batch)
+					if err != nil && !errors.Is(err, sql.ErrNoRows) {
 						return fmt.Errorf("read whether event source %s was sent to: %w", connectorID, err)
 					}
-					if sent {
+					if merged || err == nil {
 						return ErrEventSourceSent
 					}
 				}

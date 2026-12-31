@@ -690,6 +690,11 @@ message EventsConnectorConfig {
   // source then has no documents and no extraction. Changing it re-renders
   // the newest pieces in one full sync.
   optional string text_field = 3;
+  // The field of its maker's records whose value is each piece's id, for the
+  // code its page writes: "id" when they carry it under that name, beside
+  // the data. Foundry reads the id from the piece, never by this name.
+  // Absent on update leaves it unchanged; "" clears it.
+  optional string id_field = 4;
 }
 
 // ClayConnectorConfig is a Clay source: the rows of a Clay table, which an

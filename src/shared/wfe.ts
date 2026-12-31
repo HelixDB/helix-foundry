@@ -1943,6 +1943,10 @@ export type EventsConnectorConfig = {
   // Changing it queues one full sync, which re-renders the newest pieces,
   // and is FAILED_PRECONDITION while a sync of the source is live.
   textField?: string;
+  // The field of its maker's records whose value is each piece's id, for the
+  // code its page writes; "id" for one beside the data. Left out of an
+  // update, it stays; "" clears it. No Clay source has one.
+  idField?: string;
 };
 /**
  * v1ClayConnectorConfig: a Clay source (kind clay), an event source a Clay
@@ -1951,7 +1955,7 @@ export type EventsConnectorConfig = {
  * foundry-events door, its one table `events` and, with a text field, its
  * Pieces set. It has no credential.
  */
-export type ClayConnectorConfig = EventsConnectorConfig & {
+export type ClayConnectorConfig = Omit<EventsConnectorConfig, "idField"> & {
   // The Clay column whose value is each row's piece id, as the source's send
   // steps write it into the body Clay sends; at most 100 characters. Foundry
   // reads a piece's id from the piece, never by this name. Left out of an

@@ -14,7 +14,6 @@ import type {
   ConnectorSyncResponse,
   ConnectorSyncStatus,
   DatabaseConnectorConfig,
-  ClayConnectorConfig,
   ShopifyConnectorConfig,
   ListConnectorKindsResponse,
   ListConnectorSyncsResponse,
@@ -77,7 +76,11 @@ import {
   settleFields,
   syncEventSource,
 } from "./event-sources";
-import { pieceSettings, takesPieces } from "../event-pieces";
+import {
+  pieceSettings,
+  takesPieces,
+  type PieceSettings,
+} from "../event-pieces";
 import { foundryPrecondition } from "./ai";
 import {
   forgetGateway,
@@ -951,6 +954,7 @@ function responseConfig(
         description: settings.events.description || "",
         fields: connectorId ? eventFields(connectorId) : [],
         textField: settings.events.textField || "",
+        idField: settings.events.idField || "",
       },
     };
   if ("clay" in settings)
@@ -2099,9 +2103,8 @@ export const dataRoutes: MockRoute[] = [
           // are never written.
           const prepared = prepare(config, c.workspaceId);
           if ("code" in prepared) return sourceFailure(prepared);
-          const held: ClayConnectorConfig =
-              pieceSettings(c.source.settings) || {},
-            asked: ClayConnectorConfig =
+          const held: PieceSettings = pieceSettings(c.source.settings) || {},
+            asked: PieceSettings =
               (prepared.kind === c.kind && pieceSettings(prepared.settings)) ||
               {};
           textChanged =
@@ -2123,6 +2126,7 @@ export const dataRoutes: MockRoute[] = [
             asked.description !== undefined ||
             asked.textField !== undefined ||
             asked.keyColumn !== undefined ||
+            asked.idField !== undefined ||
             config.events?.fields?.length
           )
             source = {
@@ -2383,7 +2387,7 @@ export const dataRoutes: MockRoute[] = [
           c.kind === "clay"
             ? "set a name, description, text field or key column to update"
             : takesPieces(c.kind)
-              ? "set a name, description, text field or fields to update"
+              ? "set a name, description, text field, id field or fields to update"
               : "set a name or config to update",
         );
       const refused =

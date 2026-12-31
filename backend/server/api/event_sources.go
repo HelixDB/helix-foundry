@@ -932,8 +932,8 @@ func (s *Service) liveTokenSource(ctx context.Context, workspaceID, connectorID 
 }
 
 // updateEventSource is UpdateConnector for an event source: a new name,
-// description, text field, an API source's declared fields or a Clay
-// source's key column, each only when the request carries it, nothing else.
+// description, text field, an API source's declared fields and id field or a
+// Clay source's key column, each only when the request carries it, nothing else.
 // Declared fields replace those of a source nothing was ever sent to; once
 // something was, any but those it has are FAILED_PRECONDITION. Its schema, change cursor, next sync and sealed secret are its
 // sends' and syncs', so store.UpdateEventSource sets the description and
@@ -974,7 +974,7 @@ func (s *Service) updateEventSource(ctx context.Context, catalog *connector.Cata
 		if err := json.Unmarshal(settings, &prepared); err != nil {
 			return nil, status.Errorf(codes.Internal, "read API source settings: %v", err)
 		}
-		update.Description, update.KeyColumn = prepared.Description, prepared.KeyColumn
+		update.Description, update.KeyColumn, update.IDField = prepared.Description, prepared.KeyColumn, prepared.IDField
 		// events-only: a Clay source's fields are only ever its rows'.
 		if fields := req.GetConfig().GetEvents().GetFields(); len(fields) > 0 {
 			schema, err := s.declaredFields(fields)
@@ -984,11 +984,11 @@ func (s *Service) updateEventSource(ctx context.Context, catalog *connector.Cata
 			update.Fields = &foundrymodel.EventSourceFields{Schema: schema, MaxFields: s.deps.Cfg.Foundry.Events.MaxFields}
 		}
 	}
-	if update.Name == nil && update.Description == nil && update.KeyColumn == nil && update.Fields == nil && prepared.TextField == nil {
+	if update.Name == nil && update.Description == nil && update.KeyColumn == nil && update.IDField == nil && update.Fields == nil && prepared.TextField == nil {
 		if current.Kind == foundrymodel.ConnectorKindClay {
 			return nil, status.Error(codes.InvalidArgument, "set a name, description, text field or key column to update")
 		}
-		return nil, status.Error(codes.InvalidArgument, "set a name, description, text field or fields to update")
+		return nil, status.Error(codes.InvalidArgument, "set a name, description, text field, id field or fields to update")
 	}
 	var stored struct {
 		TextField string `json:"text_field"`
@@ -1003,7 +1003,7 @@ func (s *Service) updateEventSource(ctx context.Context, catalog *connector.Cata
 		}
 	}
 	// A text field the source already has, alone, leaves nothing to write.
-	if update.Name != nil || update.Description != nil || update.KeyColumn != nil || update.Fields != nil || update.Text != nil {
+	if update.Name != nil || update.Description != nil || update.KeyColumn != nil || update.IDField != nil || update.Fields != nil || update.Text != nil {
 		var taken *foundrystore.EventSourceNameTakenError
 		var refusal *events.Refusal
 		switch err := s.deps.DB.UpdateEventSource(ctx, current.WorkspaceID, current.ID, update); {
@@ -1093,12 +1093,13 @@ func (s *Service) declaredFields(fields []*foundryv1.EventSourceField) (events.S
 // eventsConfigToProto rebuilds an event source's config, an API source's or
 // a Clay source's by kind, from its stored settings: its description, its
 // text field ("" for none) and the fields it was declared with or its sends
-// learned, the text field's lock included, and a Clay source's key column ("" for none).
+// learned, the text field's lock included, an API source's id field and a Clay source's key column ("" for none).
 func eventsConfigToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorConfig, error) {
 	var stored struct {
 		Description string        `json:"description"`
 		TextField   string        `json:"text_field"`
 		KeyColumn   string        `json:"key_column"`
+		IDField     string        `json:"id_field"`
 		Schema      events.Schema `json:"schema"`
 	}
 	if err := json.Unmarshal(settings, &stored); err != nil {
@@ -1113,6 +1114,7 @@ func eventsConfigToProto(kind string, settings json.RawMessage) (*foundryv1.Conn
 	}
 	return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Events{Events: &foundryv1.EventsConnectorConfig{
 		Description: proto.String(stored.Description), TextField: proto.String(stored.TextField), Fields: fields,
+		IdField: proto.String(stored.IDField),
 	}}}, nil
 }
 

@@ -19,7 +19,14 @@
 // Strings here are JavaScript's (UTF-16); every size is counted in UTF-8
 // bytes, as the backend counts it.
 
-import type { ClayConnectorConfig, ConnectorConfig } from "../src/shared/wfe";
+import type {
+  ClayConnectorConfig,
+  ConnectorConfig,
+  EventsConnectorConfig,
+} from "../src/shared/wfe";
+
+/** What an API source or a Clay source stores, each its own fields of it. */
+export type PieceSettings = EventsConnectorConfig & ClayConnectorConfig;
 
 /**
  * A kind people push pieces to: an API source (events) or a Clay source
@@ -33,9 +40,7 @@ export const takesPieces = (kind: string) =>
  * An event source's stored settings (an API source's `events`, a Clay
  * source's `clay`); undefined for any other kind's.
  */
-export const pieceSettings = (
-  s: ConnectorConfig,
-): ClayConnectorConfig | undefined =>
+export const pieceSettings = (s: ConnectorConfig): PieceSettings | undefined =>
   "events" in s ? s.events : "clay" in s ? s.clay : undefined;
 
 /** The JSON type a field holds; "null" until its first non-null value locks one. */
