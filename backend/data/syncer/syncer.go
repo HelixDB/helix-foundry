@@ -312,7 +312,7 @@ func (s *Syncer) Run(ctx context.Context, sync *model.ConnectorSync) (res Result
 	src.ForSync = true
 	// A first full read whose Start took a slot, and that then fails for good,
 	// stores no cursor: no later sync or release tick would know to drop it.
-	if releaser, ok := kind.(connector.Releaser); ok && c.ChangeCursor == nil {
+	if releaser, ok := kind.(connector.Releaser); ok && connector.KeepFullReadTries(c.ChangeCursor, nil) == nil {
 		defer func() {
 			var failure *Failure
 			if !errors.As(err, &failure) || !failure.Permanent {
@@ -400,8 +400,8 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 	}
 	spacer, _ := kind.(connector.FullReadSpacer)
-	if spacer != nil && plan.Sync.ReconcileEvery > 0 {
-		r.spacer, r.tried, r.tries = spacer, connector.FullReadTries(c.ChangeCursor), map[string]connector.FullReadTry{}
+	if plan.Sync.ReconcileEvery > 0 {
+		r.reconcileEvery, r.spacer, r.tried, r.tries = plan.Sync.ReconcileEvery, spacer, connector.FullReadTries(c.ChangeCursor), map[string]connector.FullReadTry{}
 	}
 	waiting := 0
 	for _, u := range discovery.Unavailable {
@@ -492,7 +492,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			// A table whose full reads are spaced is followed once one has
 			// stored it, so a first read that can't finish fails alone (failTable).
 			unread := previous[t.Name] == nil && spacer != nil && spacer.FullReadEvery(t.Name) > 0
-			followed[t.Name] = keyed && !unread && capture != connector.CaptureFull && (isPushed || plan.Sync.Allows(foundryplan.Capture(capture)))
+			followed[t.Name] = keyed && !unread && !r.leftOut(t.Name) && capture != connector.CaptureFull && (isPushed || plan.Sync.Allows(foundryplan.Capture(capture)))
 			reconcile[t.Name] = followed[t.Name] && (s.reconcileDue(c.ID, previous[t.Name], capture, plan.Sync.ReconcileEvery, isPushed) ||
 				// Changes never merge into rows of another scope, unless the
 				// full read that would replace them failed: its next is due as
@@ -541,22 +541,23 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 		return r.result(res), failure
 	}
-	if r.spacer != nil {
-		cursor = connector.KeepFullReadTries(cursor, r.tries)
-	}
 	if err := r.docs.prune(ctx); err != nil {
 		return r.result(res), err
 	}
 	if _, err := s.DB.PruneConnectorTables(ctx, c.WorkspaceID, c.ID, r.synced, sync.ID, leaseOwner(sync)); err != nil {
 		return r.result(res), published(err, "drop unselected tables")
 	}
-	// A connector that stops following changes gives back what it held, such as a replication slot.
-	if cursor == nil && c.ChangeCursor != nil {
+	// A connector that stops following changes gives back what it held, such
+	// as a replication slot; failed reads alone (tries) hold nothing.
+	if cursor == nil && connector.KeepFullReadTries(c.ChangeCursor, nil) != nil {
 		if releaser, ok := kind.(connector.Releaser); ok {
 			if err := releaser.Release(ctx, *src, c.ChangeCursor); err != nil {
 				return r.result(res), classify(err)
 			}
 		}
+	}
+	if r.tries != nil {
+		cursor = connector.KeepFullReadTries(cursor, r.tries)
 	}
 	if err := r.storeCursor(ctx, cursor, "store the change cursor"); err != nil {
 		return r.result(res), err
@@ -686,12 +687,14 @@ type run struct {
 	// followed tables an earlier attempt read, kept now.
 	prior   json.RawMessage
 	resumed map[string]bool
-	// spacer is the kind when it spaces its tables' full reads and the plan
-	// follows changes, else nil. tried are the full reads that failed as the
+	// reconcileEvery is the plan's reconcile interval, 0 where it follows no
+	// changes. spacer is the kind when it spaces its tables' full reads and
+	// the plan follows changes, else nil. tried are the full reads that failed as the
 	// connector's cursor keeps them, and tries those the next cursor keeps:
 	// this attempt's failures, and those that still wait (waits).
-	spacer       connector.FullReadSpacer
-	tried, tries map[string]connector.FullReadTry
+	reconcileEvery time.Duration
+	spacer         connector.FullReadSpacer
+	tried, tries   map[string]connector.FullReadTry
 	// progress records that the source gives rows, through every row writer.
 	progress *progress
 	// settle becomes Result.Settled.

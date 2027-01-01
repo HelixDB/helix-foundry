@@ -320,8 +320,7 @@ func TestGoogleAdsSyncs(t *testing.T) {
 		}
 	})
 
-	// A followed table with no snapshot that goes over the row limit fails
-	// the sync for good, pausing the connector: so the per-entity days, which
+	// A table over the row limit is left out, so the per-entity days, which
 	// every existing connection reads in full once they appear, hold their
 	// last 90 days only. A year of a keyword's days is over this limit; its
 	// window isn't.

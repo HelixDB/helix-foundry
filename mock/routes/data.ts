@@ -693,15 +693,7 @@ function advance(s: StoredSync) {
             knobs.rejectStoredKeys && !c.source.signIn
               ? { ...c.source, secret: `bad${c.source.secret}` }
               : c.source,
-            {
-              tables: new Set(held?.keys()),
-              // Pro adds cursor capture, and Max the database's log.
-              captures: isFoundryMax(c.workspaceId)
-                ? ["cursor", "log"]
-                : isFoundryPro(c.workspaceId)
-                  ? ["cursor"]
-                  : [],
-            },
+            new Set(held?.keys()),
           );
   if ("permanent" in written) {
     s.status = "CONNECTOR_SYNC_STATUS_FAILED";
