@@ -59,7 +59,7 @@ func TestWords(t *testing.T) {
 		"plan over": {UsedUp{Plan: plan.Status{Plan: pro, State: plan.Ended{Why: plan.PaidOver{}}}, Upgrade: "Max"}, map[Reader]string{
 			ReaderOwner: "This workspace's plan has ended. To go on now, add a card.",
 		}},
-		"refused a trial": {UsedUp{Plan: plan.Status{Plan: pro, State: plan.Ended{Why: plan.CompanyHadTrial{Domain: "acme.example"}}}}, map[Reader]string{
+		"refused a trial": {UsedUp{Plan: plan.Status{Plan: pro, State: plan.Ended{Why: plan.PersonHadTrial{}}}}, map[Reader]string{
 			ReaderAdmin: "This workspace has no plan. To go on now, add a card.",
 		}},
 	} {

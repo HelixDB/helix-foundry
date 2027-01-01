@@ -26,7 +26,7 @@ const WS = "/v1/workspaces/ws_acme/foundry";
 const O = "/ontology/ont_acme_contracts";
 const STOPPED = "Foundry has stopped working on new data";
 const SIDE = ".wk-plan-line";
-const end = (why: "trial" | "paid" | "person" | "company") =>
+const end = (why: "trial" | "paid" | "person") =>
   mock.configure({ foundryPlans: { ws_acme: { ended: why } } });
 const composerNote = (page: Page) =>
   page.getByRole("main").getByRole("note").filter({ hasText: STOPPED });
@@ -309,7 +309,7 @@ test("a workspace refused a trial opens on why, not on the wizard", async ({
 }) => {
   await mock.configure({
     foundryTrialDays: 14,
-    foundryTrialRefused: "person",
+    foundryTrialRefused: true,
   });
   await signIn(page, "grace@example.com");
   await page.getByRole("button", { name: "Create workspace" }).click();
@@ -330,19 +330,7 @@ test("a workspace refused a trial opens on why, not on the wizard", async ({
     0,
   );
 
-  // Someone at the company had it; and paying opens the wizard.
-  await end("company");
-  const ada = page.context().browser()!;
-  const acme = await as(ada, "ada@example.com");
-  await acme.goto("/ontology/new");
-  await expect(acme.getByRole("main")).toContainText(
-    "Someone at example.com has already used the free trial",
-  );
-  await expect(acme.getByRole("main")).toContainText(
-    "Ask them to invite you to their workspace, or add a card to use this one.",
-  );
-  await acme.context().close();
-
+  // Paying opens the wizard.
   await main.getByRole("link", { name: "Add a card" }).click();
   await page.getByRole("button", { name: "Add a card" }).click();
   await page

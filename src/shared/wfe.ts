@@ -515,9 +515,7 @@ export type FoundryPlanEndedWhy =
   | "FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER"
   | "FOUNDRY_PLAN_ENDED_WHY_PAID_OVER"
   // No trial was given: the workspace's owner had one in another workspace.
-  | "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL"
-  // No trial was given: someone else at `companyDomain` had one.
-  | "FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL";
+  | "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL";
 /**
  * v1FoundryPlanEnded: a workspace that may start no new work. What it holds
  * stays readable; buying a plan starts it again.
@@ -525,7 +523,6 @@ export type FoundryPlanEndedWhy =
 export type FoundryPlanEnded = {
   at?: string;
   why?: FoundryPlanEndedWhy;
-  companyDomain?: string;
 };
 
 /** v1FoundryPlan: where a workspace stands with its Foundry plan now. */
@@ -4157,9 +4154,11 @@ export type FoundryDeepReadQuote = {
   // int64, millionths of a US dollar: typical pages, and at most.
   estimateUsdMicros?: string;
   maxUsdMicros?: string;
-  // int64: what the month's budget has left after live deep reads, "0" once
-  // nothing is; unset where no month's budget binds them.
+  // int64: what the month's budget has left after live deep reads; nothing
+  // where unmetered.
   monthLeftUsdMicros?: string;
+  // No month's budget binds deep reads.
+  unmetered?: boolean;
   // The workspace's extraction model, which reads it.
   model?: string;
   // The deep read already there: READING, READY or FAILED.

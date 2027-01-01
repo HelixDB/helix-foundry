@@ -160,8 +160,9 @@ import { manages } from "./workspaces";
 //   into such a set, renaming, describing or deleting it, and renaming,
 //   moving or deleting such a document is FAILED_PRECONDITION, saying which
 //   connection to change. They take no place among the 20 sets or their
-//   names; hosted's 2,000-document cap, the same-bytes answer of a create and the
-//   workspace's list (no setId or ids) are uploads only. `ids` lists those
+//   names; hosted's 2,000-document cap (`maxDocuments` lowers it), the
+//   same-bytes answer of a create and the workspace's list (no setId or
+//   ids) are uploads only. `ids` lists those
 //   documents of either origin, deleted ones too. Deleting the connector
 //   deletes its sets and their documents. An API source's set (Pieces,
 //   ./event-sources.ts) keeps its newest 500 at every sync, and is paused
@@ -172,11 +173,10 @@ import { manages } from "./workspaces";
 type ReadKind = "text" | "table" | "pdf";
 /** The most bytes a document holds, by how it is read (MaxBytesFor). */
 export const MAX_BYTES: Record<ReadKind, number> = {
-    text: 1_048_576,
-    table: 3_145_728,
-    pdf: 3_145_728,
-  },
-  MAX_DOCUMENTS = hostedLimit(2000);
+  text: 1_048_576,
+  table: 3_145_728,
+  pdf: 3_145_728,
+};
 const PAGE = 50,
   // The most `pageSize` asks for.
   MAX_PAGE = 200,
@@ -265,6 +265,7 @@ type Knobs = {
   // The most documents a connector's sync keeps in each of its sets
   // (foundry.documents.max_per_stream).
   documentsPerStream?: number;
+  maxDocuments?: number;
   // A scanned PDF's deep read: why its quote says no, and a deep read that
   // finds no text.
   deepReadUnavailable?: "DISABLED" | "PROVIDER" | "NO_MODEL";
@@ -530,6 +531,7 @@ function deepReadQuote(d: StoredDocument): FoundryDeepReadQuote {
       model: aiModel(d.workspaceId, "extract") ?? "",
       estimateUsdMicros: String(pages * DEEP_PAGE_MICROS),
       maxUsdMicros: String(pages * DEEP_WORST_PAGE_MICROS),
+      ...(LOCAL_TOKEN && { unmetered: true }),
     }),
     ...(existing && { existing }),
   };
@@ -983,10 +985,11 @@ const capped = (workspaceId: string) =>
         (d.status === "pending_upload" &&
           Date.parse(d.createdAt) >= Date.now() - UPLOAD_TTL_MS)),
   ).length;
+const maxDocuments = () => hostedLimit(knobs.maxDocuments ?? 2000);
 const full = () =>
   fail(
     "FAILED_PRECONDITION",
-    `a workspace holds up to ${MAX_DOCUMENTS} documents; delete one first`,
+    `a workspace holds up to ${maxDocuments()} documents; delete one first`,
   );
 
 /**
@@ -1490,7 +1493,7 @@ export const documentRoutes: MockRoute[] = [
         if (
           again.status === "pending_upload" &&
           Date.parse(again.createdAt) < Date.now() - UPLOAD_TTL_MS &&
-          capped(m.workspaceId) >= MAX_DOCUMENTS
+          capped(m.workspaceId) >= maxDocuments()
         )
           return full();
         return ok({
@@ -1502,7 +1505,7 @@ export const documentRoutes: MockRoute[] = [
       const into = documentSets(m.workspaceId).find((s) => s.id === want.setId);
       if (!into) return fail("NOT_FOUND", "document set not found");
       if (into.connector) return connectorOwned(into.id, "set");
-      if (capped(m.workspaceId) >= MAX_DOCUMENTS) return full();
+      if (capped(m.workspaceId) >= maxDocuments()) return full();
       const d: StoredDocument = {
         ...want,
         id: id("doc"),
@@ -2259,6 +2262,7 @@ onReset(() => {
   delete knobs.deepReadOutcome;
   delete knobs.legacyDocumentSets;
   delete knobs.documentsPerStream;
+  delete knobs.maxDocuments;
   sets.set(ACME_GENERAL, {
     id: ACME_GENERAL,
     workspaceId: "ws_acme",

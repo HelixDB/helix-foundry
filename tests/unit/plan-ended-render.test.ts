@@ -53,13 +53,14 @@ describe("the sidebar's plan line", () => {
   });
 
   it("says there is no plan where a trial was refused", () => {
-    for (const why of [
-      "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL",
-      "FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL",
-    ] as const)
-      expect(line({ ended: { at: days(0), why } })).toContain(
-        "No Foundry plan yet",
-      );
+    expect(
+      line({
+        ended: {
+          at: days(0),
+          why: "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL",
+        },
+      }),
+    ).toContain("No Foundry plan yet");
   });
 
   it("gives a member the words without the link", () => {

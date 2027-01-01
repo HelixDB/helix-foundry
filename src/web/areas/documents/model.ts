@@ -1334,7 +1334,7 @@ export function deepReadOffer(
           !SHOWS_COST
             ? ", which uses your plan’s AI"
             : `. ${deepReadCost(quote.estimateUsdMicros, quote.maxUsdMicros)}${
-                quote.monthLeftUsdMicros === undefined
+                quote.unmetered
                   ? ""
                   : `; this month has ${formatUsd(quote.monthLeftUsdMicros)} left for reading PDFs with AI`
               }`

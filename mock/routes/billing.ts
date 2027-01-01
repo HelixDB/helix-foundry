@@ -41,8 +41,7 @@ import { manages } from "./workspaces";
 // (POST /__mock/config):
 // - `foundryTrialDays: n` gives a workspace on Free a trial of n days, from
 //   its first plan read or first work (the backend's Plans.Begin), and
-//   `foundryTrialRefused: "person" | "company"` none, as its owner, or
-//   someone at their company, had one;
+//   `foundryTrialRefused: true` none, as its owner had one in another;
 // - `foundryPlans: {"<workspaceId>": …}` puts a workspace in a state
 //   (PlanKnob), once: paying takes it out of it;
 // - `foundryPeriodEnded: true` brings a cancelled plan's period end: the
@@ -71,28 +70,26 @@ type Trial = { state: "trial"; startsAt: number; endsAt: number };
 type Ended = {
   state: "ended";
   tier: FoundryPaidTier;
-  why: Required<Pick<FoundryPlanEnded, "at" | "why">> &
-    Pick<FoundryPlanEnded, "companyDomain">;
+  why: Required<FoundryPlanEnded>;
 };
 type Plan = Paid | Trial | Ended;
 
 /** A state a test puts a workspace in: a trial by its days, or ended, by why. */
 export type PlanKnob =
   | { trial: { startsInDays?: number; endsInDays: number } }
-  | { ended: "trial" | "paid" | "person" | "company" };
+  | { ended: "trial" | "paid" | "person" };
 
 const plans = new Map<string, Plan>();
 const knobs = config as typeof config & {
   foundryPeriodEnded?: boolean;
   foundryPastDue?: boolean;
   foundryTrialDays?: number;
-  foundryTrialRefused?: "person" | "company";
+  foundryTrialRefused?: boolean;
   foundryPlans?: Record<string, PlanKnob>;
 };
 const DAY = 86_400_000;
 
 const endedPlan = (
-  workspaceId: string,
   why: Extract<PlanKnob, { ended: string }>["ended"],
   at = Date.now(),
   tier: FoundryPaidTier = "FOUNDRY_TIER_PRO",
@@ -107,22 +104,9 @@ const endedPlan = (
           trial: "TRIAL_OVER",
           paid: "PAID_OVER",
           person: "PERSON_HAD_TRIAL",
-          company: "COMPANY_HAD_TRIAL",
         } as const
       )[why]
     }`,
-    ...(why === "company" && {
-      // The owner's, as the backend names it.
-      companyDomain: db.users
-        .get(
-          db.memberships.find(
-            (m) =>
-              m.workspaceId === workspaceId &&
-              m.role === "WORKSPACE_ROLE_OWNER",
-          )?.userId || "",
-        )
-        ?.email.split("@")[1],
-    }),
   },
 });
 
@@ -138,7 +122,7 @@ export function heldPlan(workspaceId: string): Plan | undefined {
     plans.set(
       workspaceId,
       "ended" in knob
-        ? endedPlan(workspaceId, knob.ended)
+        ? endedPlan(knob.ended)
         : {
             state: "trial",
             startsAt: at(knob.trial.startsInDays),
@@ -148,15 +132,11 @@ export function heldPlan(workspaceId: string): Plan | undefined {
   }
   const p = plans.get(workspaceId);
   if (p?.state === "trial" && p.endsAt <= Date.now())
-    plans.set(workspaceId, endedPlan(workspaceId, "trial", p.endsAt));
+    plans.set(workspaceId, endedPlan("trial", p.endsAt));
   if (p?.state === "paid" && p.cancelAtPeriodEnd && knobs.foundryPeriodEnded) {
     if (p.next) setFoundryPlan(workspaceId, p.next);
     else if (knobs.foundryTrialDays === undefined) plans.delete(workspaceId);
-    else
-      plans.set(
-        workspaceId,
-        endedPlan(workspaceId, "paid", Date.now(), p.tier),
-      );
+    else plans.set(workspaceId, endedPlan("paid", Date.now(), p.tier));
   }
   return plans.get(workspaceId);
 }
@@ -169,7 +149,7 @@ function begin(workspaceId: string): Plan | undefined {
   plans.set(
     workspaceId,
     knobs.foundryTrialRefused
-      ? endedPlan(workspaceId, knobs.foundryTrialRefused)
+      ? endedPlan("person")
       : {
           state: "trial",
           startsAt: Date.now(),
@@ -332,11 +312,9 @@ export function planned(route: MockRoute): MockRoute {
         FOUNDRY_PLAN_ENDED,
         p.why.why === "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL"
           ? "The owner of this workspace has already had a free trial in another one. An owner or admin can add a card to use Foundry here."
-          : p.why.why === "FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL"
-            ? `Someone at ${p.why.companyDomain || "your company"} has already used the free trial. Ask them to invite you to their workspace, or add a card to use this one.`
-            : p.why.why === "FOUNDRY_PLAN_ENDED_WHY_PAID_OVER"
-              ? `Your Foundry plan ended on ${day}. ${over}`
-              : `Your free trial of Foundry ended on ${day}. ${over}`,
+          : p.why.why === "FOUNDRY_PLAN_ENDED_WHY_PAID_OVER"
+            ? `Your Foundry plan ended on ${day}. ${over}`
+            : `Your free trial of Foundry ended on ${day}. ${over}`,
       );
     },
   };

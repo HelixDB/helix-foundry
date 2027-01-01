@@ -122,7 +122,6 @@ func TestAIAllowance(t *testing.T) {
 		"a trial over":                       {"pro", Ended{start, end, TrialOver{}}, end, Allowance{trial, start, nil}},
 		"a paid plan over":                   {"pro", Ended{start, end, PaidOver{}}, end, Allowance{pro, start, nil}},
 		"no trial, as its owner had one":     {"pro", Ended{start, start, PersonHadTrial{}}, end, Allowance{0, start, nil}},
-		"no trial, as its company had one":   {"pro", Ended{start, start, CompanyHadTrial{"acme.example"}}, end, Allowance{0, start, nil}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := Status{Plan: c.Get(tc.plan), State: tc.state}.AIAllowance(trial, tc.now)

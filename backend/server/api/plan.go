@@ -1,7 +1,6 @@
 package api
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -165,15 +164,13 @@ func (s *Service) requirePlan(ctx context.Context, method string, req any) error
 	const stopped = "Foundry has stopped working on new data. You can still read everything, and we keep your data for at least 60 days. " +
 		"An owner or admin can add a card to start it again."
 	var why string
-	switch cause := ended.Why.(type) {
+	switch ended.Why.(type) {
 	case foundryplan.TrialOver:
 		why = "Your free trial of Foundry ended on " + ended.End.UTC().Format("2 January") + ". " + stopped
 	case foundryplan.PaidOver:
 		why = "Your Foundry plan ended on " + ended.End.UTC().Format("2 January") + ". " + stopped
 	case foundryplan.PersonHadTrial:
 		why = "The owner of this workspace has already had a free trial in another one. An owner or admin can add a card to use Foundry here."
-	case foundryplan.CompanyHadTrial:
-		why = "Someone at " + cmp.Or(cause.Domain, "your company") + " has already used the free trial. Ask them to invite you to their workspace, or add a card to use this one."
 	}
 	return billingPrecondition(workspaceID, "FOUNDRY_PLAN_ENDED", why)
 }
@@ -246,15 +243,13 @@ func foundryPlanToProto(s foundryplan.Status) *foundryv1.FoundryPlan {
 		}
 	case foundryplan.Ended:
 		ended := &foundryv1.FoundryPlanEnded{At: timestamppb.New(state.End)}
-		switch why := state.Why.(type) {
+		switch state.Why.(type) {
 		case foundryplan.TrialOver:
 			ended.Why = foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER
 		case foundryplan.PaidOver:
 			ended.Why = foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_PAID_OVER
 		case foundryplan.PersonHadTrial:
 			ended.Why = foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL
-		case foundryplan.CompanyHadTrial:
-			ended.Why, ended.CompanyDomain = foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL, why.Domain
 		}
 		out.State = &foundryv1.FoundryPlan_Ended{Ended: ended}
 	}

@@ -14882,7 +14882,7 @@
         "monthLeftUsdMicros": {
           "type": "string",
           "format": "int64",
-          "description": "What the month's deep read budget has left, after what live deep reads\nhold back: 0 once nothing is. Unset where no month's budget binds deep\nreads, as on a self-hosted install, and with no model."
+          "description": "What the month's deep read budget has left, after what live deep reads\nhold back: 0 once nothing is, and where unmetered or with no model."
         },
         "model": {
           "type": "string",
@@ -14891,6 +14891,10 @@
         "existing": {
           "$ref": "#/definitions/v1FoundryFileReadState",
           "description": "The deep read already there: READING, READY or FAILED (asking again\nafter a failure reads it again)."
+        },
+        "unmetered": {
+          "type": "boolean",
+          "description": "No month's budget binds deep reads, as on a self-hosted install unless\nits owner sets one. Unset is metered."
         }
       },
       "description": "FoundryDeepReadQuote is whether a PDF can be read with AI, and what it\nwould cost: its pages at the extraction model's prices. A quote is an\nestimate: a page's text is what it costs, and its worst case, every page\nwriting max_page_output_tokens, is what a month's budget holds back."
@@ -17120,10 +17124,6 @@
         },
         "why": {
           "$ref": "#/definitions/v1FoundryPlanEndedWhy"
-        },
-        "companyDomain": {
-          "type": "string",
-          "description": "The email domain of the company that had its trial, with\nFOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL."
         }
       },
       "description": "FoundryPlanEnded is a workspace that may start no new work: what it holds\nstays readable, and buying a plan starts it again. The plan above is the\nlast one it was on."
@@ -17134,11 +17134,10 @@
         "FOUNDRY_PLAN_ENDED_WHY_UNSPECIFIED",
         "FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER",
         "FOUNDRY_PLAN_ENDED_WHY_PAID_OVER",
-        "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL",
-        "FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL"
+        "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL"
       ],
       "default": "FOUNDRY_PLAN_ENDED_WHY_UNSPECIFIED",
-      "description": " - FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL: No trial was given: the workspace's owner had one in another workspace.\n - FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL: No trial was given: someone else at the owner's company had one."
+      "description": " - FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL: No trial was given: the workspace's owner had one in another workspace."
     },
     "v1FoundryPlanResponse": {
       "type": "object",

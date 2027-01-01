@@ -217,8 +217,7 @@ func (s Status) AIAllowance(trialMicros int64, now time.Time) Allowance {
 	return a
 }
 
-// EndedWhy is one of TrialOver, PaidOver, PersonHadTrial and CompanyHadTrial,
-// never nil.
+// EndedWhy is one of TrialOver, PaidOver and PersonHadTrial, never nil.
 type EndedWhy interface{ endedWhy() }
 
 // TrialOver is a trial that ran out.
@@ -230,15 +229,9 @@ type PaidOver struct{}
 // PersonHadTrial is a workspace given no trial: its owner had one elsewhere.
 type PersonHadTrial struct{}
 
-// CompanyHadTrial is a workspace given no trial: someone else at its owner's
-// company had one. Domain is that company's email domain, empty once the
-// workspace has no owner to name it by.
-type CompanyHadTrial struct{ Domain string }
-
-func (TrialOver) endedWhy()       {}
-func (PaidOver) endedWhy()        {}
-func (PersonHadTrial) endedWhy()  {}
-func (CompanyHadTrial) endedWhy() {}
+func (TrialOver) endedWhy()      {}
+func (PaidOver) endedWhy()       {}
+func (PersonHadTrial) endedWhy() {}
 
 // CheckoutResult carries a Stripe page the customer must finish, or the plan
 // after Autumn charged a card on file. That plan can still read Free for a

@@ -82,7 +82,7 @@ export const mock = {
     // so many days as someone opens it, or none, as its owner or someone at
     // their company had one; and a workspace put in a state by its id.
     foundryTrialDays?: number;
-    foundryTrialRefused?: "person" | "company";
+    foundryTrialRefused?: boolean;
     foundryPlans?: Record<string, PlanKnob>;
     allowedEmails?: string[];
     // A generation's queued and running time, and how it ends ("auth": the

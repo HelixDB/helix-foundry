@@ -54,17 +54,19 @@ describe("what AI work cost, on an install", () => {
       estimateUsdMicros: "6000",
       maxUsdMicros: "30000",
     };
-    const text = (monthLeftUsdMicros?: string) =>
-      documents.deepReadOffer({ ...quote, monthLeftUsdMicros }, true);
+    const text = (left: Partial<wfe.FoundryDeepReadQuote>) =>
+      documents.deepReadOffer({ ...quote, ...left }, true);
     const reads =
       "claude-haiku-5-5 reads its 3 pages as pictures. Usually under $0.01, at most $0.03";
-    expect(text()).toMatchObject({ text: `${reads}.` });
-    expect(text("10000000")).toMatchObject({
+    expect(text({ unmetered: true })).toMatchObject({ text: `${reads}.` });
+    expect(text({ monthLeftUsdMicros: "10000000" })).toMatchObject({
       text: `${reads}; this month has $10.00 left for reading PDFs with AI.`,
     });
-    expect(text("0")).toMatchObject({
-      text: `${reads}; this month has $0 left for reading PDFs with AI.`,
-    });
+    // The WFE leaves a 0 out.
+    for (const left of [{ monthLeftUsdMicros: "0" }, {}])
+      expect(text(left)).toMatchObject({
+        text: `${reads}; this month has $0 left for reading PDFs with AI.`,
+      });
     expect(
       documents.deepReadOffer(
         {
