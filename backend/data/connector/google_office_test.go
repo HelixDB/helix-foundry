@@ -5,9 +5,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"maps"
 	"net/http"
 	"runtime"
@@ -512,11 +512,9 @@ func TestGoogleOfficeCustomDateFormats(t *testing.T) {
 		{"0.0,,m", "46023", "46023"},
 		{"[$USD] #,##0;[Magenta]-#,##0", "46023", "46023"},
 	} {
-		var code strings.Builder
-		xml.EscapeText(&code, []byte(c.format))
 		id, formats := c.format, ""
 		if id != "45" && id != "47" {
-			id, formats = "164", `<numFmts><numFmt numFmtId="164" formatCode="`+code.String()+`"/></numFmts>`
+			id, formats = "164", `<numFmts><numFmt numFmtId="164" formatCode="`+html.EscapeString(c.format)+`"/></numFmts>`
 		}
 		got, err := officeRead(t, map[string]string{
 			"xl/workbook.xml":            `<workbook><sheets><sheet name="S" id="rId1"/></sheets></workbook>`,
