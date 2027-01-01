@@ -454,6 +454,9 @@ type ReadStore interface {
 
 	// The workspace's audit log (foundry_audit.go)
 	ListFoundryAuditEvents(ctx context.Context, q audit.Query) (audit.Page, error)
+
+	// What AI work has cost (foundry_ai_spend.go)
+	SumFoundryAISpend(ctx context.Context, workspaceID string, since time.Time) (map[model.AIWork]model.AISpent, error)
 }
 
 // Store is ReadStore plus every write.
@@ -973,6 +976,12 @@ type Store interface {
 	AppendFoundryAuditEvent(ctx context.Context, ev audit.Event) error
 	SweepFoundryAuditEvents(ctx context.Context, before time.Time, perWorkspace int) (int, error)
 	PurgeDeletedWorkspacesAudit(ctx context.Context, batch int) (int, error)
+
+	// The ledger of what AI work costs (foundry_ai_spend.go): an attempt
+	// opened under its workspace's limit, then reported on by its id.
+	OpenFoundryAISpend(ctx context.Context, a model.AISpend, limit *model.AILimit) (grantMicros int64, err error)
+	RecordFoundryAISpend(ctx context.Context, id string, usdMicros int64) error
+	CloseFoundryAISpend(ctx context.Context, id string, usdMicros int64) error
 }
 
 // mysqlDB is the MySQL Store. db is the pool, or the transaction inside
