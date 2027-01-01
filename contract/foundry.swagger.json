@@ -10967,12 +10967,12 @@
           "items": {
             "type": "string"
           },
-          "description": "Optional tables to read, none by default: transaction_breakdowns\n(each transaction's fees and charges, a row each), the FBA report\nstreams fba_fee_estimates, fba_inventory_ledger (daily by the country\nthe stock is in), storage_fees, long_term_storage_fees,\nstorage_overage_fees, reimbursements, removal_orders,\nremoval_shipments, stranded_inventory and replacements (North America\nand India), and the Selling Partner Insights streams seller_feedback\nand seller_performance. Each report stream adds reports to every full\nread, at Amazon's pace of about one a minute."
+          "description": "Optional tables to read, none by default: transaction_breakdowns\n(each transaction's fees and charges, a row each), the FBA report\nstreams fba_fee_estimates, fba_inventory_ledger (daily by the country\nthe stock is in), storage_fees, long_term_storage_fees,\nstorage_overage_fees, reimbursements, removal_orders,\nremoval_shipments, stranded_inventory and replacements (North America\nand India), the Selling Partner Insights streams seller_feedback and\nseller_performance, and vat_transactions (each movement's tax country,\nVAT rate and invoice number, without the buyer's details), which takes\nthe restricted Tax Invoicing role and holds every store Amazon reports\nVAT for (Europe, the UK, Saudi Arabia and the UAE), whichever of them\nmarketplace_ids names. Each report stream adds reports to every full\nread, at Amazon's pace of about one a minute."
         },
         "reportMonths": {
           "type": "integer",
           "format": "int32",
-          "description": "Months a dated report stream's full read asks for, 1 to 18 (0 is 3),\nthis month counted: the months before them are kept as read, never\nasked for again."
+          "description": "Months a dated report stream's full read asks for, 1 to 18 (0 is 3),\nthis month counted: the months before them are kept as read, never\nasked for again. vat_transactions always reads at least 2."
         }
       },
       "description": "AmazonSellerConnectorConfig reads an Amazon seller account through the\nSelling Partner API as the seller's own private app: order lines from\nAmazon's order reports (no buyer details), finances (transactions,\npayouts, the last 90 days of settlement reports), FBA inventory, listings\nand catalog items, returns, and daily sales and traffic, as far as the\napp's roles allow. An update that changes the client secret or the\nrefresh token enters both; both blank keep the stored ones."

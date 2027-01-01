@@ -356,6 +356,11 @@ func TestAmazonSellerCovers(t *testing.T) {
 	if first, last, ok := r.asked(ledger, late, now); !ok || coveredDays(first, last, first) != "2026-02-05..2026-03-09" {
 		t.Errorf("the ledger asks for %s to %s, %t", first, last, ok)
 	}
+	// VAT transactions are asked for to the day Amazon gives them to.
+	vat, _ := amazonTableOf("vat_transactions")
+	if first, last, ok := r.asked(vat, r.streamFloor(vat, now), now); !ok || coveredDays(first, last, first) != "2026-02-01..2026-03-06" {
+		t.Errorf("the VAT transactions ask for %s to %s, %t", first, last, ok)
+	}
 
 	wantCovered(t, coveredBy(t, k, src, amazonTablesNamed("order_items", "transactions", "marketplaces")...), map[string]string{
 		"order_items": coveredAgo(100) + ".." + coveredAgo(0), "transactions": coveredAgo(100) + ".." + coveredAgo(0), "marketplaces": ""})

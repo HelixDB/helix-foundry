@@ -4078,6 +4078,12 @@ export const AMAZON_OPTIONAL_TABLES = [
     "Order defect, late shipment and cancellation rates, A-to-z claims and chargebacks",
     "snapshot",
   ],
+  [
+    "vat_transactions",
+    "VAT transactions",
+    "Each movement's tax country, VAT rate and invoice number, for all your stores in Europe, the UK, Saudi Arabia and the UAE, whichever marketplaces you choose",
+    "dated",
+  ],
 ] as const;
 
 /**

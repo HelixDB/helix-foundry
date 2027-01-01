@@ -2056,6 +2056,8 @@ export function ConnectionForm({
                   Earlier months stay as they were first read and are never
                   asked for again, so choose more before the first sync for more
                   history (Amazon keeps 18 months), then fewer for faster syncs.
+                  {form.extraTables.includes("vat_transactions") &&
+                    " VAT transactions always ask for at least 2."}
                 </p>
               </>
             )}

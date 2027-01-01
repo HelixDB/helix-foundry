@@ -1006,13 +1006,17 @@ message AmazonSellerConnectorConfig {
   // the stock is in), storage_fees, long_term_storage_fees,
   // storage_overage_fees, reimbursements, removal_orders,
   // removal_shipments, stranded_inventory and replacements (North America
-  // and India), and the Selling Partner Insights streams seller_feedback
-  // and seller_performance. Each report stream adds reports to every full
+  // and India), the Selling Partner Insights streams seller_feedback and
+  // seller_performance, and vat_transactions (each movement's tax country,
+  // VAT rate and invoice number, without the buyer's details), which takes
+  // the restricted Tax Invoicing role and holds every store Amazon reports
+  // VAT for (Europe, the UK, Saudi Arabia and the UAE), whichever of them
+  // marketplace_ids names. Each report stream adds reports to every full
   // read, at Amazon's pace of about one a minute.
   repeated string extra_tables = 7;
   // Months a dated report stream's full read asks for, 1 to 18 (0 is 3),
   // this month counted: the months before them are kept as read, never
-  // asked for again.
+  // asked for again. vat_transactions always reads at least 2.
   int32 report_months = 8;
 }
 
