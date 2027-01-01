@@ -47,7 +47,7 @@ const TERMS: readonly [what: string, how: string][] = [
   ],
   [
     "Your email isn’t stored",
-    "Foundry keeps Founder’s answers, how many emails it found and links that open them in Gmail.",
+    "Foundry keeps Founder’s answers, how many emails it found and links that open them in Gmail. If Google asks you to approve a read, Foundry keeps its question, encrypted, until you answer, for a day at most.",
   ],
   [
     "An AI model reads it",
@@ -212,7 +212,7 @@ function Kept({ view }: { view: Extract<GmailView, { kind: "kept" }> }) {
       {confirm && (
         <ConfirmDialog
           title="Disconnect your Gmail?"
-          description="Founder stops reading it, and Google is asked to end its access. Your chats that read email are deleted."
+          description="Founder stops reading it, and Google is asked to end its access. Your chats that read email are deleted. Anything you told Google to always allow stays at Google for up to 90 days. Remove it in Google Workspace Studio."
           confirmLabel="Disconnect"
           tone="danger"
           pending={removing}

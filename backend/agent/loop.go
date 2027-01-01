@@ -75,6 +75,11 @@ type Store interface {
 	ListFoundryAgentTurns(ctx context.Context, threadID string, limit int) ([]*model.FoundryAgentTurn, error)
 	GetFoundryAgentTurn(ctx context.Context, workspaceID, id string) (*model.FoundryAgentTurn, error)
 	AskFoundryAgentQuestions(ctx context.Context, turnID, workerID string, asked *model.FoundryAgentAsked, event json.RawMessage) error
+	// AskFoundryGmail ends a turn with what Google asks its person, sealed,
+	// and TakeFoundryGmailApproval takes that and their choices for the turn
+	// that answers it, once: ErrConflict when there is none to take.
+	AskFoundryGmail(ctx context.Context, workerID string, approval model.GmailApproval, messages []model.FoundryAgentMessage, keep int) error
+	TakeFoundryGmailApproval(ctx context.Context, turnID, workerID string) (*model.GmailApproval, error)
 	AppendFoundryAgentMessages(ctx context.Context, turnID, workerID string, messages []model.FoundryAgentMessage, keep int) error
 	AppendFoundryAgentEvents(ctx context.Context, id, workerID string, events []json.RawMessage) error
 	FinishFoundryAgentText(ctx context.Context, id, workerID string, step int, events []json.RawMessage) error
@@ -497,8 +502,9 @@ type turnRun struct {
 	all     []entry
 	started time.Time
 	out     *Attempt
-	// asked is whether the turn asked its person (toolAskPerson), in this
-	// attempt or one before: it ends once that call's result is committed.
+	// asked is whether the turn asked its person (toolAskPerson), or Google
+	// did (waitOnPerson), in this attempt or one before: it ends once that
+	// call's result is committed.
 	asked bool
 	// slackSearch is the turn's toolSlackSearch, nil when it offers none.
 	slackSearch *slackSearcher
@@ -509,6 +515,9 @@ type turnRun struct {
 	// marked is that the thread read its person's Gmail, in this turn or one
 	// before, or is about to: nothing but mailThreadTools runs.
 	marked atomic.Bool
+	// taken is that this attempt took its person's answers to Google, and
+	// ending that it began the write that ends the turn (onceTaken).
+	taken, ending bool
 }
 
 // Run runs an attempt of turn:
@@ -532,7 +541,9 @@ type turnRun struct {
 //
 // An attempt resumes what its turn's transcript committed: calls a stopped
 // attempt left unanswered run again (an ask with the same client token, a
-// prepare that finds its action). Its error is a *Failure, ErrLost, or
+// prepare that finds its action). One that goes on from its person's answers
+// to Google first makes those reads again (sendAnswered), and an attempt
+// after it can't, so an error after them is for good (onceTaken). Its error is a *Failure, ErrLost, or
 // another error to retry on.
 func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attempt, error) {
 	out := &Attempt{}
@@ -662,6 +673,15 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 		return out, &Failure{Message: "The thread's transcript can't be read", Permanent: true, Err: err}
 	}
 	t.all = asStored(all, turn.ID)
+	opened := slices.ContainsFunc(all, func(e entry) bool { return e.turnID == turn.ID })
+	answered, err := answeredMail(ctx, r.DB, turn)
+	if err != nil {
+		return out, err
+	}
+	t.goOnFrom(answered)
+	if reader, ok := t.mail.(*mailReader); ok {
+		reader.rounds = len(answered)
+	}
 	if t.tools, err = modelTools(offered); err != nil {
 		return out, err
 	}
@@ -685,12 +705,17 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	if err := t.event(ctx, Started{Model: cmp.Or(turn.Model, ask.Name), Attempt: turn.Attempts}); err != nil {
 		return out, err
 	}
-	if !slices.ContainsFunc(all, func(e entry) bool { return e.turnID == turn.ID }) {
-		if err := t.open(ctx); err != nil {
-			return out, err
+	if len(answered) > 0 && !t.asked && !(opened && t.hasLastWords()) {
+		if err := t.sendAnswered(ctx); err != nil {
+			return out, t.onceTaken(err)
 		}
 	}
-	return out, t.loop(ctx)
+	if !opened {
+		if err := t.open(ctx); err != nil {
+			return out, t.onceTaken(err)
+		}
+	}
+	return out, t.onceTaken(t.loop(ctx))
 }
 
 // serve puts the session's tools, and own's, on a server of their own,
@@ -804,6 +829,9 @@ func openingText(ctx context.Context, db Store, turn *model.FoundryAgentTurn) (s
 		}
 		if err != nil {
 			return "", &Failure{Message: "The questions these answers answer can't be read", Permanent: true, Err: err}
+		}
+		if asking.Asked.Gmail {
+			return mailAnswered, nil
 		}
 		return answersText(asking.Asked, turn.Answers), nil
 	case model.FoundryAgentTurnActionResult:
@@ -946,6 +974,7 @@ func (t *turnRun) loop(ctx context.Context) error {
 				// Its reasoning followed what a read returned.
 				kept = unreasoned(answer)
 			}
+			t.ending = len(toolUses(answer)) == 0
 			if err := t.commit(ctx, kept, answer); err != nil {
 				return err
 			}
@@ -1177,7 +1206,10 @@ func checkFailure(check ai.AssistantCheck, provider, model string) string {
 // its person's Gmail, and a search or read of it past its limit. A Slack
 // search's result and a Gmail read's are the model's for this attempt alone:
 // the transcript keeps its summary (SlackSearchSummary, MailSearchSummary,
-// MailThreadSummary) in its place.
+// MailThreadSummary) in its place, or, of a read that had no approval,
+// mailUnapproved. A read Google asks the person about first
+// is answered with mailAsked, once every other call of the reply ran, and the
+// turn then waits on them (waitOnPerson).
 func (t *turnRun) runTools(ctx context.Context, uses []llm.ToolUse) error {
 	// What the turn asked and searched before this reply, in this attempt or
 	// one before: a search that returned counts as searched.
@@ -1207,6 +1239,7 @@ func (t *turnRun) runTools(ctx context.Context, uses []llm.ToolUse) error {
 	}
 	results := make([]llm.Block, 0, len(uses))
 	kept := make([]llm.Block, 0, len(uses))
+	var asks []MailAsk
 	for i, use := range uses {
 		// Why it isn't run, for the person, and for the model.
 		var why NotRunReason
@@ -1227,6 +1260,8 @@ func (t *turnRun) runTools(ctx context.Context, uses []llm.ToolUse) error {
 			why, told = NotRunAsks, fmt.Sprintf("Not run: a turn asks at most %d questions. Answer with what you have, or let the person ask again.", maxAsksPerTurn)
 		case t.asked && use.Name != toolAskPerson:
 			why, told = NotRunAsked, "Not run: you asked the person, which ends your turn. Their answers come as the next message."
+		case len(asks) > 0 && use.Name == toolAskPerson:
+			why, told = NotRunApproval, "Not run: Google is asking the person about a read first. Ask them once you have what it gives, if you still need to."
 		case use.Name == toolSlackSearch && searches >= maxSlackSearchesPerTurn:
 			why, told = NotRunSearches, fmt.Sprintf("Not run: a turn searches Slack at most %d times. Answer with what you found.", maxSlackSearchesPerTurn)
 		case use.Name == toolPrepare && searched:
@@ -1252,58 +1287,97 @@ func (t *turnRun) runTools(ctx context.Context, uses []llm.ToolUse) error {
 			results, kept = append(results, refusal), append(kept, refusal)
 			continue
 		}
-		tool := t.offered[use.Name]
-		if err := t.event(ctx, ToolCalled{ToolUseID: use.ID, Name: use.Name, Title: t.title(use.Name), Input: use.Input}); err != nil {
+		ran, err := t.run(ctx, use, &mailCall{})
+		if err != nil {
 			return err
 		}
-		var content string
-		var output any
-		var failed bool
-		if !t.reach.wholeView() && tool != nil {
-			if err := t.reachAround(ctx, use.Name, use.Input, func() (any, bool) {
-				content, output, failed = t.callTool(ctx, use, true)
-				return output, failed
-			}); err != nil {
-				return err
-			}
-		} else {
-			content, output, failed = t.callTool(ctx, use, tool != nil)
-		}
-		shown := ToolReturned{ToolUseID: use.ID, Name: use.Name, IsError: failed}
-		if failed {
-			shown.Error = content
-		} else {
-			if raw, err := json.Marshal(output); err == nil && len(raw) <= maxResultBytes {
-				shown.Output = json.RawMessage(raw)
-			} else {
-				shown.Truncated = true
-			}
-			shown.Question = questionOf(use.Name, use.Input, output)
-		}
-		if err := t.event(ctx, shown); err != nil {
-			return err
+		failed := ran.result.IsError
+		if ran.asks != nil {
+			asks = append(asks, *ran.asks)
 		}
 		t.asked = t.asked || use.Name == toolAskPerson && !failed
-		result := llm.ToolResult{ToolUseID: use.ID, Content: content, IsError: failed}
-		results, kept = append(results, result), append(kept, result)
-		if use.Name == toolSlackSearch && tool != nil && !failed {
+		results, kept = append(results, ran.result), append(kept, ran.result)
+		if ran.unapproved {
+			kept[len(kept)-1] = llm.ToolResult{ToolUseID: use.ID, Content: mailUnapproved, IsError: true}
+		}
+		if use.Name == toolSlackSearch && !failed {
 			// Its structured output is its summary, which the event holds too.
-			summary, err := json.Marshal(output)
+			summary, err := json.Marshal(ran.output)
 			if err != nil {
 				return err
 			}
 			kept[len(kept)-1] = llm.ToolResult{ToolUseID: use.ID, Content: slackResultsNotKept + "\n" + string(summary)}
 			searched = true
 		}
-		if (use.Name == toolMailSearch || use.Name == toolMailRead) && tool != nil && !failed {
-			summary, err := json.Marshal(output)
+		if (use.Name == toolMailSearch || use.Name == toolMailRead) && !failed && ran.asks == nil {
+			summary, err := json.Marshal(ran.output)
 			if err != nil {
 				return err
 			}
 			kept[len(kept)-1] = llm.ToolResult{ToolUseID: use.ID, Content: mailNotKept + "\n" + string(summary)}
 		}
 	}
+	if len(asks) > 0 {
+		return t.waitOnPerson(ctx, asks, llm.Message{Role: llm.User, Content: kept})
+	}
 	return t.commit(ctx, llm.Message{Role: llm.User, Content: kept}, llm.Message{Role: llm.User, Content: results})
+}
+
+// ranCall is what became of a call that ran: its result, as the model reads
+// it, its structured output, what Google asks the person before it answers
+// it, nil for nothing: its result is then mailAsked; and whether it is a read
+// that had no approval (mailCall.unread).
+type ranCall struct {
+	result     llm.ToolResult
+	output     any
+	asks       *MailAsk
+	unapproved bool
+}
+
+// run runs one of the model's calls, a read of Gmail as mail, and shows it
+// and what it returned.
+func (t *turnRun) run(ctx context.Context, use llm.ToolUse, mail *mailCall) (ranCall, error) {
+	tool := t.offered[use.Name]
+	if err := t.event(ctx, ToolCalled{ToolUseID: use.ID, Name: use.Name, Title: t.title(use.Name), Input: use.Input}); err != nil {
+		return ranCall{}, err
+	}
+	google, reads := map[string]string{toolMailSearch: mailGoogleSearch, toolMailRead: mailGoogleThread}[use.Name]
+	if reader, ok := t.mail.(*mailReader); ok && reads {
+		reader.call.Store(mail)
+	}
+	var content string
+	var output any
+	var failed bool
+	if !t.reach.wholeView() && tool != nil {
+		if err := t.reachAround(ctx, use.Name, use.Input, func() (any, bool) {
+			content, output, failed = t.callTool(ctx, use, true)
+			return output, failed
+		}); err != nil {
+			return ranCall{}, err
+		}
+	} else {
+		content, output, failed = t.callTool(ctx, use, tool != nil)
+	}
+	if question := mail.asked.Load(); question != nil {
+		return ranCall{result: llm.ToolResult{ToolUseID: use.ID, Content: mailAsked}, asks: &MailAsk{ID: use.ID, Tool: google, Question: *question}},
+			t.event(ctx, ToolReturned{ToolUseID: use.ID, Name: use.Name, IsError: true, NotRun: NotRunApproval})
+	}
+	if mail.unapproved.Load() {
+		return ranCall{result: llm.ToolResult{ToolUseID: use.ID, Content: content, IsError: true}, unapproved: true},
+			t.event(ctx, ToolReturned{ToolUseID: use.ID, Name: use.Name, IsError: true, NotRun: NotRunUnapproved})
+	}
+	shown := ToolReturned{ToolUseID: use.ID, Name: use.Name, IsError: failed}
+	if failed {
+		shown.Error = content
+	} else {
+		if raw, err := json.Marshal(output); err == nil && len(raw) <= maxResultBytes {
+			shown.Output = json.RawMessage(raw)
+		} else {
+			shown.Truncated = true
+		}
+		shown.Question = questionOf(use.Name, use.Input, output)
+	}
+	return ranCall{result: llm.ToolResult{ToolUseID: use.ID, Content: content, IsError: failed}, output: output}, t.event(ctx, shown)
 }
 
 // title is a tool's name for people: its title, else its name.
@@ -1392,15 +1466,11 @@ func cut(text string) string {
 // reasoning after a read, which only live holds (runTools, loop).
 // more follow it in the same write, kept and sent as they are.
 func (t *turnRun) commit(ctx context.Context, kept, live llm.Message, more ...llm.Message) error {
-	rows := make([]model.FoundryAgentMessage, 0, 1+len(more))
-	for _, m := range append([]llm.Message{kept}, more...) {
-		content, err := llm.MarshalBlocks(m.Content)
-		if err != nil {
-			return err
-		}
-		rows = append(rows, model.FoundryAgentMessage{TurnID: t.turn.ID, Role: model.FoundryAgentRole(m.Role), Content: content, EstTokens: estTokens(m)})
+	rows, err := t.rows(append([]llm.Message{kept}, more...)...)
+	if err != nil {
+		return err
 	}
-	err := t.r.DB.AppendFoundryAgentMessages(ctx, t.turn.ID, t.r.WorkerID, rows, keepMessages)
+	err = t.r.DB.AppendFoundryAgentMessages(ctx, t.turn.ID, t.r.WorkerID, rows, keepMessages)
 	if errors.Is(err, foundrystore.ErrNotFound) {
 		return ErrLost
 	}
@@ -1412,6 +1482,19 @@ func (t *turnRun) commit(ctx context.Context, kept, live llm.Message, more ...ll
 		t.all = append(t.all, entry{turnID: t.turn.ID, msg: m})
 	}
 	return nil
+}
+
+// rows are messages of the turn's, as the transcript stores them.
+func (t *turnRun) rows(messages ...llm.Message) ([]model.FoundryAgentMessage, error) {
+	rows := make([]model.FoundryAgentMessage, 0, len(messages))
+	for _, m := range messages {
+		content, err := llm.MarshalBlocks(m.Content)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, model.FoundryAgentMessage{TurnID: t.turn.ID, Role: model.FoundryAgentRole(m.Role), Content: content, EstTokens: estTokens(m)})
+	}
+	return rows, nil
 }
 
 // event shows the person e, under the turn's lease.

@@ -10291,7 +10291,7 @@
         },
         "answers": {
           "$ref": "#/definitions/v1FoundryAgentAnswers",
-          "description": "Answers to the questions answers.turn_id asked, which must be the\nthread's newest turn, done, having asked (FAILED_PRECONDITION, reason\nFOUNDRY_AGENT_QUESTIONS_CLOSED, once anything followed it, its answers\namong them). Checked against its questions as AgentQuestionAnswer\nsays, every blocking one answered (INVALID_ARGUMENT otherwise).\nAnswers to a relayed generation's questions are sent to it first, as\nthe caller (answer_generation_questions, use_defaults when any is left\nout), while it still waits on that round: else FAILED_PRECONDITION,\nreason FOUNDRY_AGENT_QUESTIONS_CLOSED. A refusal of the send (the\ncaller may not answer it) is FAILED_PRECONDITION and queues nothing; a\nrefusal of the turn after it says the answers reached the draft."
+          "description": "Answers to the questions answers.turn_id asked, which must be the\nthread's newest turn, done, having asked (FAILED_PRECONDITION, reason\nFOUNDRY_AGENT_QUESTIONS_CLOSED, once anything followed it, its answers\namong them). Checked against its questions as AgentQuestionAnswer\nsays, every blocking one answered (INVALID_ARGUMENT otherwise).\nAnswers to a relayed generation's questions are sent to it first, as\nthe caller (answer_generation_questions, use_defaults when any is left\nout), while it still waits on that round: else FAILED_PRECONDITION,\nreason FOUNDRY_AGENT_QUESTIONS_CLOSED. A refusal of the send (the\ncaller may not answer it) is FAILED_PRECONDITION and queues nothing; a\nrefusal of the turn after it says the answers reached the draft.\nAnswers to Google's own questions (FoundryAgentGmailApproval) are taken\nfrom their person on Foundry's site alone, every one answered with one\nof its choices' values and no text."
         },
         "pageContext": {
           "$ref": "#/definitions/v1FoundryAgentPageContext"
@@ -13024,7 +13024,7 @@
           }
         }
       },
-      "description": "FoundryAgentAnswers are the person's answers to the questions turn_id\nasked: one per question at most, as AgentQuestionAnswer says; a question\nleft out (only one that isn't blocking) is left to the Assistant."
+      "description": "FoundryAgentAnswers are the person's answers to the questions turn_id\nasked: one per question at most, as AgentQuestionAnswer says; a question\nleft out (only one that isn't blocking) is left to the Assistant. Google's\n(FoundryAgentGmailApproval) are all answered, on Foundry's site alone, and\nwhat the person chose is kept only until the turn sends it: a turn read back\nhas no answers to them, so a client gives other choices a client token of\ntheir own."
     },
     "v1FoundryAgentAsked": {
       "type": "object",
@@ -13038,9 +13038,12 @@
         },
         "generation": {
           "$ref": "#/definitions/v1FoundryAgentAskedGeneration"
+        },
+        "gmail": {
+          "$ref": "#/definitions/v1FoundryAgentGmailApproval"
         }
       },
-      "description": "FoundryAgentAsked is what a turn asked its person: 1 to 4 questions of the\nAssistant's own (ids q1, q2, ...), or a generation's waiting round,\nrelayed as its agent wrote it, under its own question ids (generation\nset). Each question is the agent's words, plain text."
+      "description": "FoundryAgentAsked is what a turn asked its person: 1 to 4 questions of the\nAssistant's own (ids q1, q2, ...), or a generation's waiting round,\nrelayed as its agent wrote it, under its own question ids (generation\nset). Each question is the agent's words, plain text. Or Google asked them\nitself, before it lets a message of theirs be read (gmail set, and no\nquestions)."
     },
     "v1FoundryAgentAskedGeneration": {
       "type": "object",
@@ -13085,6 +13088,60 @@
         }
       },
       "description": "FoundryAgentEvent is one event a turn shows, as JSON: started, text,\ntext_delta, tool_call, tool_result, action_card, action_result,\nquestions, answers, automation_report and finished."
+    },
+    "v1FoundryAgentGmailApproval": {
+      "type": "object",
+      "properties": {
+        "asks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAgentGmailAsk"
+          }
+        }
+      },
+      "description": "FoundryAgentGmailApproval is what Google asks a person before it lets\nFounder read some of their Gmail. Its asks are filled only by\nGetFoundryAgentThread, for the thread's person, while they can be answered\n(a day at most, until the thread goes on): a turn's event, and every other\nroute, has none. None from GetFoundryAgentThread: the questions are closed."
+    },
+    "v1FoundryAgentGmailAsk": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The call's id, its tool_use_id in the turn's events."
+        },
+        "tool": {
+          "type": "string",
+          "description": "Google's name for what Founder calls: search_threads or get_thread."
+        },
+        "message": {
+          "type": "string",
+          "description": "Markdown."
+        },
+        "title": {
+          "type": "string"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAgentGmailChoice"
+          },
+          "description": "Google's, in its order; the one that refuses is DENY_ONCE."
+        }
+      },
+      "description": "FoundryAgentGmailAsk is one of Google's questions, about one call of the\nturn. message and title are Google's words, holding what someone wrote in\nan email: untrusted. SendFoundryAgentMessage answers all of a turn's at\nonce, each with id as question_id and one choice's value as its one option."
+    },
+    "v1FoundryAgentGmailChoice": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "description": "FoundryAgentGmailChoice is one answer Google takes: its value, and Google's\nwords for it."
     },
     "v1FoundryAgentHost": {
       "type": "object",
@@ -13481,7 +13538,7 @@
         },
         "asked": {
           "$ref": "#/definitions/v1FoundryAgentAsked",
-          "description": "What the turn asked its person (helix_foundry_ask_person), which it\nended waiting on (its finished event's reason asked); unset when it asked\nnothing. The person answers it (SendFoundryAgentMessage with answers)\nwhile it is the thread's newest turn and done."
+          "description": "What the turn asked its person (helix_foundry_ask_person), which it\nended waiting on (its finished event's reason asked); unset when it asked\nnothing. The person answers it (SendFoundryAgentMessage with answers)\nwhile it is the thread's newest turn and done. Set too when Google asked\nthem (asked.gmail)."
         },
         "answers": {
           "$ref": "#/definitions/v1FoundryAgentAnswers",

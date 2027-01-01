@@ -5753,11 +5753,40 @@ export type FoundryAgentModel = {
 /**
  * v1FoundryAgentAsked: what a turn asked its person: 1 to 4 questions of
  * the Assistant's own (ids q1, q2, ...), or a generation's waiting round,
- * relayed as its agent wrote it, under its own ids (`generation` set).
+ * relayed as its agent wrote it, under its own ids (`generation` set). Or
+ * Google asked them, before it lets their mail be read (`gmail` set, and no
+ * questions).
  */
 export type FoundryAgentAsked = {
   questions?: AgentQuestion[];
   generation?: FoundryAgentAskedGeneration | null;
+  gmail?: FoundryAgentGmailApproval | null;
+};
+/**
+ * v1FoundryAgentGmailApproval: what Google asks a person before it lets
+ * Founder read some of their Gmail. Only a thread's own read (GET
+ * threads/{id}) fills `asks`, for its person, while they can be answered (a
+ * day at most, until the thread goes on): there, none is closed. Every other
+ * answer's are always missing.
+ */
+export type FoundryAgentGmailApproval = {
+  asks?: FoundryAgentGmailAsk[];
+};
+/**
+ * v1FoundryAgentGmailAsk: one of Google's questions, about one call of the
+ * turn (`id`, its tool_use_id). `message` (Markdown) and `title` are
+ * Google's words, holding what someone wrote in an email: untrusted, and
+ * never kept or sent on. All of a turn's are answered at once, each with
+ * `id` as questionId and one choice's value as its one option.
+ */
+export type FoundryAgentGmailAsk = {
+  id?: string;
+  // Google's name for the call: search_threads or get_thread.
+  tool?: string;
+  message?: string;
+  title?: string;
+  // Google's, in its order; DENY_ONCE refuses.
+  choices?: { value?: string; label?: string }[];
 };
 /**
  * v1FoundryAgentAskedGeneration: the generation whose round of questions a
@@ -5772,7 +5801,9 @@ export type FoundryAgentAskedGeneration = {
 /**
  * v1FoundryAgentAnswers: the person's answers to the questions `turnId`
  * asked, one per question at most; a question left out (only one that isn't
- * blocking) is left to the Assistant.
+ * blocking) is left to the Assistant. Google's (FoundryAgentGmailApproval)
+ * are all answered, and kept nowhere: a turn read back has none, so other
+ * choices take a client token of their own.
  */
 export type FoundryAgentAnswers = {
   turnId: string;
@@ -6323,7 +6354,10 @@ export type AgentStopReason =
  * searches past its 5, or a prepare or Analyst question after the turn
  * searched Slack; `mail_read`, any call but the two that read Gmail in a
  * thread that read its person's mail; `mail_calls`, a turn's searches of Gmail
- * past its 5 or thread reads past its 10.
+ * past its 5 or thread reads past its 10; `approval`, a read of Gmail that
+ * Google asks the person about first (and a question of the turn's own beside
+ * one); `unapproved`, one Google wanted their approval for and didn't have,
+ * whatever they chose.
  */
 export type AgentNotRunReason =
   | "calls"
@@ -6335,7 +6369,9 @@ export type AgentNotRunReason =
   | "searches"
   | "searched"
   | "mail_read"
-  | "mail_calls";
+  | "mail_calls"
+  | "approval"
+  | "unapproved";
 /**
  * A turn's events (FoundryAgentEvent.eventJson), each with its `type`: a
  * closed set the page parses without trust. Text is the model's, shown as

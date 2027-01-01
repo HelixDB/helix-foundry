@@ -41,7 +41,7 @@ import type {
   FoundryAgentTurn,
   FoundryAi,
 } from "../../../shared/wfe";
-import { ApiError, sentence, errorText } from "../../api";
+import { ApiError, sentence, errorText, refusalOf } from "../../api";
 import {
   Button,
   ConfirmDialog,
@@ -154,6 +154,16 @@ import {
   threadBusy,
   turnEvents,
 } from "./queries";
+import {
+  askedFirst,
+  askedState,
+  concealedTurns,
+  readGmailAsks,
+  sentInstead,
+  unapproved,
+  type AskedState,
+  type SentAnswer,
+} from "./gmail-asks";
 import { TurnTraceContext, type TurnTrace } from "./turn-trace";
 import { PromptInput } from "./prompt-input";
 import { MessageQueue } from "./queue";
@@ -161,6 +171,8 @@ import { MessageQueue } from "./queue";
 // The Analyst's answer under the step that asked it: its card and the
 // explore reads it needs load only once a thread holds one.
 const InlineQuestion = lazy(() => import("../ontology/ask-inline"));
+// Google's question before a read of mail, and the Markdown it is in.
+const GmailApproval = lazy(() => import("./gmail-approval"));
 
 /**
  * Founder's dock: the person's threads with it, the open thread's
@@ -530,6 +542,8 @@ export function Transcript({
       () => conversationTurns(data?.turns || []),
       [data?.turns],
     ),
+    // Whose words of Founder's wait while Google asks about its mail.
+    concealed = useMemo(() => concealedTurns(said), [said]),
     threadId = data?.thread.id,
     turns = said.length;
   useLayoutEffect(() => {
@@ -649,15 +663,8 @@ export function Transcript({
                 scroller={log}
                 actions={actions}
                 busy={busy}
-                asked={
-                  !t.asked
-                    ? "no"
-                    : i === all.length - 1 && t.status === "done"
-                      ? "open"
-                      : all.some((x) => x.answers?.turnId === t.id)
-                        ? "answered"
-                        : "passed"
-                }
+                asked={askedState(all, i)}
+                concealed={concealed.has(t.id)}
                 asking={
                   t.answers
                     ? all.find((x) => x.id === t.answers!.turnId)
@@ -759,16 +766,17 @@ function TurnView({
   actions,
   busy,
   asked,
+  concealed,
   asking,
   onNavigate,
 }: {
   turn: FoundryAgentTurn;
   // Its chat read the person's Gmail: no answer of it offers a way out.
   closed: boolean;
-  // Whether it asked its person, and how that stands: open (the thread's
-  // newest turn, done: answered here), answered by a later turn, or passed
-  // (the conversation went on).
+  // Whether it asked its person, and how that stands (askedState).
   asked: AskedState;
+  // Founder's words of it wait for Google's question (concealedTurns).
+  concealed: boolean;
   // An answers turn's: the turn whose questions it answers.
   asking?: FoundryAgentTurn;
   // Where its thread runs: on a helper, a queued turn waits for one to
@@ -859,6 +867,10 @@ function TurnView({
     [],
   );
   const working = live && !read.failed;
+  // Its events say Google asked before the thread, which has the question,
+  // does: its words are gone from then on.
+  const quiet =
+    concealed || (isLiveTurn(turn) && items.some((i) => askedFirst(i.step)));
   const trace = useMemo<TurnTrace>(
     () => ({
       open: working || opened,
@@ -881,7 +893,11 @@ function TurnView({
     on = picked.model || stream.model;
   return (
     <>
-      {turn.kind === "answers" ? (
+      {turn.kind === "answers" && asking?.asked?.gmail ? (
+        <div className="ag-msg ag-msg--person">
+          <p className="ag-text">You answered Google’s question.</p>
+        </div>
+      ) : turn.kind === "answers" ? (
         <div className="ag-msg ag-msg--person">
           <span className="ag-who-row">
             <span className="ag-who">You answered</span>
@@ -934,7 +950,7 @@ function TurnView({
               items={items}
               counts={counts}
               place={place}
-              writing={!!stream.live}
+              writing={!!stream.live && !quiet}
             />
           ) : (
             items.length > 0 && (
@@ -949,8 +965,8 @@ function TurnView({
             )
           )}
           {stream.blocks.map((b, i) =>
-            ending !== undefined && i === writing?.at ? null : b.kind ===
-              "asked" ? (
+            (ending !== undefined && i === writing?.at) ||
+            (quiet && b.kind === "text") ? null : b.kind === "asked" ? (
               <AskedBlock
                 key={i}
                 block={b}
@@ -973,7 +989,16 @@ function TurnView({
             ),
           )}
         </TurnTraceContext.Provider>
-        {stream.live ? (
+        {turn.asked?.gmail && (
+          <GoogleAsks
+            turn={turn}
+            runtime={runtime}
+            state={asked}
+            busy={busy}
+            onNavigate={onNavigate}
+          />
+        )}
+        {quiet ? null : stream.live ? (
           <LiveText key={stream.live.step} text={stream.live.text} />
         ) : (
           ending !== undefined && (
@@ -1000,7 +1025,7 @@ function TurnView({
             Some of this turn couldn’t be shown. Reload to update Foundry.
           </p>
         )}
-        {done && (
+        {done && !quiet && !turn.asked?.gmail && (
           <AnswerFoot
             text={turnCopy(stream.blocks)}
             took={answeredIn(turn.startedAt, turn.finishedAt)}
@@ -1198,7 +1223,8 @@ function StepRail({
               ? "skipped"
               : "done";
         const label = stepLabel(s),
-          time = stepTime(s);
+          time = stepTime(s),
+          unread = unapproved(s);
         return (
           <li key={s.id} className={cx("ag-rail-step", `is-${state}`)}>
             <details className="ag-step">
@@ -1208,7 +1234,13 @@ function StepRail({
                   <span className="ag-step-failed">Failed</span>
                 )}
                 {state === "skipped" && (
-                  <span className="ag-step-skipped">Not run</span>
+                  <span className="ag-step-skipped">
+                    {askedFirst(s)
+                      ? "Asked you"
+                      : unread
+                        ? "Not read"
+                        : "Not run"}
+                  </span>
                 )}
                 {time && <span className="ag-step-time">{time}</span>}
               </summary>
@@ -1355,9 +1387,6 @@ function Block({
       return null;
   }
 }
-
-/** How a turn's questions stand: see TurnView's `asked`. */
-type AskedState = "no" | "open" | "answered" | "passed";
 
 /**
  * The questions a turn asked its person: while they are open, the
@@ -1523,6 +1552,132 @@ function AskedBlock({
         }}
       />
     </section>
+  );
+}
+
+/**
+ * What Google asks before Founder reads some of the person's mail: while it
+ * is open, its card (GmailApproval), whose choices go to Google with the
+ * thread's next turn; once they went, nothing (that turn says so); once it
+ * closed unanswered, a line saying so. Foundry keeps the choices nowhere, so
+ * they are this card's alone, and each set of them has a client token of its
+ * own: one sent again after a failure is the same answer. Every send the page
+ * heard nothing of is remembered here, so once the question is answered it
+ * says which may have gone where the card holds other choices (sentInstead).
+ */
+function GoogleAsks({
+  turn,
+  runtime,
+  state,
+  busy,
+  onNavigate,
+}: {
+  turn: FoundryAgentTurn;
+  runtime: AgentRuntime;
+  state: AskedState;
+  busy: boolean;
+  onNavigate?: () => void;
+}) {
+  const { id: ws } = useWorkspace(),
+    location = useLocation(),
+    qc = useQueryClient();
+  const [picked, setPicked] = useState<Record<string, string>>({}),
+    [pending, setPending] = useState(false),
+    [error, setError] = useState<unknown>(null),
+    [unsure, setUnsure] = useState<readonly SentAnswer[]>([]),
+    tokens = useRef(new Map<string, string>());
+  // They run on the pick of the turn that asked, as AskedBlock's do.
+  const { choices } = useFounderChoices(runtime);
+  const pick = choices ? offeredPick(choices, turnPick(turn)) : turnPick(turn);
+  if (state === "answered") {
+    const gone = sentInstead(unsure, picked);
+    return gone ? <p className="ag-note">{gone}</p> : null;
+  }
+  if (state !== "open")
+    return (
+      <p className="ag-ran">
+        <CircleHelp size={13} aria-hidden />
+        <span>
+          This question has closed. Ask Founder again if you still need it.
+        </span>
+      </p>
+    );
+  const asks = readGmailAsks(turn.asked?.gmail?.asks);
+  if (!asks)
+    return (
+      <p className="ag-note">
+        Google asked something this page can’t show. Reload to update Foundry.
+      </p>
+    );
+  const send = async () => {
+    const answers = asks.map((a) => ({
+        questionId: a.id,
+        options: [picked[a.id]!],
+      })),
+      words = asks
+        .map((a) => a.choices.find((c) => c.value === picked[a.id])!.label)
+        .map((label) => `“${label}”`)
+        .join(" and "),
+      key = JSON.stringify([answers, pick]),
+      others = (sent: readonly SentAnswer[]) =>
+        sent.filter((s) => s.key !== key);
+    if (!tokens.current.has(key)) tokens.current.set(key, crypto.randomUUID());
+    setPending(true);
+    setError(null);
+    try {
+      await sendAgentMessage(
+        ws,
+        {
+          threadId: turn.threadId || "",
+          answers: { turnId: turn.id, answers },
+          clientToken: tokens.current.get(key)!,
+          ...pick,
+        },
+        activeSection(location.pathname) ?? "none",
+      );
+      setUnsure([]);
+    } catch (e) {
+      setError(e);
+      if (refusalOf(e) === "error")
+        setUnsure((sent) => [...others(sent), { key, picked, words }]);
+      // Its token would have found the turn it made: it never went.
+      else if (agentRefusal(e) === "FOUNDRY_AGENT_QUESTIONS_CLOSED")
+        setUnsure(others);
+    } finally {
+      await qc.invalidateQueries({
+        queryKey: [ws, "agent", "thread", turn.threadId],
+      });
+      setPending(false);
+    }
+  };
+  return (
+    <Suspense fallback={<SkeletonText lines={4} />}>
+      <GmailApproval
+        asks={asks}
+        picked={picked}
+        onPick={(id, value) => setPicked((p) => ({ ...p, [id]: value }))}
+        pending={pending}
+        disabled={busy}
+        error={
+          !!error && (
+            <p className="ag-card-error" role="alert">
+              <CircleAlert size={14} aria-hidden />
+              <span>
+                {agentRefusal(error) === "FOUNDRY_AGENT_QUESTIONS_CLOSED" ? (
+                  "This question has closed."
+                ) : (
+                  <SettingsLinked
+                    text={errorText(error)}
+                    onNavigate={onNavigate}
+                  />
+                )}
+              </span>
+            </p>
+          )
+        }
+        onSend={() => void send()}
+      />
+    </Suspense>
   );
 }
 

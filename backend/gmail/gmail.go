@@ -93,8 +93,8 @@ const (
 	KindUnauthorized
 	// KindForbidden: the account may not read mail this way.
 	KindForbidden
-	// KindNeedsApproval: the account's administrator wants a person to
-	// approve the read, which Foundry can't ask for.
+	// KindNeedsApproval: Google wants the person to approve the read, and
+	// didn't ask it in a form Foundry can show (Question).
 	KindNeedsApproval
 	// KindBlocked: the account's administrator blocks the read.
 	KindBlocked

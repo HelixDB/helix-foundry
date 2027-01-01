@@ -57,7 +57,15 @@ type fakeMail struct {
 	queries []gmail.Query
 	read    []string
 	askers  []string
+	// asks is what Google asks before it answers a call (mailCallName), nil
+	// for nothing, and answers what each call it was sent carried:
+	// "<call> <value>", the value empty for none.
+	asks     func(call string, answer *gmail.Answer) *gmail.Question
+	answers  []string
+	readyErr error
 }
+
+func (f *fakeMail) Ready(context.Context, string, string, string) error { return f.readyErr }
 
 func (f *fakeMail) Offered(workspaceID string) bool { return f.offered[workspaceID] }
 
@@ -72,14 +80,39 @@ func (f *fakeMail) Connected(_ context.Context, _, userID string) (MailAccount, 
 	return a, nil
 }
 
-func (f *fakeMail) Search(ctx context.Context, workspaceID, userID, accountID string, q gmail.Query) (gmail.Found, error) {
+func (f *fakeMail) Search(ctx context.Context, workspaceID, userID, accountID string, q gmail.Query, answer *gmail.Answer) (gmail.Found, *gmail.Question, error) {
 	f.queries = append(f.queries, q)
-	return f.found, f.asked(ctx, workspaceID, userID, accountID)
+	question, err := f.google(ctx, "search", answer, workspaceID, userID, accountID)
+	if question != nil || err != nil {
+		return gmail.Found{}, question, err
+	}
+	return f.found, nil, nil
 }
 
-func (f *fakeMail) Thread(ctx context.Context, workspaceID, userID, accountID, threadID string) (gmail.Thread, error) {
+func (f *fakeMail) Thread(ctx context.Context, workspaceID, userID, accountID, threadID string, answer *gmail.Answer) (gmail.Thread, *gmail.Question, error) {
 	f.read = append(f.read, threadID)
-	return f.thread, f.asked(ctx, workspaceID, userID, accountID)
+	question, err := f.google(ctx, threadID, answer, workspaceID, userID, accountID)
+	if question != nil || err != nil {
+		return gmail.Thread{}, question, err
+	}
+	return f.thread, nil, nil
+}
+
+// google is one call reaching Google: "search", or a thread's id.
+func (f *fakeMail) google(ctx context.Context, call string, answer *gmail.Answer, who ...string) (*gmail.Question, error) {
+	value := ""
+	if answer != nil {
+		value = answer.Value
+	}
+	f.answers = append(f.answers, strings.TrimSpace(call+" "+value))
+	err := f.asked(ctx, who...)
+	switch {
+	case answer != nil && answer.Denies():
+		return nil, gmail.ErrDenied
+	case err != nil || f.asks == nil:
+		return nil, err
+	}
+	return f.asks(call, answer), nil
 }
 
 func (f *fakeMail) asked(ctx context.Context, who ...string) error {

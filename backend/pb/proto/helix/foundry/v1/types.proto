@@ -5192,7 +5192,8 @@ message FoundryAgentTurn {
   // What the turn asked its person (helix_foundry_ask_person), which it
   // ended waiting on (its finished event's reason asked); unset when it asked
   // nothing. The person answers it (SendFoundryAgentMessage with answers)
-  // while it is the thread's newest turn and done.
+  // while it is the thread's newest turn and done. Set too when Google asked
+  // them (asked.gmail).
   FoundryAgentAsked asked = 16;
   // An answers turn's: the turn it answers, and the person's answers.
   FoundryAgentAnswers answers = 17;
@@ -5222,10 +5223,45 @@ enum FoundryAgentSurface {
 // FoundryAgentAsked is what a turn asked its person: 1 to 4 questions of the
 // Assistant's own (ids q1, q2, ...), or a generation's waiting round,
 // relayed as its agent wrote it, under its own question ids (generation
-// set). Each question is the agent's words, plain text.
+// set). Each question is the agent's words, plain text. Or Google asked them
+// itself, before it lets a message of theirs be read (gmail set, and no
+// questions).
 message FoundryAgentAsked {
   repeated AgentQuestion questions = 1;
   FoundryAgentAskedGeneration generation = 2;
+  FoundryAgentGmailApproval gmail = 3;
+}
+
+// FoundryAgentGmailApproval is what Google asks a person before it lets
+// Founder read some of their Gmail. Its asks are filled only by
+// GetFoundryAgentThread, for the thread's person, while they can be answered
+// (a day at most, until the thread goes on): a turn's event, and every other
+// route, has none. None from GetFoundryAgentThread: the questions are closed.
+message FoundryAgentGmailApproval {
+  repeated FoundryAgentGmailAsk asks = 1;
+}
+
+// FoundryAgentGmailAsk is one of Google's questions, about one call of the
+// turn. message and title are Google's words, holding what someone wrote in
+// an email: untrusted. SendFoundryAgentMessage answers all of a turn's at
+// once, each with id as question_id and one choice's value as its one option.
+message FoundryAgentGmailAsk {
+  // The call's id, its tool_use_id in the turn's events.
+  string id = 1;
+  // Google's name for what Founder calls: search_threads or get_thread.
+  string tool = 2;
+  // Markdown.
+  string message = 3;
+  string title = 4;
+  // Google's, in its order; the one that refuses is DENY_ONCE.
+  repeated FoundryAgentGmailChoice choices = 5;
+}
+
+// FoundryAgentGmailChoice is one answer Google takes: its value, and Google's
+// words for it.
+message FoundryAgentGmailChoice {
+  string value = 1;
+  string label = 2;
 }
 
 // FoundryAgentAskedGeneration is a generation whose questions a turn relayed,
@@ -5239,7 +5275,11 @@ message FoundryAgentAskedGeneration {
 
 // FoundryAgentAnswers are the person's answers to the questions turn_id
 // asked: one per question at most, as AgentQuestionAnswer says; a question
-// left out (only one that isn't blocking) is left to the Assistant.
+// left out (only one that isn't blocking) is left to the Assistant. Google's
+// (FoundryAgentGmailApproval) are all answered, on Foundry's site alone, and
+// what the person chose is kept only until the turn sends it: a turn read back
+// has no answers to them, so a client gives other choices a client token of
+// their own.
 message FoundryAgentAnswers {
   string turn_id = 1;
   repeated AgentQuestionAnswer answers = 2;

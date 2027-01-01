@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -13,8 +14,9 @@ import (
 )
 
 // Each person's own Gmail sign-in (migrations/20270210400000_foundry_gmail
-// .sql), and the Founder threads that read mail through one. Nothing here
-// holds mail: a thread's answers may, so a marked thread is erased, never
+// .sql), the Founder threads that read mail through one, and what Google asks
+// their person before a read, sealed (20270210500000_foundry_gmail_approvals
+// .sql). Nothing else here holds mail: a thread's answers may, so a marked thread is erased, never
 // only hidden, once its sign-in is gone or model.GmailThreadKept after it
 // first read (SweepFoundryGmail).
 
@@ -253,6 +255,123 @@ FOR UPDATE`, accountID, id, workspaceID, access.PrincipalUser.String(), string(m
 	})
 }
 
+// AskFoundryGmail ends a reply of turnID that Google asks its person about,
+// while workerID holds its lease (ErrNotFound otherwise): in one transaction
+// it keeps what Google asks (approval, for model.GmailQuestionKept), records
+// that the turn asked (model.GmailAsked), and adds messages, the results of
+// the reply's calls, as AppendFoundryAgentMessages does. ErrConflict when the
+// turn already asked.
+func (s *mysqlDB) AskFoundryGmail(ctx context.Context, workerID string, approval model.GmailApproval, messages []model.FoundryAgentMessage, keep int) error {
+	if err := approval.Validate(); err != nil {
+		return err
+	}
+	if len(messages) == 0 {
+		return fmt.Errorf("foundry agent turn %s: Google asks about calls, whose results come with its questions", approval.TurnID)
+	}
+	asked, err := json.Marshal(model.GmailAsked())
+	if err != nil {
+		return err
+	}
+	return s.withTx(ctx, func(tx *mysqlDB) error {
+		if err := tx.ownFoundryAgentTurn(ctx, approval.TurnID, workerID); err != nil {
+			return err
+		}
+		err := execOrNotFound(ctx, tx.db, `UPDATE foundry_agent_turns SET asked=CAST(? AS JSON) WHERE id=? AND asked IS NULL AND kind<>?`,
+			string(asked), approval.TurnID, string(model.FoundryAgentTurnAutomation))
+		if errors.Is(err, ErrNotFound) {
+			return ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_gmail_approvals (turn_id, sealed, key_id, expires_at)
+VALUES (?, ?, ?, NOW(6) + INTERVAL ? MICROSECOND)`, approval.TurnID, approval.Sealed, approval.KeyID, model.GmailQuestionKept.Microseconds()); err != nil {
+			return err
+		}
+		return tx.appendFoundryAgentMessages(ctx, approval.TurnID, messages, keep)
+	})
+}
+
+// GetFoundryGmailApproval returns what Google asked in the turn, while it
+// waits for an answer; ErrNotFound once it doesn't.
+func (s *mysqlDB) GetFoundryGmailApproval(ctx context.Context, turnID string) (*model.GmailApproval, error) {
+	out := model.GmailApproval{TurnID: turnID}
+	err := s.db.QueryRowContext(ctx, `SELECT sealed, key_id FROM foundry_gmail_approvals WHERE turn_id=? AND choices IS NULL AND expires_at > NOW(6)`,
+		turnID).Scan(&out.Sealed, &out.KeyID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// TakeFoundryGmailApproval takes, once, what Google asked and the person's
+// choices for the answers turn turnID, while workerID holds its lease
+// (ErrNotFound otherwise): the row is deleted before anyone reads it, so no
+// answer reaches Google twice. ErrConflict when there is none to take: it was
+// taken, or model.GmailAnswerKept passed.
+func (s *mysqlDB) TakeFoundryGmailApproval(ctx context.Context, turnID, workerID string) (*model.GmailApproval, error) {
+	var out model.GmailApproval
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
+		out = model.GmailApproval{}
+		if err := tx.ownFoundryAgentTurn(ctx, turnID, workerID); err != nil {
+			return err
+		}
+		var kind, choices string
+		if err := tx.db.QueryRowContext(ctx, `SELECT kind, input FROM foundry_agent_turns WHERE id=?`, turnID).Scan(&kind, &out.TurnID); err != nil {
+			return err
+		}
+		if kind != string(model.FoundryAgentTurnAnswers) {
+			return fmt.Errorf("foundry agent turn %s answers nothing", turnID)
+		}
+		err := tx.db.QueryRowContext(ctx, `SELECT sealed, key_id, choices FROM foundry_gmail_approvals
+WHERE turn_id=? AND choices IS NOT NULL AND expires_at > NOW(6) FOR UPDATE`, out.TurnID).Scan(&out.Sealed, &out.KeyID, &choices)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(choices), &out.Choices); err != nil {
+			return fmt.Errorf("read the answers to what Google asked in turn %s: %w", out.TurnID, err)
+		}
+		_, err = tx.db.ExecContext(ctx, `DELETE FROM foundry_gmail_approvals WHERE turn_id=?`, out.TurnID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// sweepFoundryGmailApprovals deletes what Google asked that expired, and what
+// no one answered in a thread that went on: it can't be answered any more
+// (openFoundryAgentQuestions). It reads first and holds no turn's lock, which
+// a Send takes before the row's.
+func (s *mysqlDB) sweepFoundryGmailApprovals(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM foundry_gmail_approvals WHERE expires_at < NOW(6)`); err != nil {
+		return err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT a.turn_id FROM foundry_gmail_approvals a JOIN foundry_agent_turns t ON t.id=a.turn_id
+WHERE a.choices IS NULL AND EXISTS (SELECT 1 FROM foundry_agent_turns n
+  WHERE n.thread_id=t.thread_id AND `+wentOnFoundryAgentTurn+` AND (n.created_at > t.created_at OR n.created_at=t.created_at AND n.id > t.id))`)
+	if err != nil {
+		return err
+	}
+	passed, err := scanStrings(rows)
+	if err != nil {
+		return err
+	}
+	for _, id := range passed {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM foundry_gmail_approvals WHERE turn_id=? AND choices IS NULL`, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // dueFoundryMailThread is a marked thread t to erase: its sign-in is gone,
 // or it first read mail longer ago than its argument (microseconds). It
 // reads marked threads only (foundry_agent_threads_gmail_idx).
@@ -260,7 +379,8 @@ const dueFoundryMailThread = `t.gmail_account_id IS NOT NULL AND (t.gmail_read_a
   OR NOT EXISTS (SELECT 1 FROM foundry_gmail_accounts a WHERE a.id=t.gmail_account_id))`
 
 // SweepFoundryGmail deletes the sign-ins Google ended model.GmailEndedKept
-// ago and the expired states, then erases up to limit marked threads whose
+// ago, the expired states, and Google's questions that can't be answered any
+// more (sweepFoundryGmailApprovals), then erases up to limit marked threads whose
 // sign-in is gone or that first read mail model.GmailThreadKept ago, hidden
 // ones too (purgeFoundryAgentThreadText), each in a transaction of its own,
 // and returns how many. One that fails doesn't stop the rest.
@@ -273,6 +393,9 @@ func (s *mysqlDB) SweepFoundryGmail(ctx context.Context, limit int) (int, error)
 		return 0, err
 	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM foundry_gmail_states WHERE expires_at < NOW(6)`); err != nil {
+		return 0, err
+	}
+	if err := s.sweepFoundryGmailApprovals(ctx); err != nil {
 		return 0, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT t.id FROM foundry_agent_threads t WHERE `+dueFoundryMailThread+` LIMIT ?`,

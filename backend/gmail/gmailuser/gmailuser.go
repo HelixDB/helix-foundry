@@ -30,8 +30,8 @@ type Store interface {
 // Google is Google's side of a read; *gmail.Client.
 type Google interface {
 	AccessToken(ctx context.Context, refreshToken string) (string, error)
-	Search(ctx context.Context, accessToken string, q gmail.Query) (gmail.Found, error)
-	Read(ctx context.Context, accessToken, threadID string) (gmail.Thread, error)
+	Search(ctx context.Context, accessToken string, q gmail.Query, answer *gmail.Answer) (gmail.Found, *gmail.Question, error)
+	Read(ctx context.Context, accessToken, threadID string, answer *gmail.Answer) (gmail.Thread, *gmail.Question, error)
 }
 
 // Mail is Founder's live reading of a member's own Gmail (agent.Mail).
@@ -57,7 +57,7 @@ const (
 // failure is unread.
 var refusals = map[gmail.Kind]string{
 	gmail.KindForbidden:     "Google doesn't let this person's account be read this way: their Google admin may need to allow it.",
-	gmail.KindNeedsApproval: "Their Google admin asks for approval before outside mail is read, which Foundry can't ask for: the admin can allow it for Helix Foundry.",
+	gmail.KindNeedsApproval: "Google needs the person's approval for this read, and Foundry couldn't show its question.",
 	gmail.KindBlocked:       "Their Google admin blocks apps like Foundry from reading mail.",
 	gmail.KindRateLimited:   "Google's limit on reading mail is reached; try again later.",
 	gmail.KindNotFound:      "Gmail has no such thread: use a thread_id from a search.",
@@ -86,31 +86,40 @@ func (m Mail) Connected(ctx context.Context, workspaceID, userID string) (agent.
 	return agent.MailAccount{ID: a.ID, Address: a.Address}, nil
 }
 
-// Search searches the mailbox of userID's sign-in accountID, as them.
-func (m Mail) Search(ctx context.Context, workspaceID, userID, accountID string, q gmail.Query) (gmail.Found, error) {
+// Ready reports whether userID's sign-in accountID reads mail now, as every
+// read asks it: with a fresh token, which it doesn't keep.
+func (m Mail) Ready(ctx context.Context, workspaceID, userID, accountID string) error {
+	_, err := m.accessToken(ctx, workspaceID, userID, accountID)
+	return err
+}
+
+// Search searches the mailbox of userID's sign-in accountID, as them, with
+// their answer to what Google asked of the same search.
+func (m Mail) Search(ctx context.Context, workspaceID, userID, accountID string, q gmail.Query, answer *gmail.Answer) (gmail.Found, *gmail.Question, error) {
 	token, err := m.accessToken(ctx, workspaceID, userID, accountID)
 	if err != nil {
-		return gmail.Found{}, err
+		return gmail.Found{}, nil, err
 	}
-	found, err := m.Google.Search(ctx, token, q)
-	return found, refused(err)
+	found, question, err := m.Google.Search(ctx, token, q, answer)
+	return found, question, refused(err)
 }
 
 // Thread reads one thread of the mailbox of userID's sign-in accountID, as
-// them.
-func (m Mail) Thread(ctx context.Context, workspaceID, userID, accountID, threadID string) (gmail.Thread, error) {
+// them, with their answer to what Google asked of the same read.
+func (m Mail) Thread(ctx context.Context, workspaceID, userID, accountID, threadID string, answer *gmail.Answer) (gmail.Thread, *gmail.Question, error) {
 	token, err := m.accessToken(ctx, workspaceID, userID, accountID)
 	if err != nil {
-		return gmail.Thread{}, err
+		return gmail.Thread{}, nil, err
 	}
-	thread, err := m.Google.Read(ctx, token, threadID)
-	return thread, refused(err)
+	thread, question, err := m.Google.Read(ctx, token, threadID, answer)
+	return thread, question, refused(err)
 }
 
-// refused is Google's failure as Founder is told it; nil for none.
+// refused is Google's failure as Founder is told it; nil for none, and the
+// person's own refusal (gmail.ErrDenied) as it is.
 func refused(err error) error {
-	if err == nil {
-		return nil
+	if err == nil || errors.Is(err, gmail.ErrDenied) {
+		return err
 	}
 	var e gmail.Error
 	if errors.As(err, &e) {

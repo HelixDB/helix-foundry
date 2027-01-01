@@ -297,6 +297,11 @@ type FoundryAgentTurn struct {
 	// turns). A turn the store refuses moves nothing. It is a request, never
 	// stored: a turn read back has it false.
 	LeavesHelper bool
+	// GmailChoices are the person's answers to what Google asked them
+	// (FoundryAgentAsked.Gmail), which the store keeps for the worker as it
+	// queues the answers turn, in the same transaction, and nowhere on the
+	// turn. A request too: a turn read back has none.
+	GmailChoices []GmailChoice
 	Kind         FoundryAgentTurnKind
 	// Surface is where its person reads it. A continuation (an action's
 	// result) takes its action's turn's, whatever its caller says.
@@ -373,10 +378,18 @@ const MaxAgentQuestions = 4
 
 // FoundryAgentAsked is what a turn asked its person: 1 to MaxAgentQuestions
 // questions of the Assistant's own, or a generation's questions, relayed as
-// its agent wrote them (Generation set).
+// its agent wrote them (Generation set), or Google's about their mail
+// (Gmail), whose words are never kept here: they are the turn's
+// GmailApproval, while it can be answered.
 type FoundryAgentAsked struct {
 	Questions  []agentquestion.Question     `json:"questions"`
 	Generation *FoundryAgentAskedGeneration `json:"generation,omitempty"`
+	Gmail      bool                         `json:"gmail,omitempty"`
+}
+
+// GmailAsked is a turn that ended with Google asking its person.
+func GmailAsked() *FoundryAgentAsked {
+	return &FoundryAgentAsked{Questions: []agentquestion.Question{}, Gmail: true}
 }
 
 // FoundryAgentAskedGeneration is the generation, and the round of its
@@ -390,9 +403,13 @@ type FoundryAgentAskedGeneration struct {
 
 // Validate checks what a turn asked: questions with unique ids, the
 // Assistant's own at most MaxAgentQuestions, and a relay naming its
-// generation and a round.
+// generation and a round; or Google's alone.
 func (a *FoundryAgentAsked) Validate() error {
 	switch g := a.Generation; {
+	case a.Gmail && (len(a.Questions) > 0 || g != nil):
+		return fmt.Errorf("a turn Google asks in asks nothing else")
+	case a.Gmail:
+		return nil
 	case len(a.Questions) == 0:
 		return fmt.Errorf("a turn asks at least one question")
 	case g == nil && len(a.Questions) > MaxAgentQuestions:
