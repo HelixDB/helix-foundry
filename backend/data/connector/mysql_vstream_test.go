@@ -293,6 +293,7 @@ func TestMySQLVStream(t *testing.T) {
 	})
 
 	t.Run("a customer's test proves the stream", func(t *testing.T) {
+		vitessTable(t, host, "id INT PRIMARY KEY") // a database with no table is refused first
 		if _, err := kind.Discover(ctx, Source{Settings: src.Settings, Secret: src.Secret}); err != nil {
 			t.Fatalf("Discover = %v", err)
 		}
