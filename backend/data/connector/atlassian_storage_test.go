@@ -44,6 +44,9 @@ func TestConfluenceMarkdown(t *testing.T) {
 				`<p>Owner: Ada</p></ac:rich-text-body></ac:structured-macro><ac:structured-macro ac:name="toc"/>` +
 				`<ac:structured-macro ac:name="html"><ac:plain-text-body><![CDATA[shown as text]]></ac:plain-text-body></ac:structured-macro>`,
 			"Owner: Ada\n\nshown as text"},
+		"a date, an empty time element, is its day": {
+			`<p>Ship <time datetime="2026-03-15" /> or <time datetime="2026-04-01"/>, not later.</p>`,
+			"Ship 2026-03-15 or 2026-04-01, not later."},
 		"links by what they name": {
 			`<p><ac:link><ri:page ri:content-title="Onboarding" /><ac:plain-text-link-body><![CDATA[the guide]]></ac:plain-text-link-body></ac:link>, ` +
 				`<ac:link><ri:page ri:content-title="Runbook"/></ac:link>, <ac:link><ri:attachment ri:filename="plan.pdf"/></ac:link>, ` +
