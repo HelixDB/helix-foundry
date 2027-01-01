@@ -7804,7 +7804,7 @@ const shopifyObjects: [
       ["product_variant_id", "product_variants"],
       ["component_variant_id", "product_variants"],
     ],
-    ["product_variant_id", "component_variant_id"],
+    ["product_variant_id", "component_variant_id", "id"],
   ],
   ["inventory_items", 133, []],
   [

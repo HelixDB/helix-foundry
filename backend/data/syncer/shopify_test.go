@@ -2054,7 +2054,7 @@ func TestShopifyBundles(t *testing.T) {
 				var got []string
 				if f.store.tables[table].RowCount > 0 {
 					for _, raw := range f.snapshotRows(t, table) {
-						got = append(got, strings.NewReplacer("gid://shopify/ProductVariant/", "", `"`, "").Replace(raw))
+						got = append(got, strings.NewReplacer("gid://shopify/ProductVariantComponent/", "", "gid://shopify/ProductVariant/", "", `"`, "").Replace(raw))
 					}
 				}
 				if slices.Sort(got); !slices.Equal(got, rows) {
@@ -2065,7 +2065,7 @@ func TestShopifyBundles(t *testing.T) {
 				}
 			}
 			row := func(bundle, component, quantity int) string {
-				return fmt.Sprintf("{component_variant_id:%d,product_variant_id:%d,quantity:%d}", component, bundle, quantity)
+				return fmt.Sprintf("{component_variant_id:%d,id:%d%d,product_variant_id:%d,quantity:%d}", component, bundle, component, bundle, quantity)
 			}
 			sync := func(id string, changed bool) {
 				t.Helper()

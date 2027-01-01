@@ -923,7 +923,7 @@ func TestShopifySync(t *testing.T) {
 			"number_of_orders": 3, "amount_spent": "90.00"})
 		check("product_variants", 0, map[string]any{"product_id": "gid://shopify/Product/100", "inventory_item_id": "gid://shopify/InventoryItem/200",
 			"unit_cost": "4.00", "price": "15.00", "requires_components": true})
-		check("product_variant_components", 0, map[string]any{"product_variant_id": "gid://shopify/ProductVariant/101",
+		check("product_variant_components", 0, map[string]any{"id": "gid://shopify/ProductVariantComponent/103", "product_variant_id": "gid://shopify/ProductVariant/101",
 			"component_variant_id": "gid://shopify/ProductVariant/102", "quantity": 2})
 		check("inventory_levels", 0, map[string]any{"inventory_item_id": "gid://shopify/InventoryItem/200", "location_id": "gid://shopify/Location/5",
 			"available": 7, "on_hand": 9, "committed": nil})
