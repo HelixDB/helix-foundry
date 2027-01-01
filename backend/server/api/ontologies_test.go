@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -64,6 +65,8 @@ type foundryStore struct {
 	resumeErr error
 	// listErr fails every list, as a database outage does.
 	listErr error
+	// documentPages are the page sizes the documents lists were read with.
+	documentPages []int
 	// tokenMisses is how many client token lookups miss, as a request racing
 	// the same token's commit does.
 	tokenMisses int
@@ -138,14 +141,14 @@ func (s *foundryStore) named(workspaceID, name, except string) bool {
 	return false
 }
 
-func (s *foundryStore) CreateFoundryDocumentSet(ctx context.Context, set *foundrymodel.FoundryDocumentSet, max int) error {
+func (s *foundryStore) CreateFoundryDocumentSet(ctx context.Context, set *foundrymodel.FoundryDocumentSet, max foundrymodel.Cap) error {
 	if set.WorkspaceID != "ws-1" && set.WorkspaceID != "ws-2" {
 		return foundrystore.ErrNotFound
 	}
 	sets, _ := s.ListFoundryDocumentSets(ctx, set.WorkspaceID)
 	sets = slices.DeleteFunc(sets, func(set *foundrymodel.FoundryDocumentSet) bool { return set.Owner != nil })
 	switch {
-	case len(sets) >= max:
+	case !max.Allows(int64(len(sets)) + 1):
 		return foundrystore.ErrLimitExceeded
 	case s.named(set.WorkspaceID, set.Name, ""):
 		return foundrystore.ErrConflict
@@ -385,7 +388,7 @@ func (s *foundryStore) CreateFoundryDocument(ctx context.Context, d *foundrymode
 	}
 	if err == nil {
 		if n, _ := s.CountFoundryDocuments(ctx, d.WorkspaceID, limit.PendingSince); found.Status == foundrymodel.FoundryDocumentPendingUpload &&
-			found.CreatedAt.Before(limit.PendingSince) && n >= limit.Max {
+			found.CreatedAt.Before(limit.PendingSince) && !limit.Max.Allows(int64(n)+1) {
 			return nil, false, foundrystore.ErrLimitExceeded
 		}
 		return found, true, nil
@@ -396,7 +399,7 @@ func (s *foundryStore) CreateFoundryDocument(ctx context.Context, d *foundrymode
 	case set.Owner != nil:
 		return nil, false, foundrystore.ErrConnectorOwned
 	}
-	if n, _ := s.CountFoundryDocuments(ctx, d.WorkspaceID, limit.PendingSince); n >= limit.Max {
+	if n, _ := s.CountFoundryDocuments(ctx, d.WorkspaceID, limit.PendingSince); !limit.Max.Allows(int64(n) + 1) {
 		return nil, false, foundrystore.ErrLimitExceeded
 	}
 	copied := *d
@@ -420,7 +423,8 @@ func (s *foundryStore) GetFoundryDocument(_ context.Context, workspaceID, id str
 	return s.findDocument(func(d *foundrymodel.FoundryDocument) bool { return d.ID == id && d.WorkspaceID == workspaceID })
 }
 
-func (s *foundryStore) ListFoundryDocuments(_ context.Context, workspaceID, setID, pageToken string, _ int) ([]*foundrymodel.FoundryDocument, string, error) {
+func (s *foundryStore) ListFoundryDocuments(_ context.Context, workspaceID, setID, pageToken string, limit int) ([]*foundrymodel.FoundryDocument, string, error) {
+	s.documentPages = append(s.documentPages, limit)
 	if err := s.listPage(pageToken); err != nil {
 		return nil, "", err
 	}
@@ -451,7 +455,8 @@ func (s *foundryStore) ListFoundryDocumentsByID(_ context.Context, workspaceID s
 // ListFoundryOntologyDocuments keeps the provider's rule: the load's
 // members and the scope's uploaded documents; filters are the MySQL tests'.
 func (s *foundryStore) ListFoundryOntologyDocuments(_ context.Context, workspaceID, loadID string, scope []string, _ *[]string, _ foundrymodel.FoundryDocumentFilter,
-	pageToken string, _ int) ([]*foundrymodel.FoundryDocument, string, error) {
+	pageToken string, limit int) ([]*foundrymodel.FoundryDocument, string, error) {
+	s.documentPages = append(s.documentPages, limit)
 	if err := s.listPage(pageToken); err != nil {
 		return nil, "", err
 	}
@@ -1316,6 +1321,41 @@ func TestFoundryListErrors(t *testing.T) {
 	}
 }
 
+// A page of documents holds 50 unless the request asks for up to 200, and any
+// other size is the caller's to fix, before the database is read.
+func TestFoundryDocumentPageSize(t *testing.T) {
+	ctx := context.Background()
+	for name, list := range map[string]func(s *Service, size int32) error{
+		"documents": func(s *Service, size int32) error {
+			_, err := s.ListFoundryDocuments(ctx, &foundryv1.ListFoundryDocumentsRequest{WorkspaceId: "ws-1", PageSize: size})
+			return err
+		},
+		"an ontology's documents": func(s *Service, size int32) error {
+			_, err := s.ListFoundryOntologyDocuments(ctx, &foundryv1.ListFoundryOntologyDocumentsRequest{
+				WorkspaceId: "ws-1", OntologyId: "ont-1", PageSize: size,
+			})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, store, _ := foundryService(t)
+			for _, size := range []int32{0, 1, 200} {
+				if err := list(s, size); err != nil {
+					t.Fatalf("page_size %d: %v", size, err)
+				}
+			}
+			for _, size := range []int32{-1, 201, math.MaxInt32, math.MinInt32} {
+				if err := list(s, size); status.Code(err) != codes.InvalidArgument {
+					t.Errorf("page_size %d: %v, want InvalidArgument", size, err)
+				}
+			}
+			if want := []int{50, 1, 200}; !slices.Equal(store.documentPages, want) {
+				t.Errorf("pages read = %v, want %v", store.documentPages, want)
+			}
+		})
+	}
+}
+
 func TestFoundryDocumentRPCs(t *testing.T) {
 	ctx := context.Background()
 	sum := strings.Repeat("ab", 32)
@@ -1426,7 +1466,7 @@ func TestFoundryDocumentRPCs(t *testing.T) {
 		}); status.Code(err) != codes.NotFound {
 			t.Fatalf("another workspace's set: %v", err)
 		}
-		for i := range 200 {
+		for i := range 2000 {
 			store.documents = append(store.documents, &foundrymodel.FoundryDocument{ID: fmt.Sprint(i), WorkspaceID: "ws-1", Status: foundrymodel.FoundryDocumentUploaded})
 		}
 		if _, err := create(s, "one-more.md", "text/markdown", "t-cap", 10); status.Code(err) != codes.FailedPrecondition {
@@ -1445,7 +1485,7 @@ func TestFoundryDocumentRPCs(t *testing.T) {
 	t.Run("counts abandoned uploads only when they are asked for again", func(t *testing.T) {
 		s, store, _ := foundryService(t)
 		ttl := s.deps.Cfg.Foundry.Documents.UploadTTL
-		for i := range 200 {
+		for i := range 2000 {
 			store.documents = append(store.documents, &foundrymodel.FoundryDocument{
 				ID: fmt.Sprint(i), WorkspaceID: "ws-1", SetID: "set-general", Status: foundrymodel.FoundryDocumentPendingUpload,
 				ClientToken: new(fmt.Sprint("old-", i)), SHA256: fmt.Sprintf("%064x", i), CreatedAt: time.Now().Add(-ttl - time.Minute),
@@ -1457,13 +1497,13 @@ func TestFoundryDocumentRPCs(t *testing.T) {
 		if again, err := create(s, "fresh.md", "text/markdown", "t-fresh", 10); err != nil || again.GetUpload() == nil {
 			t.Fatalf("the new upload asked for again = (%+v, %v)", again, err)
 		}
-		for i := range 199 {
+		for i := range 1999 {
 			store.documents[i].Status = foundrymodel.FoundryDocumentUploaded
 		}
 		revive := func() error {
 			_, err := s.CreateFoundryDocument(ctx, &foundryv1.CreateFoundryDocumentRequest{
 				WorkspaceId: "ws-1", Name: "old.md", MediaType: "text/markdown", SizeBytes: 10,
-				Sha256: fmt.Sprintf("%064x", 199), ClientToken: "old-199", SetId: "set-general",
+				Sha256: fmt.Sprintf("%064x", 1999), ClientToken: "old-1999", SetId: "set-general",
 			})
 			return err
 		}

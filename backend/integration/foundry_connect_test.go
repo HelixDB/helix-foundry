@@ -3,7 +3,6 @@ package integration
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
@@ -20,7 +19,7 @@ func formHost(events bool) (*Service, *signInBackend) {
 	b := newSignInBackend()
 	b.kinds = []*foundryv1.ConnectorKind{
 		{Kind: "stripe", DisplayName: "Stripe", Available: true},
-		{Kind: "postgres", DisplayName: "PostgreSQL", RequiresPro: true},
+		{Kind: "postgres", DisplayName: "PostgreSQL", Available: true},
 		{Kind: "events", DisplayName: "API source", Available: true},
 	}
 	return &Service{Foundry: b, FoundryURL: "https://foundry.example", Events: events}, b
@@ -32,19 +31,11 @@ func TestConnectLinksForms(t *testing.T) {
 		got, errText := call(t, connect(t, s, manager()), toolFoundryConnect, map[string]any{"workspace_id": "workspace-1", "kind": "stripe"})
 		require.Empty(t, errText)
 		assert.Equal(t, map[string]any{
-			"url": "https://foundry.example/data?add=stripe&workspace=workspace-1", "kind": "stripe", "display_name": "Stripe", "available": true,
+			"url": "https://foundry.example/data?add=stripe&workspace=workspace-1", "kind": "stripe", "display_name": "Stripe",
 			"next": "Give the user this link to open in a browser signed in to Foundry: it opens the Stripe form, where they enter the credentials and save. " +
 				"Then helix_foundry_list_connectors lists the new connector.",
 		}, got)
 		assert.Zero(t, b.count("StartConnectorSignIn"))
-	})
-	// A kind the plan doesn't include still links its form, which shows owners how to upgrade.
-	t.Run("says how to upgrade for a kind the plan lacks", func(t *testing.T) {
-		s, _ := formHost(true)
-		got, errText := call(t, connect(t, s, manager()), toolFoundryConnect, map[string]any{"workspace_id": "workspace-1", "kind": "postgres"})
-		require.Empty(t, errText)
-		assert.Equal(t, false, got["available"])
-		assert.True(t, strings.HasPrefix(got["next"].(string), "The workspace's plan doesn't include PostgreSQL; the link shows owners and admins how to upgrade to Foundry Pro first."), got["next"])
 	})
 	// The API source form asks for no credential, and an operation makes one without it.
 	t.Run("links the API source form", func(t *testing.T) {

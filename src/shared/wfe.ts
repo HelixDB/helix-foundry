@@ -503,15 +503,45 @@ export type FoundryPaidTier = Extract<
   "FOUNDRY_TIER_PRO" | "FOUNDRY_TIER_MAX"
 >;
 
-/** v1FoundryPlan: a workspace's Foundry plan as Autumn reports it now. */
+/**
+ * v1FoundryTrial: a trial of a paid plan. While `startsAt` is ahead it is
+ * scheduled, and the plan beside it is still the one the workspace has.
+ */
+export type FoundryTrial = { startsAt?: string; endsAt?: string };
+
+/** v1FoundryPlanEndedWhy */
+export type FoundryPlanEndedWhy =
+  | "FOUNDRY_PLAN_ENDED_WHY_UNSPECIFIED"
+  | "FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER"
+  | "FOUNDRY_PLAN_ENDED_WHY_PAID_OVER"
+  // No trial was given: the workspace's owner had one in another workspace.
+  | "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL";
+/**
+ * v1FoundryPlanEnded: a workspace that may start no new work. What it holds
+ * stays readable; buying a plan starts it again.
+ */
+export type FoundryPlanEnded = {
+  at?: string;
+  why?: FoundryPlanEndedWhy;
+};
+
+/** v1FoundryPlan: where a workspace stands with its Foundry plan now. */
 export type FoundryPlan = {
   tier?: FoundryTier;
   // A paid plan with an unpaid invoice.
   pastDue?: boolean;
-  // End of the paid period; unset on Free.
+  // End of the paid period; unset while nothing is paid.
   currentPeriodEnd?: string;
   // The paid plan ends at currentPeriodEnd unless resumed.
   cancelAtPeriodEnd?: boolean;
+  // The code of the plan a paid one is followed by if it isn't renewed: one
+  // the workspace is switching to, or free; unset when Foundry then stops
+  // working on new data.
+  nextPlanCode?: string;
+  // At most one (proto oneof state): neither while the workspace pays, or is
+  // on the plan nobody buys.
+  trial?: FoundryTrial | null;
+  ended?: FoundryPlanEnded | null;
 };
 
 /**
@@ -559,7 +589,9 @@ export type OpenBillingPortalResponse = { portalUrl?: string };
 /**
  * google.rpc.ErrorInfo in RpcStatus.details. A Pro-only action on a Free
  * workspace is FAILED_PRECONDITION with reason FOUNDRY_PRO_REQUIRED; Max
- * passes every Pro gate.
+ * passes every Pro gate. Work asked for in a workspace whose plan has ended
+ * (contract/plan-work.json) is FAILED_PRECONDITION with reason
+ * FOUNDRY_PLAN_ENDED and a message for whoever reads it.
  */
 export type ErrorInfo = {
   "@type": "type.googleapis.com/google.rpc.ErrorInfo";
@@ -568,6 +600,7 @@ export type ErrorInfo = {
   metadata?: Record<string, string>;
 };
 export const FOUNDRY_PRO_REQUIRED = "FOUNDRY_PRO_REQUIRED";
+export const FOUNDRY_PLAN_ENDED = "FOUNDRY_PLAN_ENDED";
 
 // ---------------------------------------------------------------- Usage
 // GET /v1/workspaces/{workspaceId}/foundry/usage: the workspace's AI spend
@@ -1201,9 +1234,6 @@ export type SlackConnectorSetup = {
 export type ConnectorKind = {
   kind: string;
   displayName?: string;
-  requiresPro?: boolean;
-  // False when the workspace's plan does not include the kind.
-  available?: boolean;
   // s3 only, and only where role access is configured (proto oneof setup).
   s3?: S3ConnectorSetup | null;
   // github only, where it connects by signing in (the same oneof).
@@ -2811,7 +2841,7 @@ export type OntologyGeneration = {
   finishedAt?: string | null;
   // When a queued generation runs next; later than now while a retry waits.
   nextAttemptAt?: string | null;
-  // How many other generations and revisions, of any workspace, the worker
+  // How many of the workspace's other generations and revisions the worker
   // takes before this one: those running and those queued to start earlier.
   // Only the GET of one generation sets it, while it is queued.
   queueAhead?: number;
@@ -3022,7 +3052,7 @@ export type GenerateOntologyRequest = {
   connectorIds?: string[];
   // The document sets the draft reads and may route, which become its
   // version's scope: the agent reads the newest few documents of each.
-  // Empty means none; at most 20 (INVALID_ARGUMENT past that).
+  // Empty means none; hosted, at most 20 (INVALID_ARGUMENT past that).
   documentSetIds?: string[];
   // Draft from the sets alone, even when the workspace has connectors;
   // connectorIds must then be empty (INVALID_ARGUMENT otherwise).
@@ -3031,7 +3061,7 @@ export type GenerateOntologyRequest = {
   // connectorIds names no API source, and its empty default never includes
   // one; noConnectors governs connectorIds only. A structured source counts
   // as one table, once its table has rows (FAILED_PRECONDITION before). An
-  // extraction source reads its own document set, one of the 20 sets, and
+  // extraction source reads its own document set, one of those sets, and
   // needs a textField and a synced piece (FAILED_PRECONDITION without
   // either); documentSetIds never names that set (INVALID_ARGUMENT).
   eventSources?: FoundryEventSourcePick[];
@@ -4075,10 +4105,10 @@ export type FoundryFileRead = {
   mode?: FoundryFileReadMode;
   // Why it can't be read, exactly when FAILED.
   error?: {
-    // too_large (past a reading limit: a PDF of more than 150 pages, or
-    // whose text is past 1 MiB) or unsupported (not what its type says; a
-    // PDF that is damaged, encrypted, or scanned with no text, whose message
-    // is "Scanned PDF: no text to read").
+    // too_large (past a reading limit: a PDF of more pages than are read
+    // here, 150 hosted, or whose text is past 1 MiB) or unsupported (not
+    // what its type says; a PDF that is damaged, encrypted, or scanned with
+    // no text, whose message is "Scanned PDF: no text to read").
     code?: string;
     // What to fix, for the user.
     message?: string;
@@ -4111,7 +4141,8 @@ export type FoundryDeepReadUnavailable =
 /**
  * v1FoundryDeepReadQuote: whether a PDF can be read with AI, and what it
  * would cost: its pages at the extraction model's prices. An estimate; the
- * worst case is what the month's budget holds back while it runs.
+ * worst case is what a month's budget, where one is set, holds back while it
+ * runs.
  */
 export type FoundryDeepReadQuote = {
   available?: boolean;
@@ -4123,8 +4154,11 @@ export type FoundryDeepReadQuote = {
   // int64, millionths of a US dollar: typical pages, and at most.
   estimateUsdMicros?: string;
   maxUsdMicros?: string;
-  // int64: what the month's budget has left after live deep reads.
+  // int64: what the month's budget has left after live deep reads; nothing
+  // where unmetered.
   monthLeftUsdMicros?: string;
+  // No month's budget binds deep reads.
+  unmetered?: boolean;
   // The workspace's extraction model, which reads it.
   model?: string;
   // The deep read already there: READING, READY or FAILED.
@@ -4260,16 +4294,17 @@ export type DocumentReadsResponse = {
  * GET .../documents, one of three lists: the workspace's uploads (no query),
  * one set's documents (`setId`, uploads or a connector's), or these documents
  * (`ids`). Each is newest first (a connector's document by its `source.at`),
- * without deleted documents, 50 a page (`pageToken`), but `ids`: at most 100,
- * repeated (`ids=a&ids=b`), of either origin, deleted included, in the order
- * asked, on one page, with no `setId` or `pageToken` (INVALID_ARGUMENT
- * otherwise). An id the workspace has no document for is left out.
+ * without deleted documents, 50 a page (`pageToken`; `pageSize` asks for up to
+ * 200), but `ids`: at most 100, repeated (`ids=a&ids=b`), of either origin,
+ * deleted included, in the order asked, on one page, with no `setId`,
+ * `pageToken` or `pageSize` (INVALID_ARGUMENT otherwise). An id the workspace
+ * has no document for is left out.
  */
 export type ListDocumentsQuery =
-  | { setId?: string; pageToken?: string }
+  | { setId?: string; pageToken?: string; pageSize?: string }
   | { ids: readonly string[] };
 
-/** helixwfev1ListFoundryDocumentsResponse: newest first, 50 a page. */
+/** helixwfev1ListFoundryDocumentsResponse: newest first, a page of them. */
 export type ListDocumentsResponse = {
   documents?: FoundryDocument[];
   nextPageToken?: string;
@@ -4332,8 +4367,9 @@ export type OntologyDocumentStatus =
 // [extractions.*]) name the sets whose documents they read for what they
 // hold; a document in a set of the scope no route names is stored, not read
 // (out_of_scope). Names are unique in the workspace, case and accents aside
-// (ALREADY_EXISTS); a workspace creates up to 20 sets; a set is deleted only
-// when it holds no document (FAILED_PRECONDITION).
+// (ALREADY_EXISTS); a workspace creates up to 20 sets hosted, any number on
+// a self-hosted install; a set is deleted only when it holds no document
+// (FAILED_PRECONDITION).
 // A connector's syncs make a set of their own per stream (`connector`): one
 // per connector and stream for as long as the connector lives, named by the
 // stream ("Notes"). It takes no place among the 20 or their names, and is
@@ -5006,16 +5042,20 @@ export type QuestionRating = {
 export type RateQuestionRequest = { rating: number; note?: string };
 
 /**
- * v1FoundryQuestionBudget: the workspace's own questions budget (separate
- * from loads'), and the caps every question runs under. Ask is refused once
- * what the month spent plus a question's cap passes the budget; a queued
- * question waits while running questions' reservations leave too little.
- * `unmetered`: its questions run on a model priced free, charged nothing, so
- * the money says nothing of what a question costs and the page names none.
+ * v1FoundryQuestionBudget: what bounds the workspace's questions: its month's
+ * budget (separate from loads'), where it has one, and the caps every
+ * question runs under. Ask is refused once what the month spent plus a
+ * question's cap passes the budget; a queued question waits while running
+ * questions' reservations leave too little. `unmetered`: no month's budget
+ * binds its questions (the deployment sets none, as a self-hosted install
+ * doesn't, or they run on a model priced free), so the page names no month's
+ * dollars.
  */
 export type QuestionBudget = {
   unmetered?: boolean;
-  // int64 millionths of a dollar, this calendar month (UTC).
+  // int64 millionths of a dollar, this calendar month (UTC). 0 on a metered
+  // budget: nothing may be spent, or the caller is a grantee with no budget of
+  // its own and the workspace's month binds, which it isn't told.
   monthlyUsdMicros?: string;
   spentUsdMicros?: string;
   reservedUsdMicros?: string;
@@ -5023,7 +5063,7 @@ export type QuestionBudget = {
   questionUsdMicros?: string;
   maxSteps?: number;
   maxWallSecs?: number;
-  // Per workspace.
+  // Per workspace; hourlyLimit is unset where questions an hour aren't limited.
   concurrentLimit?: number;
   hourlyLimit?: number;
 };

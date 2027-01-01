@@ -41,7 +41,8 @@ func TestAnAutomationsCallsAreRecordedUnderItsWorkflowRun(t *testing.T) {
 	assert.Empty(t, h.backend.asked[2].GetWorkflowRunId(), "an ontology the workspace hasn't goes untracked, and nothing the model wrote is sent")
 	require.Len(t, h.db.uses.starts, 1, "a run uses an ontology once; another workspace's goes untracked")
 	start := h.db.uses.starts[0]
-	assert.Equal(t, model.FoundryAutomationWorkflowStart{WorkspaceID: ws, AutomationRunID: "run1", OntologyID: ontology, Input: start.Input}, start)
+	assert.Equal(t, model.FoundryAutomationWorkflowStart{WorkspaceID: ws, AutomationRunID: "run1", OntologyID: ontology, Input: start.Input,
+		MaxWorkflows: model.FoundryWorkflowsMax}, start)
 	assert.Contains(t, start.Input, `Run by hand. The agent "Nightly load" ran these steps, in order:`)
 	assert.Contains(t, start.Input, `1. Founder step "ask": Load the Sales graph (It may load the current version of the ontology "Sales graph" unasked.)`)
 	assert.Contains(t, start.Input, `2. Notify step "mail": email its owner, with what the Founder steps before it said.`)
@@ -83,7 +84,7 @@ func TestUsesOfAnEndedRunAreUntracked(t *testing.T) {
 	runID := "run1"
 	finished := &model.FoundryWorkflowRunEnd{Output: "Done."}
 	db.uses.runs = []*model.FoundryWorkflowRun{{ID: "wfrun-ont1", OntologyID: ontology, AutomationRunID: &runID, Finished: finished}}
-	uses := NewAutomationUses(db, &model.FoundryAutomationRun{ID: runID, WorkspaceID: ws}, "Nightly", mustSpec(t, stepSpec(loadOnt1)))
+	uses := NewAutomationUses(db, &model.FoundryAutomationRun{ID: runID, WorkspaceID: ws}, "Nightly", mustSpec(t, stepSpec(loadOnt1)), model.NoCap)
 	got, err := uses.Use(context.Background(), ontology)
 	require.NoError(t, err)
 	assert.Empty(t, got)

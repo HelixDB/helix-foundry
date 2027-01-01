@@ -330,7 +330,7 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
   await expect(section("Documents")).toHaveAttribute("open");
   // What Acme holds (its General set, empty, and no API source).
   for (const [table, name, said] of [
-    ["Documents", "Uploaded documents", "0 of 200, 0% used"],
+    ["Documents", "Uploaded documents", "0 of 2,000, 0% used"],
     ["Documents", "Document sets", "1 of 20, 5% used"],
     ["Synced data", "API sources", "0 of 20, 0% used"],
   ])
@@ -351,7 +351,7 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
     limits
       .getByRole("table", { name: "Analyst" })
       .getByRole("row", { name: /^Questions asked an hour/ }),
-  ).toContainText("30");
+  ).toContainText("200");
   await limits.getByRole("link", { name: "Spend by day" }).click();
   await expect(page).toHaveURL(/\/settings\/usage$/);
 
@@ -564,7 +564,9 @@ test("upgrades to Pro through checkout, cancels and resumes", async ({
 
   await page.getByRole("button", { name: "Cancel Pro" }).click();
   const confirm = page.getByRole("dialog", { name: "Cancel Foundry Pro?" });
-  await expect(confirm).toContainText("Pro stays on until");
+  await expect(confirm).toContainText(
+    /Pro stays on until \S+ \d+.*\. After that its faster syncs stop, and everything stays readable\./,
+  );
   await confirm.getByRole("button", { name: "Cancel Pro" }).click();
   await expect(confirm).toBeHidden();
   await expect(
@@ -646,7 +648,6 @@ test("switches Pro to Max and back, and cancels and resumes Max", async ({
   await expect(up).toContainText(
     "Acme moves from Pro at $100 a month to Max at $500 a month",
   );
-  // Both tiers pass every Pro gate, whichever kinds the stamp gates.
   await expect(up).toContainText("Every connection stays on.");
   // Keeping Pro attaches nothing.
   await up.getByRole("button", { name: "Keep Pro" }).click();
@@ -684,13 +685,26 @@ test("switches Pro to Max and back, and cancels and resumes Max", async ({
   await page.getByRole("button", { name: "Switch to Pro" }).click();
   const down = page.getByRole("dialog", { name: "Switch to Foundry Pro?" });
   await expect(down).toContainText(
-    "Acme moves from Max at $500 a month to Pro at $100 a month",
+    /Acme moves from Max at \$500 a month to Pro at \$100 a month, on \S+ \d+/,
   );
   await down.getByRole("button", { name: "Switch to Pro" }).click();
+  // Max is paid for to the end of its period, and Pro follows.
+  await expect(toast(page, "Acme switches to Foundry Pro on")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /Foundry Max/ }),
+  ).toContainText("Ending");
+  await expect(page.getByRole("main")).toContainText(
+    /Max stays on until .*\. After that it switches to Pro\./,
+  );
+  await expect(page.getByText("Checking your payment…")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Switch to Pro" })).toHaveCount(
+    0,
+  );
+  await mock.configure({ foundryPeriodEnded: true });
+  await page.reload();
   await expect(
     page.getByRole("heading", { name: /Foundry Pro/ }),
-  ).toContainText("Active", { timeout: 15_000 });
-  await expect(toast(page, "Acme is on Foundry Pro")).toBeVisible();
+  ).toContainText("Active");
 
   expect(tiers).toEqual(["FOUNDRY_TIER_MAX", "FOUNDRY_TIER_PRO"]);
   const calls = (await mock.stats()).requests.filter((r) =>

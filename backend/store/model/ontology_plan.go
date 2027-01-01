@@ -452,7 +452,7 @@ type AdvanceArgs struct {
 	Gen *OntologyGeneration
 	// PerHour is the workspace's cap on generations started in an hour,
 	// which a counted step (Input.Plan.Counted) is checked against.
-	PerHour int
+	PerHour Cap
 	// Load, only with Update.State done, is the load of the plan's head that
 	// a run done with load_when_done queues: its version is made the
 	// ontology's current one in the same transaction, then the load is

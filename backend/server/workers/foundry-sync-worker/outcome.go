@@ -91,8 +91,8 @@ func (t *Task) syncOutcome(ctx context.Context, sync *model.ConnectorSync, resul
 	}
 	var schedule *model.ConnectorScheduleOutcome
 	switch {
-	case failure.PlanRequired:
-		// Buying the plan again is the fix, and nothing tells the schedule; it checks back daily.
+	case failure.NotOffered:
+		// The operator offering the kind again is the fix, and nothing tells the schedule; it checks back daily.
 		day := t.now().Add(24 * time.Hour)
 		schedule = &model.ConnectorScheduleOutcome{NextSyncAt: &day, Paused: message, Every: result.SyncEverySeconds,
 			Generation: result.AccountGeneration}

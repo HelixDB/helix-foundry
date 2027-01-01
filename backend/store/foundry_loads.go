@@ -797,9 +797,10 @@ func (s *mysqlDB) SetCurrentFoundryLoad(ctx context.Context, workspaceID, ontolo
 }
 
 // DeleteFoundryLoad marks a ready, partial, failed or delete_failed load
-// deleting, under the ontology's lock, and, with no job live, queues a delete
-// job (deleteJobID) for the oldest load being deleted; a live job's end
-// queues it otherwise. The current load is FoundryLoadIsCurrent; one being
+// deleting, under the ontology's lock, and, with no job live, or one its
+// workspace may not start giving way (queueFoundryDeleteFirst), queues a
+// delete job (deleteJobID) for the oldest load being deleted; a live job's
+// end queues it otherwise. The current load is FoundryLoadIsCurrent; one being
 // written or targeted by the live job FoundryLoadBusy. A load already being
 // deleted is left as it is. ErrNotFound means the ontology is not live or
 // has no such load not yet deleted.
@@ -832,8 +833,8 @@ func (s *mysqlDB) DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID
 		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_loads SET status='deleting' WHERE id=?`, loadID); err != nil {
 			return err
 		}
-		if live != nil {
-			return nil
+		if first, err := tx.queueFoundryDeleteFirst(ctx, o, live, deleteJobID); err != nil || first || live != nil {
+			return err
 		}
 		return tx.queueNextFoundryDelete(ctx, o, deleteJobID)
 	})
@@ -1041,7 +1042,7 @@ func (s *mysqlDB) queueFoundryExtract(ctx context.Context, o *model.FoundryOntol
 	// A removal spends nothing, so only documents to extract wait for budget.
 	if removed == 0 {
 		spent, err := s.SumFoundryGraphJobSpend(ctx, o.WorkspaceID, budget.Since)
-		if err != nil || spent >= budget.CapFor(extract.RequestedByUserID) {
+		if err != nil || budget.CapFor(extract.RequestedByUserID).Left(spent) <= 0 {
 			return false, err
 		}
 	}
@@ -1082,6 +1083,55 @@ WHERE id=? AND NOT EXISTS (SELECT 1 FROM foundry_loads WHERE ontology_id=? AND s
 		ID: jobID, WorkspaceID: o.WorkspaceID, OntologyID: o.ID, VersionID: versionID, LoadID: loadID,
 		Kind: model.FoundryGraphJobDelete, Phase: model.FoundryGraphJobDeleting,
 	})
+}
+
+// queueFoundryDeleteFirst queues the ontology's next delete (jobID) ahead of
+// the work its workspace may not start (Workspaces.Stopped), which would
+// otherwise hold the ontology's one job, and so its deletes, until the
+// workspace works again. first reports whether it did: never while the
+// workspace may start work, with no load being deleted, or while a purge of
+// People enrichment is pending, whose jobs run (foundryGraphJobMayStart).
+//
+// live is the ontology's live job, nil for none. One no attempt runs gives
+// way, and what it was to do is owed again: an extract's documents, a
+// resend's requests, a refresh. A load or a reload a person asked for keeps
+// its place, and the delete follows it: the person may cancel a load
+// (CancelFoundryLoad). The caller holds the ontology's lock.
+func (s *mysqlDB) queueFoundryDeleteFirst(ctx context.Context, o *model.FoundryOntology, live *model.FoundryGraphJob, jobID string) (
+	first bool, err error) {
+	if err := s.db.QueryRowContext(ctx, `SELECT `+s.workspaces.Stopped("o.workspace_id")+`
+  AND EXISTS (SELECT 1 FROM foundry_loads l WHERE l.ontology_id=o.id AND l.status='deleting')
+  AND NOT EXISTS (SELECT 1 FROM foundry_enrichment_purges u WHERE u.ontology_id=o.id AND u.done_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM foundry_load_jobs j WHERE j.ontology_id=o.id AND j.active_key=1
+    AND (j.kind='delete' OR j.status='running' AND j.lease_until >= NOW(6)))
+FROM foundry_ontologies o WHERE o.id=?`, o.ID).Scan(&first); err != nil || !first {
+		return false, err
+	}
+	if live != nil {
+		const why = "a delete went first; this resumes once the workspace works again"
+		switch live.Kind {
+		case model.FoundryGraphJobExtract:
+			if err := s.cancelLiveFoundryGraphJob(ctx, o.ID, why); err != nil {
+				return false, err
+			}
+			if _, err := s.db.ExecContext(ctx, `UPDATE foundry_ontologies SET extract_owed=TRUE WHERE id=?`, o.ID); err != nil {
+				return false, err
+			}
+		case model.FoundryGraphJobResend:
+			// Its requests stay owed (foundry_load_resends).
+			if err := s.cancelLiveFoundryGraphJob(ctx, o.ID, why); err != nil {
+				return false, err
+			}
+		default:
+			switch err := s.clearFoundryLoadWay(ctx, o.ID, true, true); {
+			case errors.Is(err, ErrConflict):
+				return false, nil
+			case err != nil:
+				return false, err
+			}
+		}
+	}
+	return true, s.queueNextFoundryDelete(ctx, o, jobID)
 }
 
 func scanFoundryLoad(scanner rowScanner) (*model.FoundryLoad, error) {

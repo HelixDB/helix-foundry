@@ -32,8 +32,8 @@ type dashboardStore struct {
 	settings   map[string]foundrymodel.FoundryDashboardSettings
 }
 
-func (s *dashboardStore) CreateFoundryDashboard(_ context.Context, d *foundrymodel.FoundryDashboard, max int) error {
-	count := 0
+func (s *dashboardStore) CreateFoundryDashboard(_ context.Context, d *foundrymodel.FoundryDashboard, max foundrymodel.Cap) error {
+	count := int64(0)
 	for _, other := range s.dashboards {
 		if other.WorkspaceID != d.WorkspaceID {
 			continue
@@ -43,7 +43,7 @@ func (s *dashboardStore) CreateFoundryDashboard(_ context.Context, d *foundrymod
 		}
 		count++
 	}
-	if count >= max {
+	if !max.Allows(count + 1) {
 		return foundrymodel.FoundryDashboardRefusal{Reason: foundrymodel.FoundryDashboardLimit, Detail: "too many"}
 	}
 	stored := *d
@@ -118,12 +118,21 @@ func (s *dashboardStore) UpdateFoundryDashboard(_ context.Context, ws, id string
 	return nil
 }
 
-func (s *dashboardStore) SetFoundryDashboardPinned(_ context.Context, ws, id, userID string, expected int64, pinned bool, _ int) error {
+func (s *dashboardStore) SetFoundryDashboardPinned(_ context.Context, ws, id, userID string, expected int64, pinned bool, maxPinned foundrymodel.Cap) error {
 	d, err := s.editable(ws, id, foundrymodel.FoundryDashboardEditor{Manager: true}, expected)
 	if err != nil {
 		return err
 	}
 	if pinned {
+		others := int64(0)
+		for _, other := range s.dashboards {
+			if other.WorkspaceID == ws && other.ID != id && other.PinnedAt != nil {
+				others++
+			}
+		}
+		if !maxPinned.Allows(others + 1) {
+			return foundrymodel.FoundryDashboardRefusal{Reason: foundrymodel.FoundryDashboardLimit, Detail: "too many pinned"}
+		}
 		now := time.Now()
 		d.PinnedAt, d.PinnedByUserID = &now, &userID
 	} else {
@@ -382,6 +391,35 @@ func TestCreateFoundryDashboard(t *testing.T) {
 	}
 	_, err = f.s.CreateFoundryDashboard(asActor(dashboardOwner), &foundryv1.CreateFoundryDashboardRequest{WorkspaceId: "ws-1", Name: "x", ClientToken: "last"})
 	assert.Equal(t, "FOUNDRY_DASHBOARD_LIMIT", reasonOf(err))
+}
+
+// Hosted, a workspace keeps 200 dashboards and pins 20; a self-hosted
+// install's, as many as its people make.
+func TestDashboardLimitsFollowTheHost(t *testing.T) {
+	for _, local := range []bool{false, true} {
+		t.Run(fmt.Sprintf("local=%t", local), func(t *testing.T) {
+			f := newDashboardFixture(t)
+			f.s.deps.Cfg.Host.Local = local
+			for i := range maxDashboards {
+				d := f.create(t, dashboardOwner, "")
+				if i < maxPinnedDashboards {
+					_, err := f.s.PinFoundryDashboard(asActor(dashboardOwner), &foundryv1.PinFoundryDashboardRequest{WorkspaceId: "ws-1", Id: d.GetId(),
+						ExpectedRevision: 1, Pinned: true})
+					require.NoError(t, err)
+				}
+			}
+			_, pinned := f.s.PinFoundryDashboard(asActor(dashboardOwner), &foundryv1.PinFoundryDashboardRequest{WorkspaceId: "ws-1",
+				Id: f.store.order[maxPinnedDashboards], ExpectedRevision: 1, Pinned: true})
+			_, created := f.s.CreateFoundryDashboard(asActor(dashboardOwner), &foundryv1.CreateFoundryDashboardRequest{WorkspaceId: "ws-1", Name: "x", ClientToken: "last"})
+			if local {
+				require.NoError(t, pinned)
+				require.NoError(t, created)
+				return
+			}
+			assert.Equal(t, "FOUNDRY_DASHBOARD_LIMIT", reasonOf(pinned))
+			assert.Equal(t, "FOUNDRY_DASHBOARD_LIMIT", reasonOf(created))
+		})
+	}
 }
 
 func TestEditingDashboards(t *testing.T) {

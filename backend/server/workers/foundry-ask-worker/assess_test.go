@@ -215,6 +215,15 @@ func TestAssessorSkipsPastTheMonthsBudget(t *testing.T) {
 	assert.Empty(t, agent.request.RequestID, "the agent isn't called")
 }
 
+func TestAssessorAssessesWithNoMonthlyCap(t *testing.T) {
+	store, agent := &assessStoreFake{spent: 1_000_000_000_000}, &assessAgentFake{result: assessed}
+	a := newAssessor(t, store, agent)
+	a.cfg.MonthlyUSD = -1
+	a.tick(context.Background())
+	require.Len(t, store.outcomes, 1)
+	assert.Equal(t, model.FoundryWorkflowAssessmentDone, store.outcomes[0].Status)
+}
+
 // A run that made no call to the ontology, queued before such runs went
 // unqueued, is skipped saying so: the agent isn't called and it costs
 // nothing, whatever the month's budget.

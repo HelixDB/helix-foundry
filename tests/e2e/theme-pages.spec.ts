@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import type { PlanKnob } from "../../mock/routes/billing";
 import {
   CONTRACT,
   dataTree,
@@ -438,6 +439,31 @@ test("every main page in both themes", async ({ page }, info) => {
   await shoot("billing-switch");
   await page.keyboard.press("Escape");
 
+  // A trial in its last days, then over: the plan page, what replaces the
+  // pages that start work and Founder's composer, and an action refused.
+  const putPlan = (foundryPlans: Record<string, PlanKnob>) =>
+    mock.configure({ foundryPlans });
+  await putPlan({ ws_acme: { trial: { endsInDays: 2.5 } } });
+  await visit("billing-trial", "/settings/billing");
+  await page.getByRole("button", { name: "Add a card" }).click();
+  await shoot("billing-add-card");
+  await page.keyboard.press("Escape");
+  await putPlan({ ws_acme: { ended: "trial" } });
+  await visit("billing-ended", "/settings/billing");
+  await visit("plan-ended", "/ontology/new");
+  await visit("plan-ended-ask", "/ask/ont_acme_contracts");
+  await page.goto("/data/connections/conn_acme_stripe");
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await shoot("plan-ended-refused");
+  await page.keyboard.press("Escape");
+  // Paid again, for what follows.
+  await mock.configure({ checkoutCardOnFile: true });
+  await postToWfe(page, "/v1/foundry/plan:checkout", {
+    workspaceId: "ws_acme",
+    clientToken: "themes",
+  });
+
   // An ontology split into subgraphs: a version's Subgraphs tab, and its
   // split editor.
   await mock.configure({ subgraphFixture: true });
@@ -559,7 +585,9 @@ test("every main page in both themes", async ({ page }, info) => {
   await shoot("review-staged");
 
   // A new workspace's onboarding, Get started: its two cards and the
-  // sample's link.
+  // sample's link. Off the page first: signed out, its next read would send
+  // it to sign in and back to itself.
+  await page.goto("about:blank");
   await page.context().clearCookies();
   await signInToNewWorkspace(page);
   await settle(page);

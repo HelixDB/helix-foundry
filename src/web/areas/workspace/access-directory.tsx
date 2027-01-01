@@ -66,8 +66,7 @@ export function DirectoryPanel() {
   const sync = useMutation({
     mutationFn: () => api<WorkspaceDirectory>(`${base(id)}:sync`, {}),
     onSuccess: (d) => qc.setQueryData(directoryQuery(id).queryKey, d),
-    onError: (e: Error) =>
-      notify(`Couldn’t start a sync. ${errorText(e)}`, true),
+    onError: (e: Error) => notify(`Couldn’t start a sync. ${errorText(e)}`, e),
   });
   // The portal link is single use and runs out in minutes, so each click
   // asks for one. The tab opens inside the click, before the link comes, so
@@ -90,7 +89,7 @@ export function DirectoryPanel() {
       setAwaiting(true);
     } catch (e) {
       tab?.close();
-      notify(`Couldn’t open the setup guide. ${errorText(e)}`, true);
+      notify(`Couldn’t open the setup guide. ${errorText(e)}`, e);
     } finally {
       setOpening(false);
     }

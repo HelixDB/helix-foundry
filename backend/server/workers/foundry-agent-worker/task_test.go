@@ -236,7 +236,7 @@ func TestClaimKeepsAutomationsApart(t *testing.T) {
 	task.automations.MonthlyUSD, task.automations.MaxRunning = 7, 1
 	claim := task.claim()
 	require.Equal(t, task.cfg.MonthlyMicros(), claim.Limits.CapMicros)
-	require.Equal(t, int64(7_000_000), claim.Automations.CapMicros, "automations' turns spend a budget of their own")
+	require.EqualValues(t, 7_000_000, claim.Automations.CapMicros, "automations' turns spend a budget of their own")
 	require.Equal(t, 1, claim.Automations.Running)
 	require.Equal(t, claim.Limits.Since, claim.Automations.Since)
 }

@@ -300,7 +300,7 @@ func TestFoundryReviewResolutionCounts(t *testing.T) {
 	f := newFoundryFixture(t, "DCOUNT")
 	load := f.load(t, "DCOUNT")
 	doc := f.uploaded(t, "DCOUNT")
-	job, err := f.db.ClaimFoundryGraphJob(ctx, "counts", time.Minute)
+	job, err := f.db.ClaimFoundryGraphJob(ctx, "counts", time.Minute, 100)
 	require.NoError(t, err)
 	require.NotNil(t, job)
 	counts := model.FoundryExtractionCounts{Sections: 1, Attributes: 2, AttributeReviews: 3, PropConflicts: 4, Created: 5, IdentifiersUnverified: 6, AttributesOverEntries: 7, ResolvedUser: 8, ResolvedAdjudicated: 9, ResolvedIdentifier: 10, ResolvedName: 11, ResolvedAlias: 12, ResolvedCreated: 13}

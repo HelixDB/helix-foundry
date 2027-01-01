@@ -257,9 +257,9 @@ service FoundryService {
   }
 
   // StartFoundryDeepRead queues a scanned PDF's deep read, which owners and
-  // admins ask for, within the month's deep read budget. Once it reads, the
-  // document reads as its text, as a born-digital PDF does, and the loads
-  // that hold it read it again.
+  // admins ask for, within the month's deep read budget where there is one.
+  // Once it reads, the document reads as its text, as a born-digital PDF
+  // does, and the loads that hold it read it again.
   rpc StartFoundryDeepRead(StartFoundryDeepReadRequest) returns (FoundryDocumentResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/documents/{id}:deep-read"
@@ -2881,10 +2881,13 @@ message ListFoundryDocumentsRequest {
   // Only this set's documents, uploads or a connector's, when set.
   string set_id = 4;
   // Only these documents, uploads or a connector's, deleted or not, in this
-  // order, on one page: at most 100, with no set_id or page_token
+  // order, on one page: at most 100, with no set_id, page_token or page_size
   // (INVALID_ARGUMENT otherwise). An id the workspace has no document for
   // is left out.
   repeated string ids = 5;
+  // Documents a page: 50 when unset, at most 200 (INVALID_ARGUMENT
+  // otherwise).
+  int32 page_size = 6;
 }
 message ListFoundryDocumentsResponse {
   repeated FoundryDocument documents = 1;
@@ -2980,6 +2983,9 @@ message ListFoundryOntologyDocumentsRequest {
   // extracted, review (extracted, with reviews), duplicate, failed or
   // out_of_scope; empty for all.
   string status = 4;
+  // Documents a page: 50 when unset, at most 200 (INVALID_ARGUMENT
+  // otherwise).
+  int32 page_size = 5;
 }
 
 // GetFoundryOntologyDocumentRequest reads any document of the workspace with
@@ -3163,7 +3169,8 @@ message SetCurrentFoundryLoadRequest {
 
 // AskFoundryQuestionRequest queues a question of a ready or partial load
 // (FAILED_PRECONDITION otherwise, or when the workspace has spent this
-// month's questions budget; RESOURCE_EXHAUSTED past its questions an hour).
+// month's questions budget; RESOURCE_EXHAUSTED past its questions an hour:
+// where it has those limits, FoundryQuestionBudget).
 // The same client_token returns the question it queued.
 message AskFoundryQuestionRequest {
   string workspace_id = 1;
@@ -3222,7 +3229,7 @@ message ListFoundryQuestionsRequest {
 message ListFoundryQuestionsResponse {
   repeated FoundryQuestion questions = 1;
   string next_page_token = 2;
-  // The workspace's questions budget this month.
+  // What bounds the workspace's questions now.
   FoundryQuestionBudget budget = 3;
 }
 

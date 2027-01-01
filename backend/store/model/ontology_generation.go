@@ -95,8 +95,7 @@ const (
 	OntologyDraftLane OntologyGenerationLane = iota
 	// OntologyRevisionLane is revisions (Input.Revise).
 	OntologyRevisionLane
-	// OntologyAnyLane is drafts and revisions together, the one due longest
-	// first.
+	// OntologyAnyLane is drafts and revisions together.
 	OntologyAnyLane
 )
 

@@ -41,7 +41,7 @@ export const dashboardQueries = {
       (await api<FoundryDashboardSettingsResponse>(settingsAt(ws))).settings ||
       {},
   }),
-  // Every dashboard the caller sees (at most 200), pinned first, without specs.
+  // Every dashboard the caller sees, pinned first, without specs.
   list: (ws: string) => ({
     queryKey: [ws, "dashboards"],
     queryFn: () => api<ListDashboardsResponse>(at(ws)),

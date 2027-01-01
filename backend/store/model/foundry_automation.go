@@ -394,7 +394,7 @@ const (
 // FoundryAutomationLimits are a workspace's limits on automations' runs.
 type FoundryAutomationLimits struct {
 	// RunsPerDay is how many runs its automations start in any 24 hours.
-	RunsPerDay int
+	RunsPerDay Cap
 }
 
 // FoundryAutomationRunEnd ends a claimed run: succeeded, or failed with why
@@ -503,8 +503,8 @@ type FoundryAutomationNotice struct {
 type FoundryAutomationUntrackedReason string
 
 const (
-	// FoundryAutomationWorkflowsFull: the ontology holds FoundryWorkflowsMax
-	// workflows, so Foundry couldn't make the automation's.
+	// FoundryAutomationWorkflowsFull: the ontology holds as many workflows as
+	// it may, so Foundry couldn't make the automation's.
 	FoundryAutomationWorkflowsFull FoundryAutomationUntrackedReason = "workflows_full"
 )
 
@@ -547,8 +547,10 @@ type FoundryAutomationRunOntology struct {
 
 // FoundryAutomationWorkflowStart starts the workflow run that records an
 // automation run's use of an ontology. Input is its request: what fired the
-// run and its steps, in words.
+// run and its steps, in words. MaxWorkflows is how many workflows the
+// ontology may hold.
 type FoundryAutomationWorkflowStart struct {
 	WorkspaceID, AutomationRunID, OntologyID string
 	Input                                    string
+	MaxWorkflows                             Cap
 }

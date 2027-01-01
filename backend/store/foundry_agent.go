@@ -119,8 +119,8 @@ func (s *mysqlDB) CreateFoundryAgentTurn(ctx context.Context, t *model.FoundryAg
 		return fmt.Errorf("foundry agent turn %s isn't of its new thread", t.ID)
 	case t.LeavesHelper && thread != nil:
 		return fmt.Errorf("foundry agent turn %s: only an existing thread leaves its helper", t.ID)
-	case limits.PerHour < 1 || limits.CapMicros <= 0:
-		return fmt.Errorf("foundry agent limits must be positive")
+	case limits.PerHour == 0:
+		return fmt.Errorf("foundry agent turn %s: messages an hour must be set", t.ID)
 	}
 	if _, err := model.ParseFoundryAgentSurface(t.Surface.String()); err != nil {
 		return fmt.Errorf("foundry agent turn %s: %w", t.ID, err)
@@ -217,8 +217,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 				return err
 			}
 		}
-		var lastHour int
-		var settled int64
+		var lastHour, settled int64
 		since := limits.Since.UTC()
 		if err := tx.db.QueryRowContext(ctx, `SELECT
   (SELECT COUNT(*) FROM foundry_agent_turns WHERE workspace_id=? AND user_id=? AND principal_kind=? AND kind IN ('message', 'answers')
@@ -228,10 +227,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 			return err
 		}
 		switch {
-		case lastHour >= limits.PerHour:
+		case !limits.PerHour.Allows(lastHour + 1):
 			return model.FoundryAgentRefusal{Reason: model.FoundryAgentPerHour,
 				Detail: fmt.Sprintf("you have sent %d messages in the last hour; try again later", lastHour)}
-		case maxMicros > 0 && settled+maxMicros > limits.CapMicros:
+		case maxMicros > 0 && !limits.CapMicros.Allows(settled+maxMicros):
 			return model.FoundryAgentRefusal{Reason: model.FoundryAgentBudget,
 				Detail: fmt.Sprintf("the workspace has spent this month's $%.2f of Founder", float64(limits.CapMicros)/1e6)}
 		}
@@ -541,12 +540,14 @@ FROM foundry_agent_threads WHERE id=? AND workspace_id=? AND deleted_at IS NULL`
 
 // FoundryAgentThreadToTitle returns the workspace's live chat whose first
 // turn is turnID, for its title (TitleFoundryAgentThread); ErrNotFound for a
-// turn that isn't one's first.
+// turn that isn't one's first, and in a workspace that may start no work
+// (Workspaces.Stopped), whose chats keep the title they have.
 func (s *mysqlDB) FoundryAgentThreadToTitle(ctx context.Context, workspaceID, turnID string) (*model.FoundryAgentThread, error) {
 	return scanFoundryAgentThread(s.db.QueryRowContext(ctx, "SELECT "+foundryAgentThreadColumns+`
 FROM foundry_agent_threads
 WHERE id=(SELECT t.thread_id FROM foundry_agent_turns t WHERE t.id=?) AND workspace_id=? AND kind='chat' AND deleted_at IS NULL
-  AND ?=(SELECT u.id FROM foundry_agent_turns u WHERE u.thread_id=foundry_agent_threads.id ORDER BY u.created_at, u.id LIMIT 1)`,
+  AND ?=(SELECT u.id FROM foundry_agent_turns u WHERE u.thread_id=foundry_agent_threads.id ORDER BY u.created_at, u.id LIMIT 1)
+  AND NOT `+s.workspaces.Stopped("foundry_agent_threads.workspace_id"),
 		turnID, workspaceID, turnID))
 }
 

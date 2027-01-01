@@ -42,9 +42,7 @@ local:
   # it is AWS S3 itself, as a team install's is.
 
 # No plan is sold, so every workspace is on the first plan: here the only
-# one, with every connector kind but clay (a Clay table sends through the
-# hosted API sources door, which an install hasn't) and Max's sync rules.
-# Change its sync to sync less often; it must keep every other kind and stay
+# one, with Max's sync rules. Change its sync to sync less often; it must stay
 # unsold.
 billing:
   autumn:
@@ -52,7 +50,6 @@ billing:
       plans:
         - code: local
           display_name: Local
-          kinds: [stripe, workos, posthog, github, linear, calcom, granola, slack, notion, google, databuddy, attio, events, postgres, mysql, s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, salesforce, atlassian, microsoft365, powerbi, hubspot, convex, shopify, klaviyo, meta_ads, google_ads, microsoft_ads, amazon_seller, paypal, mollie, triple_whale, sevdesk, dealhub, apollo, rest, ebay, sharepoint_server]
           sync: { every: 15m, shortest: 15m, capture: [full, cursor, events, log], reconcile_every: 24h, refresh_every: 15m }
 
 backend:
@@ -63,6 +60,11 @@ backend:
 aws:
   region: us-east-1
 
+# An install has no usage limits: no count and no spend of an hour, a day or a
+# month is capped (defaults() in this package's config.go), as the machine and
+# the model key are the owner's. An owner who wants a month's ceiling on their
+# key sets a monthly_usd (local/.env's five), which one run never passes
+# (ownersCaps, there). What is capped below protects one run, or the machine.
 foundry:
   # Owners choose a model provider of these kinds in Settings > AI models,
   # Ollama first. Until one does, model work runs on the install's default:
@@ -73,14 +75,12 @@ foundry:
   # Studio); "none", none, and model work waits. A model server
   # on this machine or its network (host.docker.internal) may be called over
   # http, and a local model on a CPU is slow: a call gets half an hour and a
-  # probe a quarter of an hour to pass. The key and the spend are the
-  # owner's own, so a workspace may save and test 120 settings an hour
-  # (hosted, 10).
+  # probe a quarter of an hour to pass.
   ai:
     kinds: [ollama, anthropic, openai, azure_openai, openai_compatible, bedrock, cohere]
     allow_private_hosts: true
     call_timeout: "30m"
-    probe: { timeout: "15m", lease: "20m", per_hour: 120 }
+    probe: { timeout: "15m", lease: "20m" }
   connectors:
     current_key_id: "local"
     # Connectors reach databases on this machine and its network.
@@ -88,8 +88,9 @@ foundry:
   # Three syncs at once, as many of one workspace: an install is one
   # workspace, and its connections need not wait for each other. A table
   # holds as much as a snapshot can (4 GiB unpacked, the ceiling), and rows
-  # up to that size. local/compose.yaml passes each of these, and the caps
-  # below, from local/.env (local/.env.example), with the same defaults.
+  # up to that size; a sync reads up to 4 GiB of one file and 100 GiB of a
+  # connector's. local/compose.yaml passes most of these, and the caps
+  # below, from local/.env (local/.env.example).
   sync:
     http: { listen: "127.0.0.1:8097" }
     data_bucket: "foundry-data"
@@ -101,6 +102,15 @@ foundry:
     max_running_per_workspace: 3
     max_rows_per_table: 100000000
     max_table_bytes: 4294967296
+    max_source_bytes: 4294967296
+    max_connector_bytes: 107374182400
+  # A PDF may be 1,000 pages long, and a deep read of that many pages' images
+  # gets two hours. A document's text stays at 1 MiB (max_bytes): a load
+  # writes a document in one piece, and the agent refuses one of 2 MiB for
+  # its sections alone (too_large).
+  documents:
+    worker: { max_pages: 1000 }
+    deep_read: { timeout: "2h" }
   # Drafts come from the ontology agent. A first draft runs 10-20 minutes on
   # a hosted model and may take 40 on a model server on this machine; the
   # attempt timeout leaves five minutes above its wall-time cap. A draft may
@@ -109,54 +119,56 @@ foundry:
   ontology:
     http: { listen: "127.0.0.1:8098" }
     timeout: "45m"
-    # Two drafts at once, sharing the unpacked tables of the drafts' cache
+    # Two drafts at once, both of them of one workspace if need be, sharing the unpacked tables of the drafts' cache
     # (an attempt's files stay until it ends). Each draft holds one of the
     # agent's turns (--max-concurrent-turns in local/compose.yaml), which
     # must leave one for each load at once (graph.concurrency) and two more,
     # for a revision and an enrichment measure. A revision runs beside the
     # drafts, so an edit never waits behind them.
     concurrency: 2
+    max_running_per_workspace: 2
     revision_lane: true
     agent:
       max_work_bytes: 107374182400
       cache_keep_bytes: 4294967296
       limits:
-        max_usd: 10
-        max_steps: 200
+        max_usd: 30
+        max_steps: 400
         max_wall_secs: 2400
-  # Three loads at once, each of another ontology, each reading 12 documents
+  # Three loads at once, each of another ontology, all of them of one
+  # workspace if need be, each reading 12 documents
   # at once and unpacking up to 100 GiB of tables into the work volume, in
   # files the loads share. What no load uses stays, for the next, up to
   # 4 GiB: every sync replaces its tables' snapshots, so the old ones go,
   # and the volume, on the disk MySQL, SeaweedFS and HelixDB use too, never
-  # fills with them. The spend caps are on the owner's own model keys.
+  # fills with them.
   graph:
     http: { listen: "127.0.0.1:8099" }
     # Loads at once share one HelixDB, which writes one at a time, so an
     # attempt may run six hours, not the cloud's two, before it is retried.
     timeout: "6h"
     concurrency: 3
+    max_running_per_workspace: 3
     documents_in_flight: 12
     agent:
       max_work_bytes: 107374182400
       cache_keep_bytes: 4294967296
-    max_job_usd: 20
-    monthly_usd: 100
+    max_job_usd: 100
   read:
     grpc: { listen: "127.0.0.1:50068" }
     http: { listen: "127.0.0.1:8100" }
   ask:
     # foundry-read already listens on 8100 in this process.
     http: { listen: "127.0.0.1:8101" }
-    # The hosted caps, $0.50 and 20 steps, and the most time the agent gives
-    # a question, under the five minutes its prompt cache lives, for a model
-    # server on this machine.
-    max_usd: 0.5
-    max_steps: 20
+    # $2 and 40 steps, and the most time the agent gives a question, under
+    # the five minutes its prompt cache lives, for a model server on this
+    # machine.
+    max_usd: 2
+    max_steps: 40
     max_wall_secs: 299
     # The reads one question makes before it must answer with what it has:
     # an agent that keeps reading a large load runs out of time instead.
-    max_reads: 12
+    max_reads: 24
     # Each read of a question, and each other read of a load (foundry-read:
     # the MCP's read_graph, dashboards, the site): 150 s and 1,000,000
     # matches, so a read over one type of a 500,000-entity load answers
@@ -167,31 +179,30 @@ foundry:
     read_scan_entities: 1000000
     helix_timeout_secs: 150
     lease: "5m"
-    monthly_usd: 30
-    max_running: 2
-    per_hour: 30
-    grantee_monthly_usd: 10
-    grantee_per_hour: 10
+    # As many of one workspace as the worker answers at once.
+    max_running: 4
   # The Assistant: Foundry's own agent, which the owner talks to in the site
   # and which prepares actions they run with a click. Its turns run on the
-  # install's model provider (the ask model) under these caps, apart from
-  # questions'.
+  # install's model provider (the ask model) under these caps, a turn's.
   agent:
     enabled: true
     http: { listen: "127.0.0.1:8102" }
-    max_usd: 0.5
-    max_steps: 20
-    max_wall_secs: 240
-    monthly_usd: 30
+    max_usd: 2
+    max_steps: 40
+    max_wall_secs: 600
   # Automations: the owner's graphs of steps the install runs as them when a
   # schedule fires or a sync, load, upload or draft ends. Their Assistant
-  # steps run as the Assistant's turns, under a monthly budget of their own.
+  # steps run as the Assistant's turns, each step under a cap of its own.
   # An install sends no email, so a notify step is recorded as skipped.
   automations:
     enabled: true
     http: { listen: "127.0.0.1:8103" }
-    monthly_usd: 20
-    max_usd: 0.5
+    max_running: 4
+    max_usd: 2
+  # Suggestions for the review cards the rules leave undecided: up to 2,000
+  # of a load.
+  reviews:
+    advise: { max_per_load: 2000 }
   # Helix Foundry for Slack, through Helix's relay: idle until the owner
   # links the install to Helix in Connectors › Slack. Its bot answers as the
   # owner: their own Slack account in full, and the Slack users they allow

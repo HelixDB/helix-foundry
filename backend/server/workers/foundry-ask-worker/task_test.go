@@ -121,7 +121,7 @@ func startAgent(t *testing.T, agent *fakeAgent) *engine.Client {
 type onPro struct{}
 
 func (onPro) Status(context.Context, string) (foundryplan.Status, error) {
-	return foundryplan.Status{Plan: &foundryplan.Plan{Code: "pro", AutumnPlanID: "foundry-pro", Rank: 1}}, nil
+	return foundryplan.Status{Plan: &foundryplan.Plan{Code: "pro", AutumnPlanID: "foundry-pro", Rank: 1}, State: foundryplan.Paid{}}, nil
 }
 
 type memStore struct {
@@ -552,7 +552,7 @@ func (s *memStore) SyncedRevision(context.Context, string) (uint64, error) {
 func (s *memStore) ClaimFoundryQuestion(_ context.Context, workerID string, claim model.FoundryQuestionClaim) (*model.FoundryQuestion, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if workerID != "w1" || claim.Limits.CapMicros != 30_000_000 || claim.Limits.Running != 2 || claim.Defer <= 0 {
+	if workerID != "w1" || claim.Limits.CapMicros != 30_000_000 || claim.Limits.Running != 4 || claim.Defer <= 0 {
 		return nil, fmt.Errorf("unexpected claim %+v", claim)
 	}
 	if len(s.claims) == 0 {

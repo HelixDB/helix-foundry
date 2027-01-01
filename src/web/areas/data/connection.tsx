@@ -66,7 +66,6 @@ import { readersText } from "../documents/model";
 import { useOntologyNames } from "../documents/sets";
 import { mapsTablesText } from "../ontology/model";
 import { Callout } from "../ontology/parts";
-import { ProGate } from "../workspace/pro-gate";
 import { ConnectionForm } from "./connection-form";
 import { EventSourcePage } from "./event-source-page";
 import { GatewaySetup, GatewaySourceForm } from "./gateway-source";
@@ -120,6 +119,7 @@ import { SlackNotices, SlackStatusLine } from "./slack-status";
 import { SyncDetailDialog } from "./sync-detail";
 import { useTableMappings } from "./mapped-tables";
 import { useAccessCheck } from "../workspace/access-guard";
+import { usePlanEnded } from "../workspace/plan-ended";
 import {
   AccountNotices,
   SignInAgainButton,
@@ -908,7 +908,8 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     syncs = useQuery(connectorSyncsQuery(id, connectorId)),
     kinds = useQuery(connectorKindsQuery(id)),
     sets = useQuery(documentSetQueries.list(id)),
-    ontologyName = useOntologyNames();
+    ontologyName = useOntologyNames(),
+    planEnded = usePlanEnded();
   const last = connector.data?.connector.lastSync;
   const polled = useQuery({
     ...connectorSyncQuery(id, last?.id || ""),
@@ -1002,7 +1003,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     ontologyName,
   );
   useEffect(() => {
-    if (signIn.error) notify(errorText(signIn.error), true);
+    if (signIn.error) notify(errorText(signIn.error), signIn.error);
   }, [signIn.error]);
   // Leaves the page before the deleted connection is refetched as missing.
   const remove = async () => {
@@ -1022,7 +1023,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       notify("Connection deleted");
     } catch (e) {
       setDeleting("confirm");
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     }
   };
   if (connector.isPending)
@@ -1081,9 +1082,6 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     tables = c.tables || [],
     own = (sets.data || []).filter((s) => s.connector?.connectorId === c.id),
     kind = kinds.data?.kinds?.find((k) => k.kind === c.kind),
-    // A Pro connection on a workspace that left Pro: the WFE refuses its
-    // syncs until it upgrades again.
-    gated = kind?.available === false,
     installUrl = kind?.github?.installUrl,
     // Installing Helix Foundry's GitHub App from here comes back here.
     install = {
@@ -1104,13 +1102,12 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     installShown =
       installAfterSync && needsGitHubInstall(arrival.discoveryProblem),
     // Paused, editing the connection is the fix, unless another is: signing
-    // in again, adding Helix's Slack app again (its notices say how), a
-    // plan's gate or GitHub's install step.
+    // in again, adding Helix's Slack app again (its notices say how) or
+    // GitHub's install step.
     fixByEdit =
       !!paused &&
       !broken &&
       !pushed &&
-      !gated &&
       !installAfterSync &&
       isKnownKind(c.kind);
   const cdc = cdcLine(c);
@@ -1141,7 +1138,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             <>
               {/* Stopped until someone fixes it, its fix takes Sync now's
                   place: signing in again, or editing the connection with
-                  its key field focused. A plan's gate has its own way. */}
+                  its key field focused. */}
               {!pushed &&
                 (broken ? (
                   <SignInAgainButton connector={c} size="md" />
@@ -1157,7 +1154,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   <Button
                     icon={RefreshCw}
                     pending={action.pending}
-                    disabled={live || gated}
+                    disabled={live}
                     // A gateway pushes on its own schedule: this syncs
                     // what it has sent, and never asks it for more.
                     title={
@@ -1167,7 +1164,12 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     }
                     onClick={() => void syncNow()}
                   >
-                    {live ? "Syncing…" : "Sync now"}
+                    {!live
+                      ? "Sync now"
+                      : planEnded &&
+                          current?.status === "CONNECTOR_SYNC_STATUS_QUEUED"
+                        ? "Waiting"
+                        : "Syncing…"}
                   </Button>
                 ))}
               <DropdownMenu
@@ -1247,12 +1249,6 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       <SlackNotices connector={c} current={current} setup={kind?.slack} />
       {/* Its Helix Gateway pushes with the connection's send tokens. */}
       {isGatewaySource(c.kind) && <GatewaySetup source={c} />}
-      {gated && (
-        <ProGate
-          feature={`${connectorLabel(c.kind)} connections`}
-          className="dc-pro-gate"
-        />
-      )}
       {installAfterSync && !installShown && (
         <GitHubInstallStep
           problem={current!.error!}
@@ -1283,7 +1279,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
               text={<span className="dc-error-text">{current.error}</span>}
             >
               <span className="dc-callout-actions">
-                {manage && !pushed && !gated && (
+                {manage && !pushed && (
                   <Button
                     size="sm"
                     icon={RefreshCw}
@@ -1449,7 +1445,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         <Section
           title="Documents"
           id="dc-documents"
-          description="What its syncs write as documents, a set each, newest first at the source. A generation reads them as it reads any set, and extracting them draws on the month’s budget."
+          description={`What its syncs write as documents, a set each, newest first at the source. A generation reads them as it reads any set, and extracting them ${SELF_HOSTED ? "runs on your AI model" : "draws on the month’s budget"}.`}
         >
           <ul className="dt-sets" aria-label="Document sets">
             {own.map((s) => {

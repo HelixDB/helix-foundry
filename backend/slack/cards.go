@@ -196,6 +196,9 @@ const stepsInFoundry = "Its steps show only in Foundry, so it runs there: review
 // doesn't run from Slack, where its steps can't show.
 const stepsUnshown = "Its steps show only in Foundry, so it can’t run from Slack: ask Founder for it in Foundry, as yourself."
 
+// readsDocuments is what a load's card says it costs.
+const readsDocuments = "Reading its documents uses the workspace’s AI model."
+
 // sourceModes are how a generation reads an API source.
 var sourceModes = map[string]string{"structured": "as rows", "extraction": "as documents"}
 
@@ -295,12 +298,12 @@ var cardViews = map[string]func(json.RawMessage) (cardView, error){
 			return cardView{title: "Stage " + vN(d.Version) + " of " + quoted(d.Ontology), run: "Stage",
 				facts: []fact{{"Ontology", nameOf(d.Ontology)}, {"Version", vN(d.Version)}},
 				does:  "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The current load keeps serving until this one is made current.",
-				cost:  "Reading its documents spends the workspace’s load budget."}
+				cost:  readsDocuments}
 		}
 		return cardView{title: "Load " + vN(d.Version) + " of " + quoted(d.Ontology), run: "Load",
 			facts: []fact{{"Ontology", nameOf(d.Ontology)}, {"Version", vN(d.Version)}},
 			does:  "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The newest load that finishes ready becomes current.",
-			cost:  "Reading its documents spends the workspace’s load budget."}
+			cost:  readsDocuments}
 	}),
 	"set_current_load": view(func(d agent.SetCurrentLoadDisplay) cardView {
 		load, current := "a load", "None yet"
@@ -455,7 +458,7 @@ var cardViews = map[string]func(json.RawMessage) (cardView, error){
 		return cardView{title: "Set up the agent “" + d.Name + "”", run: "Create and turn on",
 			facts:   []fact{{"Name", "“" + d.Name + "” (as Founder wrote it)"}},
 			does:    "Saves this agent and turns it on, and the click that runs it approves its steps. You can pause or change it on its page.",
-			cost:    "Its Founder steps spend the workspace’s agents budget.",
+			cost:    "Its Founder steps use the workspace’s AI model.",
 			caution: stepsInFoundry, inFoundry: true}
 	}),
 	"update_workflow": view(func(d agent.UpdateAutomationDisplay) cardView {
@@ -494,14 +497,14 @@ var cardViews = map[string]func(json.RawMessage) (cardView, error){
 		to := runtimeOf(d.Runtime)
 		out := cardView{title: "Run new Founder threads on " + to.on, run: "Switch",
 			facts: []fact{{"Now", runtimeOf(d.Current).title}, {"From then on", to.title}},
-			does:  "New threads run on the workspace’s AI model and count toward its Founder budget. Threads already started keep where they run."}
+			does:  "New threads run on the workspace’s AI model. Threads already started keep where they run."}
 		if d.Runtime != "api" {
 			helper := "Not running"
 			if d.Online {
 				helper = "Running"
 			}
 			out.facts = append(out.facts, fact{"Helper", helper})
-			out.does = "New threads run on " + to.cli + " through the helper on your computer, billed to the account it’s signed in to instead of the workspace’s Founder budget. Threads already started keep where they run."
+			out.does = "New threads run on " + to.cli + " through the helper on your computer, billed to the account it’s signed in to, not to the workspace’s AI model. Threads already started keep where they run."
 			if !d.Online {
 				out.caution = "No helper running " + to.cli + " is online: start it on your computer before you send."
 			}

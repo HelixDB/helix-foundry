@@ -49,7 +49,8 @@ func (f automationWorkflowFixture) claim(t *testing.T, n int) *model.FoundryAuto
 // use starts the workflow run recording run's use of ontology.
 func (f automationWorkflowFixture) use(run *model.FoundryAutomationRun, ontology *model.FoundryOntology) (*model.FoundryWorkflowRun, error) {
 	return f.db.StartFoundryAutomationWorkflowRun(context.Background(), model.FoundryAutomationWorkflowStart{WorkspaceID: f.workspaceID,
-		AutomationRunID: run.ID, OntologyID: ontology.ID, Input: "Run by hand. The agent \"Automation 1\" ran these steps, in order:"})
+		AutomationRunID: run.ID, OntologyID: ontology.ID, Input: "Run by hand. The agent \"Automation 1\" ran these steps, in order:",
+		MaxWorkflows: model.FoundryWorkflowsMax})
 }
 
 func TestFoundryAutomationWorkflowRuns(t *testing.T) {
@@ -59,7 +60,7 @@ func TestFoundryAutomationWorkflowRuns(t *testing.T) {
 	// A person's workflow whatever its client token: it never stands in the
 	// automation's way.
 	require.NoError(t, f.db.CreateFoundryWorkflow(ctx, &model.FoundryWorkflow{ID: id26("FW-SQUAT"), WorkspaceID: f.workspaceID, OntologyID: f.sales.ID,
-		Name: "Squat", ClientToken: "automation:" + f.automation.ID, CreatedByUserID: automationOther}))
+		Name: "Squat", ClientToken: "automation:" + f.automation.ID, CreatedByUserID: automationOther}, model.FoundryWorkflowsMax))
 
 	_, err := f.db.GetFoundryAutomationWorkflowRun(ctx, first.ID, f.sales.ID)
 	require.ErrorIs(t, err, store.ErrNotFound, "no use yet")
@@ -137,19 +138,19 @@ func TestFoundryAutomationWorkflowRuns(t *testing.T) {
 
 	t.Run("a run that isn't live, or an ontology that isn't the workspace's, starts none", func(t *testing.T) {
 		_, err := f.db.StartFoundryAutomationWorkflowRun(ctx, model.FoundryAutomationWorkflowStart{WorkspaceID: f.workspaceID,
-			AutomationRunID: f.runID(99), OntologyID: f.sales.ID, Input: "x"})
+			AutomationRunID: f.runID(99), OntologyID: f.sales.ID, Input: "x", MaxWorkflows: 1})
 		assert.ErrorIs(t, err, store.ErrNotFound)
 		_, err = f.db.StartFoundryAutomationWorkflowRun(ctx, model.FoundryAutomationWorkflowStart{WorkspaceID: id26("UWS-OTHER"),
-			AutomationRunID: second.ID, OntologyID: f.sales.ID, Input: "x"})
+			AutomationRunID: second.ID, OntologyID: f.sales.ID, Input: "x", MaxWorkflows: 1})
 		assert.ErrorIs(t, err, store.ErrNotFound)
 		_, err = f.db.StartFoundryAutomationWorkflowRun(ctx, model.FoundryAutomationWorkflowStart{WorkspaceID: f.workspaceID,
-			AutomationRunID: second.ID, OntologyID: id26("FO-NONE"), Input: "x"})
+			AutomationRunID: second.ID, OntologyID: id26("FO-NONE"), Input: "x", MaxWorkflows: 1})
 		assert.ErrorIs(t, err, store.ErrNotFound)
 		_, err = f.db.StartFoundryAutomationWorkflowRun(ctx, model.FoundryAutomationWorkflowStart{WorkspaceID: f.workspaceID,
-			AutomationRunID: second.ID, OntologyID: f.sales.ID, Input: " "})
+			AutomationRunID: second.ID, OntologyID: f.sales.ID, Input: " ", MaxWorkflows: 1})
 		assert.Error(t, err, "a run's request isn't blank")
 		_, err = f.db.StartFoundryAutomationWorkflowRun(ctx, model.FoundryAutomationWorkflowStart{WorkspaceID: f.workspaceID,
-			AutomationRunID: second.ID, OntologyID: f.sales.ID, Input: strings.Repeat("x", model.FoundryWorkflowInputMaxBytes+1)})
+			AutomationRunID: second.ID, OntologyID: f.sales.ID, Input: strings.Repeat("x", model.FoundryWorkflowInputMaxBytes+1), MaxWorkflows: 1})
 		assert.Error(t, err, "nor too long")
 	})
 
@@ -207,12 +208,12 @@ func TestFoundryAutomationWorkflowsFull(t *testing.T) {
 	f := newAutomationWorkflowFixture(t, "AWF")
 	for i := range model.FoundryWorkflowsMax {
 		require.NoError(t, f.db.CreateFoundryWorkflow(ctx, &model.FoundryWorkflow{ID: id26(fmt.Sprintf("FWFULL%03d", i)), WorkspaceID: f.workspaceID,
-			OntologyID: f.sales.ID, Name: "w", ClientToken: fmt.Sprintf("full-%d", i), CreatedByUserID: automationOther}))
+			OntologyID: f.sales.ID, Name: "w", ClientToken: fmt.Sprintf("full-%d", i), CreatedByUserID: automationOther}, model.FoundryWorkflowsMax))
 	}
 	run := f.claim(t, 1)
 	_, err := f.use(run, f.sales)
 	require.ErrorIs(t, err, store.ErrLimitExceeded)
-	_, err = f.db.EnsureFoundryAutomationWorkflow(ctx, f.workspaceID, f.automation.ID, f.sales.ID)
+	_, err = f.db.EnsureFoundryAutomationWorkflow(ctx, f.workspaceID, f.automation.ID, f.sales.ID, model.FoundryWorkflowsMax)
 	require.ErrorIs(t, err, store.ErrLimitExceeded)
 	tracked, err := f.use(run, f.contracts)
 	require.NoError(t, err)
@@ -234,9 +235,9 @@ func TestFoundryAutomationWorkflowsFull(t *testing.T) {
 
 	// Room again, the next use makes it and clears why.
 	require.NoError(t, f.db.DeleteFoundryWorkflow(ctx, f.sales.ID, id26("FWFULL000")))
-	w, err := f.db.EnsureFoundryAutomationWorkflow(ctx, f.workspaceID, f.automation.ID, f.sales.ID)
+	w, err := f.db.EnsureFoundryAutomationWorkflow(ctx, f.workspaceID, f.automation.ID, f.sales.ID, model.FoundryWorkflowsMax)
 	require.NoError(t, err)
-	same, err := f.db.EnsureFoundryAutomationWorkflow(ctx, f.workspaceID, f.automation.ID, f.sales.ID)
+	same, err := f.db.EnsureFoundryAutomationWorkflow(ctx, f.workspaceID, f.automation.ID, f.sales.ID, model.FoundryWorkflowsMax)
 	require.NoError(t, err)
 	assert.Equal(t, w.ID, same.ID, "one workflow an ontology")
 	all, err = f.db.ListFoundryAutomationOntologies(ctx, f.workspaceID, []string{f.automation.ID})
@@ -246,7 +247,13 @@ func TestFoundryAutomationWorkflowsFull(t *testing.T) {
 		assert.True(t, ok, o.OntologyName)
 	}
 
-	_, err = f.db.EnsureFoundryAutomationWorkflow(ctx, f.workspaceID, f.id(9), f.sales.ID)
+	// Full again hosted, an install holds any number.
+	other := &model.FoundryWorkflow{ID: id26("FWFULL-ONE"), WorkspaceID: f.workspaceID, OntologyID: f.sales.ID, Name: "w", ClientToken: "one-more",
+		CreatedByUserID: automationOther}
+	require.ErrorIs(t, f.db.CreateFoundryWorkflow(ctx, other, model.FoundryWorkflowsMax), store.ErrLimitExceeded)
+	require.NoError(t, f.db.CreateFoundryWorkflow(ctx, other, model.NoCap))
+
+	_, err = f.db.EnsureFoundryAutomationWorkflow(ctx, f.workspaceID, f.id(9), f.sales.ID, model.FoundryWorkflowsMax)
 	assert.ErrorIs(t, err, store.ErrNotFound, "no such automation")
 	require.NoError(t, f.db.DeleteFoundryAutomation(ctx, f.workspaceID, f.automation.ID, model.FoundryAutomationActor{UserID: automationOwner}))
 	assert.Zero(t, countRows(t, "foundry_automation_untracked", "automation_id=?", f.automation.ID))
@@ -300,7 +307,7 @@ VALUES (?, ?, ?, ?, 'done', 'unused', '{"verdict":"unused","gaps":[{"kind":"othe
 	// A person's own run of another workflow, beside the automation's.
 	mine := &model.FoundryWorkflow{ID: id26("FW-MINE"), WorkspaceID: f.workspaceID, OntologyID: f.sales.ID, Name: "Mine", ClientToken: "mine",
 		CreatedByUserID: automationOwner}
-	require.NoError(t, f.db.CreateFoundryWorkflow(ctx, mine))
+	require.NoError(t, f.db.CreateFoundryWorkflow(ctx, mine, model.FoundryWorkflowsMax))
 	require.NoError(t, f.db.StartFoundryWorkflowRun(ctx, &model.FoundryWorkflowRun{ID: id26("FR-MINE"), WorkflowID: mine.ID, WorkspaceID: f.workspaceID,
 		OntologyID: f.sales.ID, ClientToken: "mine", StartedBy: access.Principal{Kind: access.PrincipalUser, ID: automationOwner}}))
 	ada := &access.Principal{Kind: access.PrincipalUser, ID: automationOwner}

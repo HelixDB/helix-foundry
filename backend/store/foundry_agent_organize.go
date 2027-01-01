@@ -48,8 +48,8 @@ func (s *mysqlDB) GetFoundryAgentThreadKeeping(ctx context.Context, workspaceID,
 
 // listFoundryAgentThreadGroups returns the person's groups in the
 // workspace, in the order made, with lock appended to the read (" FOR
-// UPDATE" inside a transaction). A person has at most
-// model.FoundryThreadGroupsMax of them.
+// UPDATE" inside a transaction). Hosted, a person has at
+// most model.FoundryThreadGroupsMax of them.
 func (s *mysqlDB) listFoundryAgentThreadGroups(ctx context.Context, workspaceID, userID, lock string) ([]*model.FoundryAgentThreadGroup, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryAgentThreadGroupColumns+` FROM foundry_agent_thread_groups
 WHERE workspace_id=? AND user_id=? ORDER BY created_at, id`+lock, workspaceID, userID)
@@ -112,7 +112,7 @@ FROM foundry_agent_threads WHERE id=? AND workspace_id=? AND user_id=? AND princ
 // already, whatever its name now. ErrLimitExceeded when the person has limit
 // groups in the workspace; ErrConflict when one of them has g.Name whatever
 // its case. The caller checks the name (model.FoundryAgentThreadGroup.Name).
-func (s *mysqlDB) CreateFoundryAgentThreadGroup(ctx context.Context, g *model.FoundryAgentThreadGroup, limit int) (*model.FoundryAgentThreadGroup, error) {
+func (s *mysqlDB) CreateFoundryAgentThreadGroup(ctx context.Context, g *model.FoundryAgentThreadGroup, limit model.Cap) (*model.FoundryAgentThreadGroup, error) {
 	var out *model.FoundryAgentThreadGroup
 	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, g.WorkspaceID); err != nil {
@@ -128,7 +128,7 @@ func (s *mysqlDB) CreateFoundryAgentThreadGroup(ctx context.Context, g *model.Fo
 				return nil
 			}
 		}
-		if len(groups) >= limit {
+		if !limit.Allows(int64(len(groups)) + 1) {
 			return ErrLimitExceeded
 		}
 		if threadGroupNameTaken(groups, g.Name, "") {

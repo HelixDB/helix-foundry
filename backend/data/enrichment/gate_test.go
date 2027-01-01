@@ -2,6 +2,8 @@ package enrichment
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -58,19 +60,35 @@ func TestCanonicalLinkedIn(t *testing.T) {
 func TestMailboxLists(t *testing.T) {
 	// A consumer address says nothing about the employer the gate checks, so
 	// it is never sent, under any of its country domains.
-	for _, domain := range []string{"gmail.com", "GMail.com", "yahoo.co.uk", "hotmail.fr", "outlook.com", "gmx.de", "proton.me", "icloud.com"} {
+	for _, domain := range []string{"gmail.com", "GMail.com", "yahoo.co.uk", "hotmail.fr", "outlook.com", "gmx.de", "proton.me", "icloud.com",
+		"mail.rogers.com", "duck.com", "docomo.ne.jp", "uol.com.br", "privaterelay.appleid.com", "Users.NoReply.GitHub.com."} {
 		t.Run("free mail "+domain, func(t *testing.T) {
 			if !FreeMail(domain) {
 				t.Fatalf("%s is not free mail", domain)
 			}
 		})
 	}
-	for _, domain := range []string{"acme.io", "mail.acme.co.uk", "yahoo-finance-partner.com", "", "co.uk"} {
+	for _, domain := range []string{"acme.io", "mail.acme.co.uk", "yahoo-finance-partner.com", "", "co.uk", "github.com", "appleid.com", "mit.edu"} {
 		t.Run("work mail "+domain, func(t *testing.T) {
 			if FreeMail(domain) {
 				t.Fatalf("%s is free mail", domain)
 			}
 		})
+	}
+	// Every entry is found as it is written: one in another case, with a www.
+	// or under a suffix that swallows it would match nothing.
+	for _, domain := range freeMail.Domains {
+		if !FreeMail(domain) || !FreeMail(strings.ToUpper(domain)+".") || domain != strings.ToLower(domain) {
+			t.Errorf("%s is listed and not free mail", domain)
+		}
+		if brand, _, _ := strings.Cut(domain, "."); slices.Contains(freeMail.Brands, brand) {
+			t.Errorf("%s is listed under its brand already", domain)
+		}
+	}
+	for _, brand := range freeMail.Brands {
+		if !FreeMail(brand+".com") || !FreeMail("mail."+brand+".co.uk") {
+			t.Errorf("%s is a brand and not free mail", brand)
+		}
 	}
 	// No one person reads a shared inbox.
 	for _, local := range []string{"sales", "info", "support", "team", "billing", "admin", "hello", "contact", "noreply", "ap",

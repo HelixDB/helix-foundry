@@ -70,7 +70,7 @@ cd helix-foundry
 docker compose up -d --wait
 ```
 
-Open **http://localhost:3000**. Foundry creates **My workspace** for you. No sign-in is required.
+Open **http://localhost:3000**. Foundry creates **My workspace** for you. No sign-in is required. It is free, with no usage limits: you bring the machine and the model key.
 
 **AI:** Foundry uses the `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` of the shell that ran `docker compose up`, else a local model in Ollama or LM Studio (`docker compose --profile ollama up -d` runs Ollama beside Foundry). Open **Settings › AI models** to see the selected provider or choose another. Until there is one, drafting, uploading documents and asking wait for it.
 

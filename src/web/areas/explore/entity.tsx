@@ -87,7 +87,7 @@ import {
 } from "../ontology/load-selection";
 import { useGraphReader } from "./graph-reader";
 import { PartNote } from "./part-note";
-import { pausedOf, readQueries, startingOf } from "./reads";
+import { isPaused, readQueries, startingOf } from "./reads";
 import { DatabasePaused, DatabaseStarting } from "./starting";
 import { TYPED_LIMITS } from "./typed-reads";
 import { PropValue } from "./prop-value";
@@ -437,12 +437,12 @@ function Entity({
         <SkeletonText lines={6} />
       </Page>
     );
-  const paused = pausedOf(query.error);
+  const paused = isPaused(query.error);
   if (paused)
     return (
       <Page>
         <PageHeader breadcrumbs={crumbs} title="Entity" actions={pickers} />
-        <DatabasePaused failure={paused} />
+        <DatabasePaused />
       </Page>
     );
   const e = page?.entity;

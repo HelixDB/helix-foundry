@@ -191,16 +191,16 @@ type FoundryQuestionLimits struct {
 	// Since is the start of the month the budget covers: questions claimed
 	// since then, whenever they were asked, count against CapMicros.
 	Since     time.Time
-	CapMicros int64
+	CapMicros Cap
 	// PerHour is how many questions the workspace may ask in an hour.
-	PerHour int
+	PerHour Cap
 	// Running is how many of its questions may run at once.
 	Running int
 	// GranteePerHour and GranteeCapMicros are the same limits for one grantee
 	// of the workspace's source grants, on top of the workspace's, so no one
 	// of them can spend it all: they bound a question with a Grantee.
-	GranteePerHour   int
-	GranteeCapMicros int64
+	GranteePerHour   Cap
+	GranteeCapMicros Cap
 	// Unmetered, when set, says whether a workspace's questions run on a
 	// model priced free now (ai.Resolver.AskFree): they are charged nothing,
 	// so the month's money (CapMicros, GranteeCapMicros) holds none of them

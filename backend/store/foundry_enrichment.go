@@ -553,7 +553,9 @@ SET e.counts=JSON_SET(COALESCE(e.counts, JSON_OBJECT()), '$.applied', ?, '$.unma
 // ClaimFoundryLoadEnrichment leases a step to workerID: first a running one
 // whose lease ran out (its worker died; it resumes where the row says), then,
 // while fewer than maxRunning run and none of its workspace does, the
-// queued one closest to its claim_by, before it. A fresh claim sets the
+// queued one closest to its claim_by, before it, of a workspace that may
+// start work (Workspaces.Stopped; another's lapses at its claim_by, and its
+// load goes on without it). A fresh claim sets the
 // deadline loadWait from now. A step past its deadline and the grace runs
 // no lookup and its load no longer waits for it (only its late publish is
 // left, for the next load's carry-forward), so it holds no running slot,
@@ -600,6 +602,7 @@ FROM foundry_load_enrichments e
 WHERE e.status='queued' AND e.claim_by > NOW(6) AND NOT e.cancel_requested AND e.stop_requested IS NULL
   AND NOT EXISTS (SELECT 1 FROM foundry_load_enrichments r WHERE r.workspace_id=e.workspace_id AND r.status='running'
     AND r.deadline > NOW(6) - INTERVAL ? MICROSECOND)
+  AND NOT `+s.workspaces.Stopped("e.workspace_id")+`
 ORDER BY e.claim_by, e.load_id LIMIT 1 FOR UPDATE SKIP LOCKED`, grace.Microseconds()))
 		if errors.Is(err, ErrNotFound) {
 			return nil
@@ -1012,7 +1015,8 @@ FROM foundry_enrichment_purges WHERE done_at IS NULL ORDER BY attempts >= ?, req
 //     end (queueAfterFoundryGraphJob): a resend, when the current load owes
 //     one once the approvals it hasn't read are carried to it, as a load the
 //     purge just made current may (queueFoundryResend); else a delete, which
-//     the resend's end queues otherwise;
+//     the resend's end queues otherwise. In a workspace that may start no
+//     work the delete goes first (queueFoundryDeleteFirst);
 //   - after maxAttempts clean loads it gives up (exhausted);
 //   - a clean load queued less than retryAfter ago waits;
 //   - otherwise it queues load (a load job of the current load's version,
@@ -1098,6 +1102,9 @@ FROM foundry_loads l LEFT JOIN foundry_load_enrichments e ON e.load_id = l.id WH
 SET l.status='deleting'
 WHERE l.ontology_id=? AND l.status IN ('ready', 'partial', 'failed', 'delete_failed') AND e.applied_key <> '' AND e.purged_at IS NOT NULL
   AND l.id <> ?`, ontologyID, current); err != nil {
+				return err
+			}
+			if first, err := tx.queueFoundryDeleteFirst(ctx, o, nil, nextJobID); err != nil || first {
 				return err
 			}
 			// Approvals go before deletes, as at a job's end: the load made

@@ -337,9 +337,9 @@ func TestFrontServesFoundry(t *testing.T) {
 		t.Fatalf("connector kinds: %d %+v", code, kinds)
 	}
 	for _, k := range kinds.Kinds {
-		// The install's one plan has every kind.
-		if k["available"] != true || k["requiresPro"] == true {
-			t.Fatalf("kind %v is not available", k)
+		// An install offers every kind but Clay.
+		if k["available"] != true || k["kind"] == "clay" {
+			t.Fatalf("kind %v is listed", k)
 		}
 	}
 	var other map[string]any

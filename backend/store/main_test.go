@@ -12,6 +12,7 @@ import (
 
 	gomysql "github.com/go-sql-driver/mysql"
 	"github.com/pressly/goose/v3"
+	"github.com/stretchr/testify/require"
 
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/migrations"
@@ -97,11 +98,16 @@ func openWithRetry(dsn string, attempts int, gap time.Duration) (*sql.DB, error)
 }
 
 // hostWorkspacesDDL is the host's table of workspaces as the store reads it
-// (store.Workspaces): an id, a status and when it was deleted.
+// (store.Workspaces): an id, a status and when it was deleted, and beside it
+// until when each workspace on a plan may start work (Workspaces.Stopped).
 const hostWorkspacesDDL = `CREATE TABLE workspaces (
   id         CHAR(26)    NOT NULL PRIMARY KEY,
   status     VARCHAR(16) NOT NULL DEFAULT 'active',
   deleted_at DATETIME(6) NULL
+);
+CREATE TABLE workspace_plans (
+  workspace_id CHAR(26)    NOT NULL PRIMARY KEY,
+  works_until  DATETIME(6) NOT NULL
 )`
 
 // hostWorkspaces is the tests' host: its workspaces in hostWorkspacesDDL's
@@ -126,6 +132,25 @@ func (hostWorkspaces) Deleting(ctx context.Context, q store.Executor, id string)
 		return false, store.ErrNotFound
 	}
 	return deleting, err
+}
+
+func (hostWorkspaces) Stopped(column string) string {
+	return `EXISTS (SELECT 1 FROM workspace_plans p WHERE p.workspace_id = ` + column + ` AND p.works_until <= NOW(6))`
+}
+
+// stopWork ends workspaceID's plan, so it starts no work until startWork.
+func stopWork(t *testing.T, workspaceID string) {
+	t.Helper()
+	_, err := testDB.Exec(`INSERT INTO workspace_plans (workspace_id, works_until) VALUES (?, NOW(6) - INTERVAL 1 SECOND)
+ON DUPLICATE KEY UPDATE works_until=VALUES(works_until)`, workspaceID)
+	require.NoError(t, err)
+}
+
+// startWork puts workspaceID back on a plan.
+func startWork(t *testing.T, workspaceID string) {
+	t.Helper()
+	_, err := testDB.Exec(`UPDATE workspace_plans SET works_until=NOW(6) + INTERVAL 14 DAY WHERE workspace_id=?`, workspaceID)
+	require.NoError(t, err)
 }
 
 func ptr[T any](v T) *T { return &v }

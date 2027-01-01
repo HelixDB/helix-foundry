@@ -1,4 +1,5 @@
 import { parse } from "smol-toml";
+import freeMail from "../../../../contract/free-mail.json" with { type: "json" };
 import type {
   AgentBundleDefinition,
   AgentDraftItem,
@@ -25,11 +26,10 @@ import type {
   OntologyVersion,
   Project,
   Tenant,
-  WorkspaceGateReason,
 } from "../../../shared/wfe";
 import { SELF_HOSTED } from "../../../shared/deployment";
-import { NO_WORKSPACE_SUBSCRIPTION } from "../../../shared/wfe";
-import { ApiError, sentence } from "../../api";
+import { PAUSED_QUERIES } from "../../../shared/wfe";
+import { sentence } from "../../api";
 import type { Status } from "../../kit";
 import { formatDate, formatNumber, plural } from "../../kit/util";
 import {
@@ -46,11 +46,7 @@ import {
   readsAsText,
   setLabel,
 } from "../documents/model";
-import {
-  mayBeStarting,
-  pausedFailure,
-  type DatabaseQueryFailure,
-} from "../explore/database-query";
+import { mayBeStarting } from "../explore/database-query";
 import { versionFormat } from "./format";
 import { EVENT_SOURCE_MODE_WORDS } from "./paths";
 import { isLive, isWaiting } from "./queries";
@@ -704,8 +700,11 @@ export const routesReading = (routes: AgentRoute[], setId: string) =>
 
 // ---------------------------------------------------------------- Document scope
 
-/** The most document sets one generation reads (the WFE refuses more). */
-export const MAX_GENERATION_SETS = 20;
+/**
+ * The most document sets one generation reads (the WFE refuses more). Any
+ * number on a self-hosted install.
+ */
+export const MAX_GENERATION_SETS = SELF_HOSTED ? Infinity : 20;
 
 /**
  * How many of MAX_GENERATION_SETS a generation has left for the sets
@@ -2036,18 +2035,23 @@ export function versionRows(
 const PROD = process.env.NEXT_PUBLIC_APP_ENV?.trim().toLowerCase() === "prod";
 
 /**
- * What one load may spend and hold: the backend's limits (foundry.graph's
- * max_job_usd and monthly_usd, $10 and $50 on prod, $20 and $100 on dev),
- * shown before a load starts.
- * No route serves them.
+ * What one hosted load may spend and hold: the backend's limits
+ * (foundry.graph's max_job_usd and monthly_usd, $10 and $50 on prod, $20 and
+ * $100 on dev; foundry.documents.max_per_workspace), shown before a load
+ * starts. No route serves them. Null in a self-hosted build: an install
+ * holds any number of documents, has no monthly limit unless its owner sets
+ * one, and its settings say where one load stops, which the site can't read.
  */
-export const LOAD_LIMITS = {
-  jobUsd: PROD ? 10 : 20,
-  monthUsd: PROD ? 50 : 100,
-  documents: 200,
-  // Each document's cap (foundry.documents.max_bytes).
-  documentBytes: 1_048_576,
-} as const;
+export const LOAD_LIMITS = SELF_HOSTED
+  ? null
+  : {
+      jobUsd: PROD ? 10 : 20,
+      monthUsd: PROD ? 50 : 100,
+      documents: 2_000,
+    };
+
+/** The most text of one document a load reads (foundry.documents.max_bytes). */
+export const DOCUMENT_BYTES = 1_048_576;
 
 /**
  * What a load that stopped at a spending cap (budget_exhausted) says of it:
@@ -2062,7 +2066,7 @@ export const LOAD_LIMITS = {
  */
 export function budgetStopText(j: GraphJob): string {
   if (j.error) return sentence(j.error);
-  return `It read ${plural(j.progress?.documentsDone || 0, "document")} before reaching a spending cap ($${LOAD_LIMITS.jobUsd} a load, $${LOAD_LIMITS.monthUsd} a workspace a month). What it read is in the database; the documents it didn’t reach are read once it is current and the month has budget.`;
+  return `It read ${plural(j.progress?.documentsDone || 0, "document")} before reaching ${LOAD_LIMITS ? `a spending cap ($${LOAD_LIMITS.jobUsd} a load, $${LOAD_LIMITS.monthUsd} a workspace a month)` : "its spending cap"}. What it read is in the database; the documents it didn’t reach are read once it is current${LOAD_LIMITS ? " and the month has budget" : ""}.`;
 }
 
 /**
@@ -2076,7 +2080,9 @@ export function budgetStopText(j: GraphJob): string {
 export function continueText(
   l: Pick<FoundryLoad, "status" | "origin" | "current">,
 ): string {
-  const cost = `at most $${LOAD_LIMITS.jobUsd} more, within the workspace’s $${LOAD_LIMITS.monthUsd} a month`;
+  const cost = LOAD_LIMITS
+    ? `at most $${LOAD_LIMITS.jobUsd} more, within the workspace’s $${LOAD_LIMITS.monthUsd} a month`
+    : "up to a load’s spending cap again";
   if (l.status === "partial")
     return `It reads the documents it didn’t reach, for ${cost}. ${l.current ? "This load keeps serving meanwhile." : "The current load keeps serving."}`;
   return `It goes on from where it stopped. What it wrote stays, and only the rest is written, from the tables as they were when it started. Reading documents costs ${cost}. ${l.origin === "staged" ? "The current load keeps serving until you make this one current." : "It becomes the current load once it’s ready."}`;
@@ -2585,7 +2591,7 @@ export function jobBadge(
 export type LoadRetry =
   | { kind: "indexing" }
   | { kind: "starting" }
-  | { kind: "paused"; failure: DatabaseQueryFailure }
+  | { kind: "paused" }
   | { kind: "failed"; reason: string };
 
 // The worker's words for an attempt that found an index still building.
@@ -2604,7 +2610,7 @@ const AT_THE_DATABASE =
  * @example
  * loadRetry({ id: "j", status: "queued", error: "the database is still indexing its data; Helix will retry" }, createdAt, now); // { kind: "indexing" }
  * loadRetry({ id: "j", status: "queued", error: "the database refused a write; Helix will retry" }, createdAt, now); // { kind: "starting" } in the window
- * loadRetry({ id: "j", status: "queued", error: "queries are paused: the workspace has no active plan" }, createdAt, now)?.kind; // "paused"
+ * loadRetry({ id: "j", status: "queued", error: "queries are paused: the workspace has no active plan" }, createdAt, now); // { kind: "paused" }
  */
 export function loadRetry(
   j: GraphJob,
@@ -2612,8 +2618,7 @@ export function loadRetry(
   now: number,
 ): LoadRetry | null {
   if (j.status !== "queued" || !j.error) return null;
-  const paused = loadPaused(j);
-  if (paused) return { kind: "paused", failure: paused };
+  if (loadPaused(j)) return { kind: "paused" };
   if (STILL_INDEXING.test(j.error)) return { kind: "indexing" };
   return AT_THE_DATABASE.test(j.error) && mayBeStarting(ontologyCreatedAt, now)
     ? { kind: "starting" }
@@ -2621,21 +2626,16 @@ export function loadRetry(
 }
 
 /**
- * A load's job that Helix's billing gate turned away, waiting to try again
- * or failed for good, as the paused failure its database's reads report
- * (DatabasePaused shows it): the worker keeps the WFE's words as the job's
- * error, then adds "(gave up after N attempts)" once it stops. Null for a
- * job without them.
+ * Whether a load's job was turned away because its database's queries are
+ * paused, waiting to try again or failed for good: the worker keeps the
+ * WFE's words as the job's error (PAUSED_QUERIES), which no page shows.
  *
  * @example
- * loadPaused({ id: "j", status: "failed", error: "queries are paused: the workspace's plan payment is overdue (gave up after 5 attempts)" })?.message;
- * // "Queries are paused: the workspace's plan payment is overdue."
- * loadPaused({ id: "j", status: "failed", error: "the load spent its cap" }); // null
+ * loadPaused({ id: "j", status: "failed", error: "queries are paused: the workspace's plan payment is overdue (gave up after 5 attempts)" }); // true
+ * loadPaused({ id: "j", status: "failed", error: "the load spent its cap" }); // false
  */
-export function loadPaused(j: GraphJob): DatabaseQueryFailure | null {
-  return j.error
-    ? pausedFailure(j.error.replace(/\s*\(gave up after \d+ attempts?\)$/, ""))
-    : null;
+export function loadPaused(j: GraphJob): boolean {
+  return PAUSED_QUERIES.test(j.error || "");
 }
 
 /**
@@ -3006,114 +3006,6 @@ export function slugify(name: string, fallback = "ontology") {
   return slug || fallback;
 }
 
-/**
- * Helix's billing gate on a workspace, which pauses every database's
- * queries there: the workspace has no active Helix plan (`no_plan`), its
- * plan's payment is overdue (`unpaid`), it used its plan's query quota
- * (`quota`), overage is on but its credit is spent (`credit`), or another
- * billing gate (`billing`: its balance is overdue, or it reached its credit
- * limit). A new database there takes no queries either.
- */
-export type WorkspaceGate =
-  | "no_plan"
-  | "unpaid"
-  | "quota"
-  | "credit"
-  | "billing";
-
-/**
- * Why Helix runs none of a database's queries: its workspace's gate, or
- * `database` when its tenant is disabled with no gate reason (helixgateway's
- * GateReason: staff paused that one database, or the enforcer hasn't
- * written the reason yet), which leaves the workspace's other databases,
- * and a new one, alone.
- */
-export type DatabaseGate = WorkspaceGate | "database";
-
-const GATES: Record<WorkspaceGateReason, DatabaseGate> = {
-  WORKSPACE_GATE_REASON_UNSPECIFIED: "database",
-  WORKSPACE_GATE_REASON_NO_SUBSCRIPTION: "no_plan",
-  WORKSPACE_GATE_REASON_SUBSCRIPTION_UNPAID: "unpaid",
-  WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED: "quota",
-  WORKSPACE_GATE_REASON_CREDIT_EXHAUSTED: "credit",
-  WORKSPACE_GATE_REASON_WORKSPACE_DELINQUENT: "billing",
-  WORKSPACE_GATE_REASON_WORKSPACE_OVER_LIMIT: "billing",
-};
-
-/**
- * What each workspace gate says: in a database's line (`line`), in a
- * sentence with what lifts it (`text`), the Helix dashboard's billing action
- * (`action`), and whether the plan has lapsed (`lapsed`), when a new Foundry
- * workspace, which comes with its own free Helix plan, is the other way on.
- * A quota or credit is lifted by overage or a top-up, never by another
- * workspace.
- */
-export const WORKSPACE_GATES: Record<
-  WorkspaceGate,
-  { line: string; text: string; action: string; lapsed: boolean }
-> = {
-  no_plan: {
-    line: "no active Helix plan",
-    text: "This workspace has no active Helix plan, so Helix runs none of its databases’ queries, and a new database would take none either. Choose a plan in the Helix dashboard, or create a new Foundry workspace, which comes with a free Helix plan.",
-    action: "Choose a plan",
-    lapsed: true,
-  },
-  unpaid: {
-    line: "Helix plan payment overdue",
-    text: "This workspace’s Helix plan payment is overdue, so Helix runs none of its databases’ queries, and a new database would take none either. Update the payment method in the Helix dashboard, or create a new Foundry workspace, which comes with a free Helix plan.",
-    action: "Open Helix billing",
-    lapsed: true,
-  },
-  quota: {
-    line: "Helix query quota used",
-    text: "This workspace has used its Helix plan’s query quota, so Helix runs none of its databases’ queries, and a new database would take none either. Turn on overage or upgrade the plan in the Helix dashboard.",
-    action: "Open Helix billing",
-    lapsed: false,
-  },
-  credit: {
-    line: "Helix credit spent",
-    text: "Overage is on but this workspace’s Helix credit is spent, so Helix runs none of its databases’ queries, and a new database would take none either. Top up in the Helix dashboard.",
-    action: "Open Helix billing",
-    lapsed: false,
-  },
-  billing: {
-    line: "paused for billing",
-    text: "Helix has paused this workspace’s queries for billing, so a new database would take none either. Check Billing in the Helix dashboard.",
-    action: "Open Helix billing",
-    lapsed: false,
-  },
-};
-
-/**
- * A paused database's line: its workspace gate's, or for one paused alone,
- * what the WFE tells it to do.
- *
- * @example
- * pausedLine("quota"); // "Helix query quota used"
- * pausedLine("database"); // "check billing or contact support"
- */
-export function pausedLine(gate: DatabaseGate): string {
-  return gate === "database"
-    ? "check billing or contact support"
-    : WORKSPACE_GATES[gate].line;
-}
-
-/**
- * The workspace's gate, from any of its databases paused by one; a database
- * paused alone says nothing of the others.
- *
- * @example
- * workspaceGate([{ tenantId: "t1", projectId: "p", project: "P", name: "a", paused: "database" }]); // undefined
- * workspaceGate([{ tenantId: "t1", projectId: "p", project: "P", name: "a", paused: "quota" }]); // "quota"
- */
-export function workspaceGate(
-  databases: readonly DatabaseChoice[],
-): WorkspaceGate | undefined {
-  return databases
-    .map((d) => d.paused)
-    .find((g): g is WorkspaceGate => !!g && g !== "database");
-}
-
 /** One live database an ontology can bind to, with the ontology using it. */
 export type DatabaseChoice = {
   tenantId: string;
@@ -3123,19 +3015,20 @@ export type DatabaseChoice = {
   createdAt?: string;
   // The ontology already on it: one ontology per database.
   usedBy?: string;
-  // Why Helix runs none of its queries, while it doesn't: a load of it
-  // would fail.
-  paused?: DatabaseGate;
+  // Its queries are paused, so a load of it would fail: every database's of
+  // the workspace, so a new one would be paused too, or this one's alone.
+  paused?: "workspace" | "database";
 };
 
 /**
  * Every live database of the workspace's projects, by project then name,
- * with the ontology each one backs, if any, and why its queries are paused
- * (its tenant's query state disabled), if they are.
+ * with the ontology each one backs, if any, and whether its queries are
+ * paused (its tenant's query state disabled): with its workspace's, as its
+ * gate reason says, or alone.
  *
  * @example
  * const project = { id: "p1", displayName: "Production" };
- * databaseChoices([{ project, databases: [{ id: "t1", name: "sales", status: "RESOURCE_STATUS_ACTIVE", queryState: "TENANT_QUERY_STATE_DISABLED", gateReason: "WORKSPACE_GATE_REASON_NO_SUBSCRIPTION" }] }], [])[0].paused; // "no_plan"
+ * databaseChoices([{ project, databases: [{ id: "t1", name: "sales", status: "RESOURCE_STATUS_ACTIVE", queryState: "TENANT_QUERY_STATE_DISABLED", gateReason: "WORKSPACE_GATE_REASON_NO_SUBSCRIPTION" }] }], [])[0].paused; // "workspace"
  */
 export function databaseChoices(
   projects: { project: Project; databases: Tenant[] }[],
@@ -3154,7 +3047,11 @@ export function databaseChoices(
           createdAt: t.timestamps?.createdAt,
           usedBy: used.get(t.id),
           ...(t.queryState === "TENANT_QUERY_STATE_DISABLED" && {
-            paused: (t.gateReason && GATES[t.gateReason]) || "database",
+            paused:
+              (t.gateReason || "WORKSPACE_GATE_REASON_UNSPECIFIED") ===
+              "WORKSPACE_GATE_REASON_UNSPECIFIED"
+                ? ("database" as const)
+                : ("workspace" as const),
           }),
         })),
     )
@@ -3162,19 +3059,6 @@ export function databaseChoices(
       (a, b) =>
         a.project.localeCompare(b.project) || a.name.localeCompare(b.name),
     );
-}
-
-/** Whether the WFE refused a database for want of a Helix subscription. */
-export function isNoSubscription(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    (error.details || []).some(
-      (d) =>
-        !!d &&
-        typeof d === "object" &&
-        (d as { reason?: unknown }).reason === NO_WORKSPACE_SUBSCRIPTION,
-    )
-  );
 }
 
 // ---------------------------------------------------------------- New ontology
@@ -3198,9 +3082,10 @@ export type DraftStepId = (typeof DRAFT_STEPS)[number];
 export const MAX_GOAL = 2000;
 /**
  * The most tables one generation drafts from: synced tables, table files
- * and API sources (one table each) together.
+ * and API sources (one table each) together. Any number on a self-hosted
+ * install.
  */
-export const MAX_TABLES = 200;
+export const MAX_TABLES = SELF_HOSTED ? Infinity : 200;
 
 /**
  * The database a new ontology binds to: a live one of the workspace's, or a
@@ -3353,73 +3238,6 @@ export type WizardDraft = DraftChoices & {
   database: DatabasePick | null;
 };
 
-/**
- * Consumer mail providers, as the backend's enrichment gate lists them
- * (backend/data/enrichment/gate.go freeMailDomains): an address there says
- * nothing of its owner's company.
- */
-const FREE_MAIL = new Set([
-  "gmail.com",
-  "googlemail.com",
-  "ymail.com",
-  "rocketmail.com",
-  "icloud.com",
-  "me.com",
-  "mac.com",
-  "proton.me",
-  "protonmail.com",
-  "protonmail.ch",
-  "pm.me",
-  "web.de",
-  "mail.com",
-  "email.com",
-  "mail.ru",
-  "bk.ru",
-  "inbox.ru",
-  "list.ru",
-  "qq.com",
-  "163.com",
-  "126.com",
-  "sina.com",
-  "zoho.com",
-  "fastmail.com",
-  "hey.com",
-  "tutanota.com",
-  "tuta.io",
-  "comcast.net",
-  "verizon.net",
-  "att.net",
-  "sbcglobal.net",
-  "btinternet.com",
-  "orange.fr",
-  "free.fr",
-  "laposte.net",
-  "libero.it",
-  "seznam.cz",
-  "naver.com",
-  "daum.net",
-  "rediffmail.com",
-  "t-online.de",
-  "freenet.de",
-  "wp.pl",
-  "o2.pl",
-  "interia.pl",
-  "abv.bg",
-  "rambler.ru",
-]);
-// Providers under many country domains (yahoo.co.uk, gmx.de), by the
-// domain's first label (gate.go freeMailBrands).
-const FREE_MAIL_BRANDS = new Set([
-  "yahoo",
-  "hotmail",
-  "outlook",
-  "live",
-  "msn",
-  "aol",
-  "gmx",
-  "yandex",
-]);
-
 // Second-level labels a country code registers names under (co.uk, com.au,
 // ac.uk, co.jp, ne.jp): with one, the suffix is two labels. The site has no
 // public suffix list, so this stands in for the backend's.
@@ -3462,25 +3280,30 @@ export function registrableDomain(host: string): string {
 /**
  * The company domain an email address names, for the company step to start
  * from: its registrable domain (registrableDomain), or "" for a consumer
- * provider's (FREE_MAIL, or a FREE_MAIL_BRANDS first label, as gate.go's
- * FreeMail) or an address without a dotted domain (a local install's
- * owner@localhost).
+ * provider's or a mail relay's (contract/free-mail.json, as the backend's
+ * enrichment.FreeMail reads it) or an address without a dotted domain (a
+ * local install's owner@localhost).
  *
  * @example
  * companyDomain("grace@eu.Globex-Industries.com"); // "globex-industries.com"
  * companyDomain("jo@live.ucl.ac.uk"); // "ucl.ac.uk"
  * companyDomain("grace@gmail.com"); // ""
  * companyDomain("grace@mail.yahoo.co.uk"); // ""
+ * companyDomain("grace@users.noreply.github.com"); // ""
  * companyDomain("owner@localhost"); // ""
  */
 export function companyDomain(email: string): string {
-  const at = email.lastIndexOf("@"),
-    domain = at < 0 ? "" : registrableDomain(email.slice(at + 1));
-  return domain &&
-    !FREE_MAIL.has(domain) &&
-    !FREE_MAIL_BRANDS.has(domain.split(".")[0]!)
-    ? domain
-    : "";
+  const host = email
+      .slice(email.lastIndexOf("@") + 1)
+      .trim()
+      .toLowerCase()
+      .replace(/\.$/, ""),
+    domain = email.includes("@") ? registrableDomain(host) : "";
+  return freeMail.domains.includes(domain) ||
+    freeMail.domains.includes(host) ||
+    freeMail.brands.includes(domain.split(".")[0]!)
+    ? ""
+    : domain;
 }
 
 /** Where the company step's research stands: the domain asked for while it runs, or why it failed. */
@@ -4280,10 +4103,9 @@ function walk<Id extends string>(
  * - Review: Advanced's name ("" for the derived one) and database (null for
  *   a new one, newDatabase, which waits for the projects to be read): an
  *   existing one free, live and taking queries, or a new one named, in a
- *   project the workspace has or a new one, named, while Helix's billing
- *   doesn't gate the workspace (workspaceGate: a new database would be
- *   paused too). A database paused alone gates nothing else. What blocks it
- *   says why there.
+ *   project the workspace has or a new one, named, unless the workspace's
+ *   databases are paused (a new one would be too). A database paused alone
+ *   stops nothing else. What blocks it says so there.
  *
  * The derived name is the one a goal drafted from the research came with,
  * else the research's suggestion, else the goal's title (titleFromGoal),
@@ -4338,15 +4160,15 @@ export function newOntologyWizard(
   const pick: DatabasePick | null =
     draft.database ??
     (facts.projects ? newDatabase(name, workspace, facts.projects) : null);
-  // Helix's billing gate on the workspace pauses a new database's queries
-  // too, or CreateTenant refuses it: then only an existing one will do.
-  const gate = facts.databases && workspaceGate(facts.databases);
+  // While the workspace's databases are paused a new one would be too, or
+  // CreateTenant refuses it: then only an existing one will do.
+  const gated = facts.databases?.some((x) => x.paused === "workspace");
   const database = ((d): StepState => {
     if (!d) return loading;
     if (d.kind === "existing") {
       if (!d.tenantId)
         return blocked(
-          gate
+          gated
             ? "Choose a database."
             : "Choose a database, or create a new one.",
         );
@@ -4357,14 +4179,14 @@ export function newOntologyWizard(
         return blocked(`${c.name} is used by ${c.usedBy}. Choose another.`);
       if (c.paused)
         return blocked(
-          `${c.name}’s queries are paused: ${pausedLine(c.paused)}. Choose another.`,
+          `${c.name}’s queries are paused. Choose another, or contact Helix to turn them back on.`,
         );
       return ready(`${c.name} in ${c.project}`);
     }
     if (!facts.databases) return loading;
-    if (gate)
+    if (gated)
       return blocked(
-        `Helix has paused this workspace’s queries (${WORKSPACE_GATES[gate].line}), so a new database here would take none.`,
+        "Foundry couldn’t make a new database for this workspace. Contact Helix.",
       );
     if (d.project.kind === "new" && !d.project.name.trim())
       return blocked("Name the new project.");

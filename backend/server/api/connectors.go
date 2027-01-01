@@ -32,9 +32,9 @@ import (
 
 const maxConnectorNameLength = 120
 
-// ListConnectorKinds lists the kinds a workspace can connect, each with the
-// lowest plan that includes it (a kind no plan of this deployment includes
-// is left out: no upgrade would unlock it), whether the caller can connect it by
+// ListConnectorKinds lists the kinds this deployment offers
+// (foundry.connectors.kinds), the same whatever plan the workspace is on, each
+// with whether the caller can connect it by
 // signing in (ProviderAccounts.Kinds; never where there is no broker), and
 // what a customer sets up for it: an S3 role's trust, or, where signed-in
 // GitHub connectors read through Helix Foundry's GitHub App, its install
@@ -44,21 +44,15 @@ func (s *Service) ListConnectorKinds(ctx context.Context, req *foundryv1.ListCon
 	if err != nil {
 		return nil, err
 	}
-	plan, err := s.workspacePlan(ctx, req.GetWorkspaceId())
-	if err != nil {
-		return nil, err
-	}
-	plans := s.foundryCatalog()
 	signIn := s.signInKinds(ctx, req.GetWorkspaceId(), actor(ctx).UserID)
 	install := s.connectorsConfig().GitHubAppInstallURL
 	resp := &foundryv1.ListConnectorKindsResponse{}
 	for _, k := range catalog.Kinds() {
-		lowest := plans.LowestWith(k.Name())
-		if lowest == nil {
+		if !catalog.Offers(k.Name()) {
 			continue
 		}
-		kind := &foundryv1.ConnectorKind{Kind: k.Name(), DisplayName: k.DisplayName(), Available: plan.Includes(k.Name()),
-			SignIn: slices.Contains(signIn, k.Name()), PlanCode: lowest.Code, RequiresPro: lowest != plans.Free()}
+		kind := &foundryv1.ConnectorKind{Kind: k.Name(), DisplayName: k.DisplayName(), Available: true,
+			SignIn: slices.Contains(signIn, k.Name())}
 		if rs, ok := k.(connector.RoleSetup); ok {
 			if principal, externalID, on := rs.Setup(req.GetWorkspaceId()); on {
 				kind.Setup = &foundryv1.ConnectorKind_S3{S3: &foundryv1.S3ConnectorSetup{PrincipalArn: principal, ExternalId: externalID}}
@@ -779,7 +773,16 @@ func (s *Service) loadConnector(ctx context.Context, workspaceID, connectorID st
 	return c, nil
 }
 
-// testSource gates kinds by plan, checks the settings and proves the credential.
+// requireOffered refuses to test, make or sync a connector of a kind this
+// deployment has switched off (foundry.connectors.kinds).
+func requireOffered(catalog *connector.Catalog, kind connector.Kind) error {
+	if catalog.Offers(kind.Name()) {
+		return nil
+	}
+	return status.Errorf(codes.FailedPrecondition, "%s connections are switched off here", kind.DisplayName())
+}
+
+// testSource refuses a kind switched off, checks the settings and proves the credential.
 // It returns the settings to store, which discovery may have completed. A
 // signed-in connector's token the provider rejects asks for signing in again
 // (ACCOUNT_NEEDS_SIGN_IN). A person waits on it, so the provider's rate
@@ -788,7 +791,7 @@ func (s *Service) loadConnector(ctx context.Context, workspaceID, connectorID st
 func (s *Service) testSource(ctx context.Context, workspaceID string, kind connector.Kind, src connector.Source) (
 	json.RawMessage, connector.Discovery, error) {
 	ctx = connector.Interactive(ctx)
-	if err := s.requireKind(ctx, workspaceID, kind); err != nil {
+	if err := requireOffered(s.deps.ConnectorCatalog, kind); err != nil {
 		return nil, connector.Discovery{}, err
 	}
 	settings, err := kind.Prepare(src)

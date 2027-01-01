@@ -172,7 +172,7 @@ func ExampleStepInput() {
 	plan := &model.OntologyPlan{ID: "plan_1", WorkspaceID: "ws_1", OntologyID: "ont_1", CreatedByUserID: "user_1",
 		Plan: model.DraftPlan{Entries: []model.PlanEntry{{Name: "core", Description: "Accounts.", Mode: model.PlanEntryDraft,
 			Sources: []model.PlanSourceRef{{Source: model.PlanTable{ConnectorID: "conn_shop", Table: "accounts"}}, {Source: model.PlanSet{SetID: "set_notes"}}}}}}}
-	deps := draftplan.Deps{Store: shop{}, AI: usable{}, MaxTables: 200}
+	deps := draftplan.Deps{Store: shop{}, AI: usable{}, MaxTables: 200, MaxDocumentSets: 20}
 	gen, refusal, err := draftplan.StepInput(context.Background(), deps, plan, draftplan.Enqueue{Entry: 0, Mode: model.PlanStepDraft, Counted: true}, nil)
 	fmt.Println(*gen.Title, gen.Input.Tables, gen.Input.DocumentSetIDs, len(gen.Input.Scope.Sources), *gen.Input.Plan, refusal, err)
 	// A redraft needs a version to build on.
@@ -218,7 +218,7 @@ func ExampleDraftSet() {
 }
 
 func ExampleReadSets() {
-	fmt.Println(draftplan.ReadSets(shopSets, []string{"set_pieces", "set_gone", "set_notes"}))
+	fmt.Println(draftplan.ReadSets(shopSets, []string{"set_pieces", "set_gone", "set_notes"}, 20))
 	// Output: [set_notes set_pieces] <nil>
 }
 

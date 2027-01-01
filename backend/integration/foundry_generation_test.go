@@ -268,9 +268,11 @@ func TestGetGenerationSaysWhenItStartedAndWhatIsAhead(t *testing.T) {
 	queued := &foundryv1.OntologyGeneration{Status: foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_QUEUED}
 	assert.Equal(t, "Generation queued", generationTaskMessage(queued))
 	queued.QueueAhead = new(int32(3))
-	assert.Equal(t, "Generation queued, 3 ahead", generationTaskMessage(queued))
+	assert.Equal(t, "Generation queued, 3 of your drafts are ahead of it", generationTaskMessage(queued))
+	queued.QueueAhead = new(int32(1))
+	assert.Equal(t, "Generation queued, 1 of your drafts is ahead of it", generationTaskMessage(queued))
 	queued.QueueAhead = new(int32(0))
-	assert.Equal(t, "Generation queued, 0 ahead", generationTaskMessage(queued))
+	assert.Equal(t, "Generation queued, waiting its turn", generationTaskMessage(queued))
 	assert.Equal(t, "Generation running", generationTaskMessage(&foundryv1.OntologyGeneration{
 		Status: foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_RUNNING, QueueAhead: new(int32(3))}))
 }
@@ -284,10 +286,10 @@ func TestAQueuedGenerationsTaskSaysWhatIsAhead(t *testing.T) {
 	args := map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "generation_id": "generation-1", "wait": true}
 	answer := w.tool(toolFoundryGetGeneration, args)
 	assert.Equal(t, "task", answer["resultType"])
-	assert.Equal(t, "Generation queued, 2 ahead", answer["statusMessage"])
+	assert.Equal(t, "Generation queued, 2 of your drafts are ahead of it", answer["statusMessage"])
 
 	b.set(func() { b.generation.QueueAhead = new(int32(0)) })
 	state := w.call("tasks/get", map[string]any{"taskId": answer["taskId"]})
 	assert.Equal(t, "working", state["status"])
-	assert.Equal(t, "Generation queued, 0 ahead", state["statusMessage"])
+	assert.Equal(t, "Generation queued, waiting its turn", state["statusMessage"])
 }

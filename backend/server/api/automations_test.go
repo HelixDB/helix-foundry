@@ -56,7 +56,7 @@ type automationStore struct {
 	latest          map[string]*foundrymodel.FoundryWorkflowAssessment
 }
 
-func (s *automationStore) EnsureFoundryAutomationWorkflow(_ context.Context, ws, automationID, ontologyID string) (*foundrymodel.FoundryWorkflow, error) {
+func (s *automationStore) EnsureFoundryAutomationWorkflow(_ context.Context, ws, automationID, ontologyID string, _ foundrymodel.Cap) (*foundrymodel.FoundryWorkflow, error) {
 	if ontologyID == "ont-full" {
 		return nil, foundrystore.ErrLimitExceeded
 	}
@@ -129,8 +129,8 @@ func (s *automationStore) GetFoundryDashboard(_ context.Context, ws, id string) 
 	return &foundrymodel.FoundryDashboard{ID: id, WorkspaceID: ws}, nil
 }
 
-func (s *automationStore) CreateFoundryAutomation(_ context.Context, a *foundrymodel.FoundryAutomation, max int) error {
-	if len(s.automations) >= max {
+func (s *automationStore) CreateFoundryAutomation(_ context.Context, a *foundrymodel.FoundryAutomation, max foundrymodel.Cap) error {
+	if !max.Allows(int64(len(s.automations)) + 1) {
 		return foundrymodel.FoundryAutomationRefusal{Reason: foundrymodel.FoundryAutomationLimit, Detail: "too many"}
 	}
 	stored := *a

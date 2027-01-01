@@ -113,6 +113,12 @@ func TestWorkspacesUnderTheStore(t *testing.T) {
 		t.Fatalf("create connector: %v", err)
 	}
 
+	// No plan is sold here, so none ends: a claim joins this to its statement.
+	var stopped bool
+	if err := db.QueryRow(`SELECT `+Workspaces{}.Stopped("w.id")+` FROM workspaces w WHERE w.id = ?`, w.GetId()).Scan(&stopped); err != nil || stopped {
+		t.Fatalf("stopped = %v, %v", stopped, err)
+	}
+
 	if _, err := db.Exec(`UPDATE workspaces SET status = 'deleting' WHERE id = ?`, w.GetId()); err != nil {
 		t.Fatal(err)
 	}

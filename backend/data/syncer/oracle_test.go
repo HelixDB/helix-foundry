@@ -111,11 +111,3 @@ func TestOracleSyncs(t *testing.T) {
 		t.Fatalf("customers = %v", rows)
 	}
 }
-
-// Oracle is a Pro kind, so a Free workspace's sync is refused.
-func TestOracleNeedsPro(t *testing.T) {
-	f, _ := oracleFixture(t, "free", `{}`)
-	if _, err := f.syncer.Run(t.Context(), f.sync); err == nil {
-		t.Fatal("a Free workspace synced Oracle")
-	}
-}

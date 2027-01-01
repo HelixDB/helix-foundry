@@ -4178,7 +4178,7 @@
           },
           {
             "name": "ids",
-            "description": "Only these documents, uploads or a connector's, deleted or not, in this\norder, on one page: at most 100, with no set_id or page_token\n(INVALID_ARGUMENT otherwise). An id the workspace has no document for\nis left out.",
+            "description": "Only these documents, uploads or a connector's, deleted or not, in this\norder, on one page: at most 100, with no set_id, page_token or page_size\n(INVALID_ARGUMENT otherwise). An id the workspace has no document for\nis left out.",
             "in": "query",
             "required": false,
             "type": "array",
@@ -4186,6 +4186,14 @@
               "type": "string"
             },
             "collectionFormat": "multi"
+          },
+          {
+            "name": "pageSize",
+            "description": "Documents a page: 50 when unset, at most 200 (INVALID_ARGUMENT\notherwise).",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
           }
         ],
         "tags": [
@@ -4494,7 +4502,7 @@
         ]
       },
       "post": {
-        "summary": "StartFoundryDeepRead queues a scanned PDF's deep read, which owners and\nadmins ask for, within the month's deep read budget. Once it reads, the\ndocument reads as its text, as a born-digital PDF does, and the loads\nthat hold it read it again.",
+        "summary": "StartFoundryDeepRead queues a scanned PDF's deep read, which owners and\nadmins ask for, within the month's deep read budget where there is one.\nOnce it reads, the document reads as its text, as a born-digital PDF\ndoes, and the loads that hold it read it again.",
         "operationId": "FoundryService_StartFoundryDeepRead",
         "responses": {
           "200": {
@@ -5219,6 +5227,14 @@
             "in": "query",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "pageSize",
+            "description": "Documents a page: 50 when unset, at most 200 (INVALID_ARGUMENT\notherwise).",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
           }
         ],
         "tags": [
@@ -9472,7 +9488,7 @@
           "description": "Where the Analyst reads, on a version with subgraphs: auto (it routes,\nand widens on a miss), pick (only these) or all. Unset keeps the\nthread's (a new thread routes); a sent auto starts routing afresh. A\nversion without subgraphs reads everything whatever is sent, and refuses\npick. Pick names subgraphs of the asked load's version; it is\nFAILED_PRECONDITION where choosing subgraphs is off\n(FoundryOntology.subgraph_scopes), and INVALID_ARGUMENT from one who\nreads part of the load through grants, as is a scope with no mode."
         }
       },
-      "description": "AskFoundryQuestionRequest queues a question of a ready or partial load\n(FAILED_PRECONDITION otherwise, or when the workspace has spent this\nmonth's questions budget; RESOURCE_EXHAUSTED past its questions an hour).\nThe same client_token returns the question it queued."
+      "description": "AskFoundryQuestionRequest queues a question of a ready or partial load\n(FAILED_PRECONDITION otherwise, or when the workspace has spent this\nmonth's questions budget; RESOURCE_EXHAUSTED past its questions an hour:\nwhere it has those limits, FoundryQuestionBudget).\nThe same client_token returns the question it queued."
     },
     "FoundryServiceAssessFoundryWorkflowRunBody": {
       "type": "object",
@@ -11578,11 +11594,12 @@
           "type": "string"
         },
         "requiresPro": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "No longer set: no kind needs a plan."
         },
         "available": {
           "type": "boolean",
-          "description": "False when the workspace's plan does not include the kind."
+          "description": "Always true: only the kinds the deployment offers are listed, the same on\nevery plan. Sites from before that read it."
         },
         "s3": {
           "$ref": "#/definitions/v1S3ConnectorSetup"
@@ -11595,7 +11612,7 @@
         },
         "planCode": {
           "type": "string",
-          "description": "The lowest catalog plan that includes the kind."
+          "description": "No longer set: every plan has the kind."
         },
         "signIn": {
           "type": "boolean",
@@ -14480,7 +14497,8 @@
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "No longer set: every plan has the sources ListConnectorKinds lists."
         },
         "sync": {
           "$ref": "#/definitions/v1FoundrySyncRules"
@@ -14790,7 +14808,7 @@
         "monthLeftUsdMicros": {
           "type": "string",
           "format": "int64",
-          "description": "What the month's deep read budget has left, after what live deep reads\nhold back."
+          "description": "What the month's deep read budget has left, after what live deep reads\nhold back: 0 once nothing is, and where unmetered or with no model."
         },
         "model": {
           "type": "string",
@@ -14799,9 +14817,13 @@
         "existing": {
           "$ref": "#/definitions/v1FoundryFileReadState",
           "description": "The deep read already there: READING, READY or FAILED (asking again\nafter a failure reads it again)."
+        },
+        "unmetered": {
+          "type": "boolean",
+          "description": "No month's budget binds deep reads, as on a self-hosted install unless\nits owner sets one. Unset is metered."
         }
       },
-      "description": "FoundryDeepReadQuote is whether a PDF can be read with AI, and what it\nwould cost: its pages at the extraction model's prices. A quote is an\nestimate: a page's text is what it costs, and its worst case, every page\nwriting max_page_output_tokens, is what the month's budget holds back."
+      "description": "FoundryDeepReadQuote is whether a PDF can be read with AI, and what it\nwould cost: its pages at the extraction model's prices. A quote is an\nestimate: a page's text is what it costs, and its worst case, every page\nwriting max_page_output_tokens, is what a month's budget holds back."
     },
     "v1FoundryDeepReadUnavailable": {
       "type": "string",
@@ -14814,7 +14836,7 @@
         "FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET"
       ],
       "default": "FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED",
-      "description": "FoundryDeepReadUnavailable is why a PDF can't be read with AI now.\n\n - FOUNDRY_DEEP_READ_UNAVAILABLE_DISABLED: Deep reads are off here (foundry.documents.deep_read.enabled).\n - FOUNDRY_DEEP_READ_UNAVAILABLE_NOT_SCANNED: Its standard read found text, hasn't ended, or failed for another\nreason than a scan: only a scan is read with AI.\n - FOUNDRY_DEEP_READ_UNAVAILABLE_NO_MODEL: No model reads the workspace's documents (no AI provider, or a setting\nthat can't run now): `detail` says why.\n - FOUNDRY_DEEP_READ_UNAVAILABLE_PROVIDER: The workspace's provider has no way to send pictures here: an\nOpenAI-compatible server, Cohere or Ollama.\n - FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET: The month's deep read budget left is less than its worst case."
+      "description": "FoundryDeepReadUnavailable is why a PDF can't be read with AI now.\n\n - FOUNDRY_DEEP_READ_UNAVAILABLE_DISABLED: Deep reads are off here (foundry.documents.deep_read.enabled).\n - FOUNDRY_DEEP_READ_UNAVAILABLE_NOT_SCANNED: Its standard read found text, hasn't ended, or failed for another\nreason than a scan: only a scan is read with AI.\n - FOUNDRY_DEEP_READ_UNAVAILABLE_NO_MODEL: No model reads the workspace's documents (no AI provider, or a setting\nthat can't run now): `detail` says why.\n - FOUNDRY_DEEP_READ_UNAVAILABLE_PROVIDER: The workspace's provider has no way to send pictures here: an\nOpenAI-compatible server, Cohere or Ollama.\n - FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET: The month's deep read budget has less left than its worst case; never\nwhere there is no such budget."
     },
     "v1FoundryDocument": {
       "type": "object",
@@ -15480,7 +15502,7 @@
       "properties": {
         "code": {
           "type": "string",
-          "description": "too_large (past a reading limit: a PDF of more than 150 pages, or whose\ntext is past 1 MiB) or unsupported (not what its type says; a PDF that\nis damaged, encrypted, or scanned with no text, whose message is\n\"Scanned PDF: no text to read\")."
+          "description": "too_large (past a reading limit: a PDF of more pages than are read here,\nfoundry.documents.worker.max_pages, 150 hosted, or whose text is past\n1 MiB) or unsupported (not what its type says; a PDF that\nis damaged, encrypted, or scanned with no text, whose message is\n\"Scanned PDF: no text to read\")."
         },
         "message": {
           "type": "string",
@@ -16010,7 +16032,7 @@
         "generationTables": {
           "type": "integer",
           "format": "int32",
-          "description": "Ontologies. Tables, synced and table files, one generation reads\n(foundry.ontology.max_tables); 0 when there is no limit."
+          "description": "Ontologies. Tables, synced and table files, one generation reads\n(foundry.ontology.max_tables)."
         },
         "generationsPerHour": {
           "type": "integer",
@@ -16036,7 +16058,7 @@
           "format": "int32"
         }
       },
-      "description": "FoundryLimits are the fixed limits this deployment holds every workspace\nto, read from its configuration and the backend's own constants: what\nrefuses or stops work past them. The monthly caps are FoundryUsageEntry's\ncap_usd_micros. Amounts are millionths of a US dollar; sizes are bytes."
+      "description": "FoundryLimits are the fixed limits this deployment holds every workspace\nto, read from its configuration and the backend's own constants: what\nrefuses or stops work past them. The monthly caps are FoundryUsageEntry's\ncap_usd_micros. Amounts are millionths of a US dollar; sizes are bytes; 0\nis no limit."
     },
     "v1FoundryLoad": {
       "type": "object",
@@ -16990,7 +17012,7 @@
         "currentPeriodEnd": {
           "type": "string",
           "format": "date-time",
-          "description": "End of the paid period; unset on Free."
+          "description": "End of the paid period; unset while nothing is paid."
         },
         "cancelAtPeriodEnd": {
           "type": "boolean",
@@ -17005,9 +17027,43 @@
         },
         "sync": {
           "$ref": "#/definitions/v1FoundrySyncRules"
+        },
+        "trial": {
+          "$ref": "#/definitions/v1FoundryTrial"
+        },
+        "ended": {
+          "$ref": "#/definitions/v1FoundryPlanEnded"
+        },
+        "nextPlanCode": {
+          "type": "string",
+          "description": "With a paid tier, the code of the plan the workspace goes on with if this\none isn't renewed: one it is switching to at current_period_end (with\ncancel_at_period_end), or free. Empty when it then may start no new work,\nand while nothing is paid."
         }
       },
-      "description": "FoundryPlan is a workspace's Foundry plan as the billing system reports it now."
+      "description": "FoundryPlan is where a workspace stands with its Foundry plan now."
+    },
+    "v1FoundryPlanEnded": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "why": {
+          "$ref": "#/definitions/v1FoundryPlanEndedWhy"
+        }
+      },
+      "description": "FoundryPlanEnded is a workspace that may start no new work: what it holds\nstays readable, and buying a plan starts it again. The plan above is the\nlast one it was on."
+    },
+    "v1FoundryPlanEndedWhy": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_PLAN_ENDED_WHY_UNSPECIFIED",
+        "FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER",
+        "FOUNDRY_PLAN_ENDED_WHY_PAID_OVER",
+        "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL"
+      ],
+      "default": "FOUNDRY_PLAN_ENDED_WHY_UNSPECIFIED",
+      "description": " - FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL: No trial was given: the workspace's owner had one in another workspace."
     },
     "v1FoundryPlanResponse": {
       "type": "object",
@@ -17134,7 +17190,7 @@
         "reservedMicros": {
           "type": "string",
           "format": "int64",
-          "description": "What a running question holds back of the month's budget: its cap, until\nits attempt finds it runs on a model priced free, which holds back none."
+          "description": "What a running question holds back of a month's budget: its cap, until\nits attempt finds it runs on a model priced free, which holds back none."
         },
         "validAt": {
           "type": "string",
@@ -17157,7 +17213,7 @@
         "monthlyUsdMicros": {
           "type": "string",
           "format": "int64",
-          "description": "In millionths of a US dollar."
+          "description": "In millionths of a US dollar. A metered month of 0 is one that may spend\nnothing, or a grantee's with no budget of its own: the workspace's binds\nits questions, and isn't the grantee's to see."
         },
         "spentUsdMicros": {
           "type": "string",
@@ -17183,7 +17239,7 @@
         "concurrentLimit": {
           "type": "integer",
           "format": "int32",
-          "description": "Per workspace: questions running at once, and asked in an hour."
+          "description": "Per workspace: questions running at once, and asked in an hour (0 is no\nhourly limit, as on a self-hosted install)."
         },
         "hourlyLimit": {
           "type": "integer",
@@ -17191,10 +17247,10 @@
         },
         "unmetered": {
           "type": "boolean",
-          "description": "The workspace's questions run on a model priced free (its owner's\nsetting, else the deployment's default): they are charged nothing, so the\nmoney fields say nothing of what a question costs. Unset is metered."
+          "description": "No monthly budget binds the questions: the deployment sets none, as a\nself-hosted install does unless its owner sets one, or they run on a\nmodel priced free (the workspace's setting, else the deployment's\ndefault), which charges nothing. The money fields then bound nothing.\nUnset is metered."
         }
       },
-      "description": "FoundryQuestionBudget is a workspace's questions budget this calendar\nmonth (UTC), apart from its loads', and the caps every question runs\nunder. A question is refused when what the month spent plus its cap passes\nthe budget, and waits, queued, while running questions' reservations\nleave too little. On a model priced free (unmetered) nothing is charged, so\nonly the counts bind."
+      "description": "FoundryQuestionBudget is what bounds a workspace's questions: its budget\nthis calendar month (UTC), apart from its loads', where it has one, and\nthe caps every question runs under. A question is refused when what the\nmonth spent plus its cap passes the budget, and waits, queued, while\nrunning questions' reservations leave too little. Unmetered, no month's\nbudget binds them, so only the counts do."
     },
     "v1FoundryQuestionEvent": {
       "type": "object",
@@ -18856,6 +18912,20 @@
       "default": "FOUNDRY_TIER_UNSPECIFIED",
       "description": "FoundryTier is a workspace's Helix Foundry plan. Free is the absence of a\npaid tier. Max grants everything Pro does."
     },
+    "v1FoundryTrial": {
+      "type": "object",
+      "properties": {
+        "startsAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endsAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "FoundryTrial is a trial of a sold plan. The plan above is the one being\ntried, or, while starts_at is ahead, still the one the workspace has."
+    },
     "v1FoundryUsage": {
       "type": "object",
       "properties": {
@@ -20276,7 +20346,7 @@
         },
         "budget": {
           "$ref": "#/definitions/v1FoundryQuestionBudget",
-          "description": "The workspace's questions budget this month."
+          "description": "What bounds the workspace's questions now."
         }
       }
     },
@@ -20818,7 +20888,7 @@
         "queueAhead": {
           "type": "integer",
           "format": "int32",
-          "description": "How many other generations and revisions, of any workspace, the worker\ntakes before this one: those running and those queued to start earlier.\nA number only. Set only by GetOntologyGeneration, while status is queued."
+          "description": "How many of the workspace's other generations and revisions the worker\ntakes before this one: those running and those queued to start earlier.\nWorkspaces take turns, so with none ahead it still may wait its turn. Set\nonly by GetOntologyGeneration, while status is queued."
         },
         "progress": {
           "$ref": "#/definitions/v1OntologyGenerationProgress",

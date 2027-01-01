@@ -97,8 +97,6 @@ describe("a SharePoint Server connection in the Data routes", () => {
     ).toMatchObject({
       kind: "sharepoint_server",
       displayName: "SharePoint Server",
-      requiresPro: false,
-      available: true,
     });
     const c = await create("  Finance's libraries  ");
     expect(c.config).toEqual({

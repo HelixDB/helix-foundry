@@ -63,7 +63,7 @@ func (f resendFixture) due(t *testing.T) {
 func (f resendFixture) claim(t *testing.T) *model.FoundryGraphJob {
 	t.Helper()
 	f.due(t)
-	job, err := f.db.ClaimFoundryGraphJob(context.Background(), f.worker, time.Minute)
+	job, err := f.db.ClaimFoundryGraphJob(context.Background(), f.worker, time.Minute, 100)
 	require.NoError(t, err)
 	require.NotNil(t, job, "a job is due")
 	return job
@@ -166,7 +166,7 @@ func TestFoundryReleaseAppliesAtOnce(t *testing.T) {
 	assert.Equal(t, f.load, job.LoadID)
 	assert.Equal(t, id26("user"), *job.RequestedByUserID)
 	assert.WithinDuration(t, before.Add(model.FoundryResendSettle), job.NextAttemptAt, time.Second, "it waits for what comes with it")
-	none, err := f.db.ClaimFoundryGraphJob(ctx, f.worker, time.Minute)
+	none, err := f.db.ClaimFoundryGraphJob(ctx, f.worker, time.Minute, 100)
 	require.NoError(t, err)
 	assert.Nil(t, none, "not due yet")
 
@@ -231,7 +231,7 @@ func TestFoundryResendRetryAfterAStop(t *testing.T) {
 	// The attempt stops here: its lease runs out, and it is claimed again.
 	_, err = testDB.Exec(`UPDATE foundry_load_jobs SET lease_until=NOW(6) - INTERVAL 1 SECOND WHERE id=?`, job.ID)
 	require.NoError(t, err)
-	retry, err := f.db.ClaimFoundryGraphJob(ctx, "w-other", time.Minute)
+	retry, err := f.db.ClaimFoundryGraphJob(ctx, "w-other", time.Minute, 100)
 	require.NoError(t, err)
 	require.Equal(t, job.ID, retry.ID)
 	assert.Equal(t, 2, retry.Attempts)

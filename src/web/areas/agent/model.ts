@@ -2128,8 +2128,6 @@ export function reviewEntity(
   };
 }
 
-const LOAD_CAPS = `Reading documents costs at most $${LOAD_LIMITS.jobUsd} for this load and $${LOAD_LIMITS.monthUsd} a month for the workspace.`;
-
 /** Each operation's card, in the app's words; the run button names what it does. */
 const VIEWS: {
   [K in AgentOperation]: (d: AgentActionDisplays[K]) => CardView;
@@ -2244,7 +2242,9 @@ const VIEWS: {
     does: d.staged
       ? "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The current load keeps serving until this one is made current."
       : "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The newest load that finishes ready becomes current.",
-    cost: LOAD_CAPS,
+    cost: LOAD_LIMITS
+      ? `Reading documents costs at most $${LOAD_LIMITS.jobUsd} for this load and $${LOAD_LIMITS.monthUsd} a month for the workspace.`
+      : "Reading its documents uses the workspace’s AI model, up to a load’s spending cap.",
     run: d.staged ? "Stage" : "Load",
     target: nameOf(d.ontology),
   }),
@@ -2462,8 +2462,8 @@ const VIEWS: {
     ],
     does:
       d.runtime === "api"
-        ? "New threads run on the workspace’s AI model and count toward its Founder budget. Threads already started keep where they run."
-        : `New threads run on ${RUNTIMES[d.runtime].cli} through the helper on your computer, billed to the account it’s signed in to instead of the workspace’s Founder budget. Threads already started keep where they run.`,
+        ? "New threads run on the workspace’s AI model. Threads already started keep where they run."
+        : `New threads run on ${RUNTIMES[d.runtime].cli} through the helper on your computer, billed to the account it’s signed in to, not to the workspace’s AI model. Threads already started keep where they run.`,
     ...opt(
       "caution",
       d.runtime !== "api" && !d.online
@@ -2570,7 +2570,7 @@ const VIEWS: {
     title: `Set up the agent “${d.name}”`,
     facts: [{ label: "Name", value: `“${d.name}” (as Founder wrote it)` }],
     does: "Saves this agent and turns it on. You can pause or change it on its page.",
-    cost: "Its Founder steps spend the workspace’s agents budget.",
+    cost: "Its Founder steps use the workspace’s AI model.",
     run: "Create and turn on",
     target: d.name,
   }),

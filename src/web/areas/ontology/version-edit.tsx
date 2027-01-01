@@ -708,7 +708,7 @@ function SavedVersion({ versionId }: { versionId: string }) {
       // The new version's page opens its load dialog.
       navigate(paths.version(o, versionId), { state: { openLoad: true } });
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
       await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
     } finally {
       setPending(false);

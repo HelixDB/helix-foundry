@@ -53,7 +53,7 @@ func TestFoundryLoadCancel(t *testing.T) {
 		assert.Equal(t, model.FoundryGraphJobDelete, del.Kind)
 		assert.Equal(t, writing, del.LoadID)
 		assert.False(t, del.NextAttemptAt.Before(*job.LeaseUntil), "the delete waits for the cancelled attempt's lease")
-		due, err := f.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute)
+		due, err := f.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute, 100)
 		require.NoError(t, err)
 		assert.Nil(t, due, "nothing is due while the attempt may still write")
 
@@ -106,7 +106,7 @@ func TestFoundryLoadCancel(t *testing.T) {
 		assert.Equal(t, older, del.LoadID, "the oldest load being deleted goes first")
 		require.NotNil(t, job.LeaseUntil)
 		assert.False(t, del.NextAttemptAt.Before(*job.LeaseUntil), "it waits for the cancelled attempt's lease")
-		due, err := f.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute)
+		due, err := f.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute, 100)
 		require.NoError(t, err)
 		assert.Nil(t, due, "nothing is due while the attempt may still write")
 

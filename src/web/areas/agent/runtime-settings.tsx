@@ -74,11 +74,11 @@ const ICONS: Record<AgentRuntime, ReactNode> = {
   codex: <span className="ag-mark-openai" />,
 };
 const DESCRIPTIONS: Record<AgentRuntime, string> = {
-  api: "The provider above. Its turns count toward the workspace’s Founder budget.",
+  api: "The provider above, on its own key.",
   claude_code:
-    "Runs Claude Code on your computer, through Foundry’s helper, signed in to your own Claude account. Its turns count against your Claude plan’s usage limits, or bill your API account if Claude Code signs in with a key, not the workspace’s Founder budget. Check that your plan’s terms allow it.",
+    "Runs Claude Code on your computer, through Foundry’s helper, signed in to your own Claude account. Its turns count against your Claude plan’s usage limits, or bill your API account if Claude Code signs in with a key, not the provider above. Check that your plan’s terms allow it.",
   codex:
-    "Runs Codex on your computer, through Foundry’s helper, signed in to your own ChatGPT account. It runs with your own Codex setup, its shell off. Its turns count against your ChatGPT plan’s Codex limits, not the workspace’s Founder budget, and only ever come from this computer.",
+    "Runs Codex on your computer, through Foundry’s helper, signed in to your own ChatGPT account. It runs with your own Codex setup, its shell off. Its turns count against your ChatGPT plan’s Codex limits, not the provider above, and only ever come from this computer.",
 };
 
 /** What Codex runs with, as the owner confirms it and the settings say it after. */
@@ -140,7 +140,7 @@ export function AssistantRuntimePanel() {
       );
       notify(`New Founder threads run on ${RUNTIMES[next].on}.`);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setChoosing(undefined);
     }
@@ -219,7 +219,7 @@ export function AssistantRuntimePanel() {
       const made = await pairAgentHelper(ws);
       setPairing({ kind: "code", ...made, before: hosts.map((h) => h.id) });
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     }
   };
   return (
@@ -669,7 +669,7 @@ function HelperRow({ host, min }: { host: FoundryAgentHost; min?: string }) {
               notify(`Revoked ${name}.`);
               setRevoking(false);
             } catch (e) {
-              notify(errorText(e), true);
+              notify(errorText(e), e);
             } finally {
               setPending(false);
             }

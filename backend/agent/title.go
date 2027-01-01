@@ -178,7 +178,7 @@ type Titler struct {
 	Catalog *ai.Catalog
 	// Monthly is Founder's monthly budget (foundry.agent), in millionths of
 	// a dollar.
-	Monthly int64
+	Monthly model.Cap
 	Now     func() time.Time
 }
 
@@ -222,7 +222,7 @@ func (w *Titler) Write(ctx context.Context, turn *model.FoundryAgentTurn) bool {
 	}
 	prompt := int64((len(system)+len(user)+len(titleToolSchema))/3 + 1)
 	room := binding.Room(titleMaxOutput)
-	if spent+titleCalls*binding.Pricer.Micros(llm.Usage{In: prompt, Out: int64(room)}) > w.Monthly {
+	if !w.Monthly.Allows(spent + titleCalls*binding.Pricer.Micros(llm.Usage{In: prompt, Out: int64(room)})) {
 		logger.Info("thread title: Founder's monthly budget is spent; the first line stays")
 		return false
 	}

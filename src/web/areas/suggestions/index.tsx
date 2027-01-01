@@ -233,7 +233,7 @@ function SuggestionCard({
         fillFinding: s.fingerprint,
       });
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setPending(false);
       void qc.invalidateQueries({ queryKey: [ws, "ontology", o] });

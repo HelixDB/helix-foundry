@@ -61,13 +61,14 @@ ON DUPLICATE KEY UPDATE owed_at=NOW(6), due_at=GREATEST(COALESCE(due_at, NOW(6))
 // (SKIP LOCKED), checked with plain reads. A load or ontology gone loses its
 // row, a load no longer current is due no more (it is owed again as it
 // becomes current), and a load whose index isn't whole yet is looked at
-// again in a minute. Nil when none is due.
+// again in a minute. One of a workspace that may start no work
+// (Workspaces.Stopped) stays due until it may. Nil when none is due.
 func (s *mysqlDB) ClaimFoundryReviewAdvice(ctx context.Context, workerID string, lease time.Duration) (*model.FoundryReviewAdviceClaim, error) {
 	var claim *model.FoundryReviewAdviceClaim
 	err := s.WithTx(ctx, func(db Store) error {
 		tx := db.(*mysqlDB)
 		rows, err := tx.db.QueryContext(ctx, `SELECT load_id, workspace_id, ontology_id, owed_at FROM foundry_review_advice_loads
-WHERE due_at <= NOW(6) ORDER BY due_at LIMIT ? FOR UPDATE SKIP LOCKED`, foundryReviewAdviceClaimRows)
+WHERE due_at <= NOW(6) AND NOT `+tx.workspaces.Stopped("foundry_review_advice_loads.workspace_id")+` ORDER BY due_at LIMIT ? FOR UPDATE SKIP LOCKED`, foundryReviewAdviceClaimRows)
 		if err != nil {
 			return err
 		}

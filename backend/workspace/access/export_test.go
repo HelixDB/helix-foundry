@@ -21,3 +21,13 @@ func UseMethods() []string {
 	slices.Sort(out)
 	return out
 }
+
+// PlanNeedMethods are the methods the planNeeds table names, sorted.
+func PlanNeedMethods() []string {
+	out := make([]string, 0, len(planNeeds))
+	for m := range planNeeds {
+		out = append(out, m)
+	}
+	slices.Sort(out)
+	return out
+}

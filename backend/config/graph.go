@@ -26,6 +26,12 @@ type GraphConfig struct {
 	// Agent.MaxWorkBytes. A deployment that runs a worker per pod keeps 1 and
 	// runs more jobs with more replicas.
 	Concurrency int `koanf:"concurrency"`
+	// MaxRunningPerWorkspace is how many jobs of one workspace run at once
+	// across the workers, deletes aside, so one workspace can't hold every
+	// worker: a deployment of many keeps it below its workers' slots (replicas
+	// times Concurrency), and one that runs a single workspace sets it to
+	// Concurrency.
+	MaxRunningPerWorkspace int `koanf:"max_running_per_workspace"`
 	// Timeout bounds one attempt: downloads, Ingest and Extract.
 	Timeout time.Duration `koanf:"timeout"`
 	// MaxAttempts caps a job's attempts at a failure a retry may fix; the
@@ -49,8 +55,8 @@ type GraphConfig struct {
 	DocumentsInFlight int `koanf:"documents_in_flight"`
 	// MaxJobUSD caps one job's model spend; MonthlyUSD a workspace's per
 	// calendar month, across its ontologies, checked before work is queued
-	// and when it runs (MonthBudget). Work no person started stops MaxJobUSD
-	// short of MonthlyUSD, which must be above it.
+	// and when it runs (MonthBudget). MonthlyUSD is at least MaxJobUSD, or 0,
+	// which spends nothing, or -1, no cap, on a self-hosted install.
 	MaxJobUSD  float64 `koanf:"max_job_usd"`
 	MonthlyUSD float64 `koanf:"monthly_usd"`
 	// Apply makes a refresh bring the current load up to date in place,
@@ -117,14 +123,19 @@ type GraphAgentConfig struct {
 
 // MonthBudget is the graph budget of the UTC calendar month now is in: what
 // the workspace's jobs created since its first day may spend, MonthlyUSD,
-// of which work no person started leaves MaxJobUSD
+// of which work no person started leaves MaxJobUSD, or half the month where
+// that is less, so a month no larger than one job still refreshes
 // (model.FoundryGraphBudget.CapFor).
 func (g GraphConfig) MonthBudget(now time.Time) model.FoundryGraphBudget {
 	now = now.UTC()
+	reserve := g.MaxJobUSD
+	if g.MonthlyUSD != noCapUSD {
+		reserve = min(reserve, g.MonthlyUSD/2)
+	}
 	return model.FoundryGraphBudget{
 		Since:         time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC),
-		CapMicros:     int64(math.Round(g.MonthlyUSD * 1e6)),
-		ReserveMicros: int64(math.Round(g.MaxJobUSD * 1e6)),
+		CapMicros:     capMicros(g.MonthlyUSD),
+		ReserveMicros: int64(math.Round(reserve * 1e6)),
 	}
 }
 

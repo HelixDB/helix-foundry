@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/data/events"
 	"github.com/helixdb/helix-foundry/backend/data/snapshot"
 )
@@ -204,17 +205,13 @@ var testSource = Source{ConnectorID: "conn-1", Settings: json.RawMessage(`{"desc
 
 func TestEventsKind(t *testing.T) {
 	// The kind joins the catalog after every kind before it, so each keeps
-	// its place in the website's list (kinds added since follow it), and the
-	// plan catalog knows its name.
+	// its place in the website's list (kinds added since follow it).
 	t.Run("follows the kinds before it", func(t *testing.T) {
 		kinds := NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{}).Kinds()
 		at := slices.IndexFunc(kinds, func(k Kind) bool { return k.Name() == "events" })
 		s3 := slices.IndexFunc(kinds, func(k Kind) bool { return k.Name() == "s3" })
 		if at < 0 || s3 < 0 || s3 > at || kinds[at].DisplayName() != "API source" || kinds[at].Hint("anything") != "" {
-			t.Fatalf("kinds = %v", KindNames())
-		}
-		if names := KindNames(); names[at] != "events" {
-			t.Fatalf("KindNames = %v", names)
+			t.Fatalf("events is at %d of %v", at, config.ConnectorKinds())
 		}
 	})
 	// A request sets the description and the text field and nothing else:
@@ -268,7 +265,7 @@ func TestEventsKind(t *testing.T) {
 		kinds := NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{Extracted: 500}).Kinds()
 		at := slices.IndexFunc(kinds, func(k Kind) bool { return k.Name() == "clay" })
 		if at < 0 || at+1 >= len(kinds) || kinds[at+1].Name() != "events" || kinds[at].DisplayName() != "Clay" {
-			t.Fatalf("kinds = %v", KindNames())
+			t.Fatalf("clay is at %d of %v", at, config.ConnectorKinds())
 		}
 		if _, ok := kinds[at].(DocumentKind); !ok {
 			t.Fatal("Clay keeps no Pieces set")

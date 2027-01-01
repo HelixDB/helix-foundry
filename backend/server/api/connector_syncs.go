@@ -52,7 +52,7 @@ func (s *Service) SyncConnector(ctx context.Context, req *foundryv1.SyncConnecto
 	if err != nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "connector kind %q is no longer supported", c.Kind)
 	}
-	if err := s.requireKind(ctx, c.WorkspaceID, kind); err != nil {
+	if err := requireOffered(catalog, kind); err != nil {
 		return nil, err
 	}
 	if c.Account != nil && c.Account.Broken != nil {

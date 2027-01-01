@@ -1,14 +1,15 @@
 import "./ask.css";
+import { useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { RelativeTime, SkeletonText, cx, useMedia } from "../../kit";
+import { Button, RelativeTime, SkeletonText, cx, useMedia } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { askOntologyId, askView, threadsOf } from "./ask-model";
 import { withLoad } from "./model";
 import { readAccess } from "../workspace/access-model";
-import { ontologyQueries, questionQueries } from "./queries";
+import { moreQuestions, ontologyQueries, questionQueries } from "./queries";
 import { errorText } from "../../api";
 
 // Ask's threads, in the shell's sidebar under the sections (and, on a narrow
@@ -29,6 +30,35 @@ export function AskThreads({ onNavigate }: { onNavigate?: () => void }) {
   return <Threads key={o} ontologyId={o} onNavigate={onNavigate} />;
 }
 
+/** The end of a list with more to read: `read` reads its next page. */
+export function ShowMore({
+  read,
+  children,
+}: {
+  read: () => Promise<void>;
+  children: string;
+}) {
+  const { notify } = useWorkspace(),
+    [pending, setPending] = useState(false);
+  return (
+    <p className="ak-threads-note">
+      <Button
+        size="sm"
+        variant="ghost"
+        pending={pending}
+        onClick={() => {
+          setPending(true);
+          void read()
+            .catch((e: unknown) => notify(errorText(e), e))
+            .finally(() => setPending(false));
+        }}
+      >
+        {children}
+      </Button>
+    </p>
+  );
+}
+
 function Threads({
   ontologyId: o,
   onNavigate,
@@ -40,6 +70,7 @@ function Threads({
   // list. Through grants, the budget is the asker's own.
   const me = useWorkspace(),
     { id: ws } = me,
+    qc = useQueryClient(),
     [params] = useSearchParams();
   const read = useQuery(ontologyQueries.ontology(ws, o)),
     ontology = read.data?.ontology;
@@ -145,6 +176,11 @@ function Threads({
                 );
               })}
             </ul>
+            {list.data.nextPageToken && (
+              <ShowMore read={() => moreQuestions(qc, ws, o)}>
+                Show older threads
+              </ShowMore>
+            )}
           </section>
         )}
       </nav>

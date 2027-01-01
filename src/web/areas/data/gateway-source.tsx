@@ -6,7 +6,6 @@ import { trackEvent } from "../../analytics";
 import { Button, CopyButton } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
-import { ProGate, isProRequired } from "../workspace/pro-gate";
 import { External } from "./connection-guides";
 import { createConnector, updateConnector } from "./data-api";
 import { EventSourceTokens } from "./event-source-tokens";
@@ -137,14 +136,11 @@ export function GatewaySourceForm({
           {connector ? "Save changes" : "Create connection"}
         </Button>
       </form>
-      {error &&
-        (isProRequired(error) ? (
-          <ProGate feature="SharePoint Server connections" />
-        ) : (
-          <p role="alert" className="error-box">
-            {errorText(error)}
-          </p>
-        ))}
+      {error && (
+        <p role="alert" className="error-box">
+          {errorText(error)}
+        </p>
+      )}
     </div>
   );
 }

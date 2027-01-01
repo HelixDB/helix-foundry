@@ -92,10 +92,16 @@ import {
   type MockRequest,
   type MockRoute,
 } from "../http";
-import { PROD_STAMP, config, onReset } from "../state";
+import {
+  PROD_STAMP,
+  config,
+  onReset,
+  LOCAL_TOKEN,
+  hostedLimit,
+} from "../state";
 import { tracked } from "./workflows";
 import { aiModel } from "./ai";
-import { isFoundryPro } from "./billing";
+import { isFoundryPro, stopped } from "./billing";
 import { connectionName, storedConnector, workspaceConnectors } from "./data";
 import { slackTableRows } from "./data-sources";
 import {
@@ -334,11 +340,18 @@ const knobs = config as typeof config & Knobs;
  * A workspace's month of loads (foundry.graph.monthly_usd): dev's $100, or
  * prod's $50 with MOCK_STAMP=prod.
  */
-export const MONTH_CAP_MICROS = PROD_STAMP ? 50_000_000 : 100_000_000;
+export const MONTH_CAP_MICROS = hostedLimit(
+  PROD_STAMP ? 50_000_000 : 100_000_000,
+);
 const STEP_MS = 1200,
   DOCUMENT_USD_MICROS = 18_400,
-  // A load's cap (foundry.graph.max_job_usd): dev's $20, or prod's $10.
-  LOAD_CAP_MICROS = PROD_STAMP ? 10_000_000 : 20_000_000,
+  // A load's cap (foundry.graph.max_job_usd): dev's $20, or prod's $10; an
+  // install's $100.
+  LOAD_CAP_MICROS = LOCAL_TOKEN
+    ? 100_000_000
+    : PROD_STAMP
+      ? 10_000_000
+      : 20_000_000,
   // The current load, one to roll back to and the newest others, in all
   // (foundry.graph.retain_loads).
   RETAIN_LOADS = 5,
@@ -2418,6 +2431,11 @@ function finish(
 // Moves a job along the clock, a step at a time.
 function advance(j: StoredJob) {
   const step = j.plan.stepMs;
+  // Queued in a workspace whose plan has ended, it waits, but for a delete.
+  if (j.status === "queued" && j.kind !== "delete" && stopped(j.workspaceId)) {
+    j.at = Date.now();
+    return;
+  }
   while (live(j)) {
     // Parked while the enrichment worker looks people up.
     const l = j.kind === "load" ? loadById(j.loadId) : undefined;
