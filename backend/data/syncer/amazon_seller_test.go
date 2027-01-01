@@ -32,6 +32,7 @@ var (
 const (
 	amazonDE     = "A1PA6795UKMFR9"
 	amazonLedger = "GET_LEDGER_SUMMARY_VIEW_DATA"
+	amazonVAT    = "GET_VAT_TRANSACTION_DATA"
 )
 
 // amazonSeller is a seller in Amazon.de a test edits between syncs: its
@@ -47,6 +48,11 @@ type amazonSeller struct {
 	ledger map[string]int
 	// cancelled is a report type Amazon cancels, refused one it won't take.
 	cancelled, refused string
+	// invoice is the VAT invoice number of each movement the VAT report
+	// gives, by its day, whose document takes a restricted token, which
+	// Amazon gives unless it is unrestricted.
+	invoice      map[string]string
+	unrestricted bool
 }
 
 func (s *amazonSeller) serve(t *testing.T) string {
@@ -61,7 +67,11 @@ func (s *amazonSeller) serve(t *testing.T) string {
 		defer s.mu.Unlock()
 		q, p := r.URL.Query(), r.URL.Path
 		// The token endpoint and presigned documents take no access token.
-		if p != "/auth/o2/token" && !strings.HasPrefix(p, "/files/") && r.Header.Get("X-Amz-Access-Token") != "Atza|access" {
+		token := "Atza|access"
+		if n, err := strconv.Atoi(strings.TrimPrefix(p, "/reports/2021-06-30/documents/")); err == nil && strings.HasPrefix(s.reports[n-1], amazonVAT+"|") {
+			token = "Atz.sprdt|" + p
+		}
+		if p != "/auth/o2/token" && !strings.HasPrefix(p, "/files/") && r.Header.Get("X-Amz-Access-Token") != token {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -74,6 +84,17 @@ func (s *amazonSeller) serve(t *testing.T) string {
 				return
 			}
 			answer(w, map[string]any{"access_token": "Atza|access", "expires_in": 3600})
+		case p == "/tokens/2021-03-01/restrictedDataToken":
+			var body struct {
+				Resources []struct {
+					Path string `json:"path"`
+				} `json:"restrictedResources"`
+			}
+			if _ = json.NewDecoder(r.Body).Decode(&body); s.unrestricted || len(body.Resources) != 1 {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			answer(w, map[string]any{"restrictedDataToken": "Atz.sprdt|" + body.Resources[0].Path, "expiresIn": 3600})
 		case p == "/sellers/v1/marketplaceParticipations":
 			answer(w, map[string]any{"payload": []any{map[string]any{
 				"marketplace":   map[string]any{"id": amazonDE, "name": "Amazon.de", "countryCode": "DE", "defaultCurrencyCode": "EUR", "domainName": "www.amazon.de"},
@@ -163,6 +184,14 @@ func (s *amazonSeller) report(asked string) string {
 		for _, date := range slices.Sorted(maps.Keys(s.ledger)) {
 			if day, _ := time.Parse(time.DateOnly, date); !day.Before(start) && !day.After(end) {
 				out += fmt.Sprintf("%s\tX1\tSKU-1\tSELLABLE\t%d\tDE\t\n", day.Format("01/02/2006"), s.ledger[date])
+			}
+		}
+		return out
+	case amazonVAT:
+		out := "ACTIVITY_TRANSACTION_ID\tTRANSACTION_TYPE\tTRANSACTION_EVENT_ID\tSELLER_SKU\tVAT_INV_NUMBER\n"
+		for _, date := range slices.Sorted(maps.Keys(s.invoice)) {
+			if day, _ := time.Parse(time.DateOnly, date); !day.Before(start) && day.Before(end) {
+				out += fmt.Sprintf("ACT-%s\tSALE\t303-1\tSKU-1\t%s\n", date, s.invoice[date])
 			}
 		}
 		return out
@@ -464,5 +493,45 @@ func TestAmazonSellerLiveSyncs(t *testing.T) {
 	}
 	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges {
 		t.Fatalf("second sync mode = %s", res.Mode)
+	}
+}
+
+// TestAmazonSellerVATSyncs: a restricted token Amazon refuses fails the VAT
+// transactions alone, and they are read within the hour it gives one; a
+// movement Amazon restates is replaced.
+func TestAmazonSellerVATSyncs(t *testing.T) {
+	const name = "vat_transactions"
+	now := time.Now().UTC()
+	day := func(n int) string { return now.AddDate(0, 0, n).Format(time.DateOnly) }
+	settings := `{"region":"eu","client_id":"` + amazonClientID + `","history_start":"` + day(-10) + `","extra_tables":["` + name + `"]}`
+	seller := &amazonSeller{orders: map[string]time.Time{"303-1": now.AddDate(0, 0, -3)}, unrestricted: true,
+		invoice: map[string]string{day(-5): "INV-1", day(-4): "INV-2"}}
+	api := seller.serve(t)
+	f, at := amazonSellerFixture(t, "pro", api, api+"/auth/o2/token", settings, amazonSecret, amazonToken), time.Now()
+	f.syncer.Now = func() time.Time { return at }
+
+	_, err := f.syncer.Run(t.Context(), newSync("sync-1"))
+	if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || !strings.HasPrefix(fl.Message, "table "+name) || !strings.Contains(fl.Message, "lacks the Tax Invoicing role") {
+		t.Fatalf("a refused token: %+v", fl)
+	}
+	if len(f.store.tables) != len(amazonSellerTables) || f.store.tables[name] != nil || len(f.snapshotRows(t, "order_items")) != 1 {
+		t.Fatalf("tables = %v", slices.Sorted(maps.Keys(f.store.tables)))
+	}
+	set := func(invoice map[string]string) {
+		seller.mu.Lock()
+		defer seller.mu.Unlock()
+		seller.unrestricted, seller.invoice = false, invoice
+	}
+	set(seller.invoice)
+	at = at.Add(time.Hour)
+	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges || len(f.snapshotRows(t, name)) != 2 {
+		t.Fatalf("mode = %s, rows = %v", res.Mode, f.snapshotRows(t, name))
+	}
+	set(map[string]string{day(-5): "INV-1", day(-4): "INV-2-REV"})
+	due := f.store.tables[name].ReconciledAt.Add(-24 * time.Hour)
+	f.store.tables[name].ReconciledAt = &due
+	f.run(t, "sync-3")
+	if rows := strings.Join(f.snapshotRows(t, name), "\n"); len(f.snapshotRows(t, name)) != 2 || !strings.Contains(rows, `"INV-1"`) || !strings.Contains(rows, `"INV-2-REV"`) {
+		t.Fatalf("rows = %s", rows)
 	}
 }

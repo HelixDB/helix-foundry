@@ -151,7 +151,7 @@ Beside each table's snapshot Foundry keeps what is known of the days it covers a
 - **Short** is what a full read found missing by the source's own count (`Shortfaller`; Shopify's orders by month), until a full read finds otherwise.
 - **A load** pins both with each snapshot (`foundry_load_jobs.sources`, `foundry_load_sources.coverage`), so `FoundryLoadSource` says what the load holds, not what the connector synced since.
 
-Known today: Google Ads' and Meta Ads' daily reports and Meta's invoices, Microsoft Ads, Triple Whale, Klaviyo's events and reports, Amazon's orders, returns, finances, ledger and sales reports, Shopify's reports, Databuddy (all but websites), PostHog's events and daily counts, and a REST definition's root table with a window. Every other table is unknown.
+Known today: Google Ads' and Meta Ads' daily reports and Meta's invoices, Microsoft Ads, Triple Whale, Klaviyo's events and reports, Amazon's orders, returns, finances, ledger, VAT and sales reports, Shopify's reports, Databuddy (all but websites), PostHog's events and daily counts, and a REST definition's root table with a window. Every other table is unknown.
 
 ## What a generation's attempt leaves
 

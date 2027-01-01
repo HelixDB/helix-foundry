@@ -3510,7 +3510,7 @@ describe("testing and creating", () => {
       },
     });
     expect(test(seller({ extraTables: ["orders"] })).message).toBe(
-      '"orders" is no table this connector can add: choose transaction_breakdowns, fba_fee_estimates, fba_inventory_ledger, storage_fees, long_term_storage_fees, storage_overage_fees, reimbursements, removal_orders, removal_shipments, stranded_inventory, replacements, seller_feedback or seller_performance',
+      '"orders" is no table this connector can add: choose transaction_breakdowns, fba_fee_estimates, fba_inventory_ledger, storage_fees, long_term_storage_fees, storage_overage_fees, reimbursements, removal_orders, removal_shipments, stranded_inventory, replacements, seller_feedback, seller_performance or vat_transactions',
     );
     expect(
       test(seller({ extraTables: ["storage_fees"], reportMonths: 19 })).message,
@@ -3549,6 +3549,36 @@ describe("testing and creating", () => {
       "replacements: Amazon reports replacements only in North America and India",
       "seller_performance: the app lacks the Selling Partner Insights role: add it to the app in Seller Central, authorize the app again and enter the new refresh token",
     ]);
+    // VAT transactions take a role of their own, in the stores Amazon
+    // reports VAT for, and at least 2 months whatever is chosen.
+    const vat = (extra: Record<string, unknown> = {}, word = "") =>
+      tested(seller({ extraTables: ["vat_transactions"], ...extra }, word));
+    expect(keys(vat())).toMatchObject({
+      vat_transactions:
+        "activity_transaction_id+transaction_type+transaction_event_id+seller_sku",
+    });
+    expect(vat({}, "notax").discovery.unavailable).toEqual([
+      "vat_transactions: the app lacks the Tax Invoicing role: add it to the app in Seller Central, authorize the app again and enter the new refresh token",
+    ]);
+    expect(
+      vat({ region: "na", marketplaceIds: [] }).discovery.unavailable,
+    ).toEqual([
+      "vat_transactions: Amazon reports VAT transactions only for Belgium, France, Germany, Ireland, Italy, the Netherlands, Poland, Spain, Sweden, the UK, Saudi Arabia and the UAE",
+    ]);
+    const reports = (extraTables: string[]) =>
+      Number(
+        /about (\d+) reports/.exec(
+          tested(
+            seller({
+              historyStart: "",
+              marketplaceIds: [],
+              extraTables,
+              reportMonths: 1,
+            }),
+          ).discovery.warnings[0],
+        )![1],
+      );
+    expect(reports(["vat_transactions"]) - reports(["storage_fees"])).toBe(1);
     // Months go only with a dated stream, and 3 is the default.
     expect(
       tested(seller({ extraTables: ["stranded_inventory"], reportMonths: 6 }))

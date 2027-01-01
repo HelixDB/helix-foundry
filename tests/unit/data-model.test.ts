@@ -2323,9 +2323,11 @@ describe("credential forms", () => {
       "replacements",
       "seller_feedback",
       "seller_performance",
+      "vat_transactions",
     ]);
     expect(amazonDated("fba_inventory_ledger")).toBe(true);
     expect(amazonDated("storage_fees")).toBe(true);
+    expect(amazonDated("vat_transactions")).toBe(true);
     expect(amazonDated("seller_performance")).toBe(false);
     expect(amazonDated("transaction_breakdowns")).toBe(false);
   });
