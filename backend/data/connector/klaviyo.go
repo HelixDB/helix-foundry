@@ -77,6 +77,10 @@ const (
 	// klaviyoProfileRanges are the ranges of creation time a full read of
 	// profiles pages at once.
 	klaviyoProfileRanges = 4
+	// klaviyoGroupsAtOnce are the lists or segments whose members are read at
+	// once. Their pages take about 0.6 seconds each, so one at a time reaches
+	// a seventh of the pace Klaviyo allows.
+	klaviyoGroupsAtOnce = 8
 	// klaviyoSeriesDays are the days one daily series report reads: Klaviyo
 	// reads at most 60.
 	klaviyoSeriesDays = 59
@@ -1273,28 +1277,35 @@ func (r klaviyoRead) listMembers(ctx context.Context, since time.Time) error {
 	if err != nil {
 		return err
 	}
-	for _, id := range lists {
-		if err := r.c.members(ctx, "lists", id, since, func(row map[string]any) error { return r.put("list_members", row) }); err != nil {
-			return err
-		}
-	}
-	return nil
+	return r.groupMembers(ctx, "lists", "list_members", lists, since, func(string) error { return nil })
 }
 
 // segmentMembers writes the chosen segments' members who joined after
 // since (zero: all of them). A chosen segment that is gone fails the read:
 // its rows would leave as if it had none.
 func (r klaviyoRead) segmentMembers(ctx context.Context, since time.Time) error {
-	for _, id := range r.s.SegmentIDs {
-		err := r.c.members(ctx, "segments", id, since, func(row map[string]any) error { return r.put("segment_members", row) })
-		if errors.Is(err, errKlaviyoNotFound) {
-			return refused(nil, "Klaviyo has no segment %s; choose segments this account has", id)
-		}
-		if err != nil {
+	return r.groupMembers(ctx, "segments", "segment_members", r.s.SegmentIDs, since, func(id string) error {
+		return refused(nil, "Klaviyo has no segment %s; choose segments this account has", id)
+	})
+}
+
+// groupMembers writes to table the members of the lists or segments ids
+// names, klaviyoGroupsAtOnce of them at once under their shared pace. gone is
+// what one that no longer exists ends the read with, nil to skip it.
+func (r klaviyoRead) groupMembers(ctx context.Context, group, table string, ids []string, since time.Time, gone func(id string) error) error {
+	write := r.locked(table)
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(klaviyoGroupsAtOnce)
+	for _, id := range ids {
+		g.Go(func() error {
+			err := r.c.members(gctx, group, id, since, write)
+			if errors.Is(err, errKlaviyoNotFound) {
+				return gone(id)
+			}
 			return err
-		}
+		})
 	}
-	return nil
+	return g.Wait()
 }
 
 // campaigns writes the campaigns filter names (empty: all of them) and
