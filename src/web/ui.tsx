@@ -44,7 +44,10 @@ export type WorkspaceValue = ShellWorkspace & {
   // anyone but a grantee whose Usage permission is off. A grantee sees the runs it
   // started of an ontology in `partial`, and every run of the others.
   workflows: boolean;
-  notify: (text: string, error?: boolean) => void;
+  // A toast. `error` marks one that says something went wrong: what failed,
+  // where a call did, so a refusal the shell has said already (the plan has
+  // ended) isn't said again.
+  notify: (text: string, error?: unknown) => void;
 };
 
 export const WorkspaceContext = createContext<WorkspaceValue>({
@@ -88,7 +91,7 @@ export function useAction() {
         if (message) notify(message);
         return result;
       } catch (e) {
-        notify(failed ? `${failed}. ${errorText(e)}` : errorText(e), true);
+        notify(failed ? `${failed}. ${errorText(e)}` : errorText(e), e);
         return undefined;
       } finally {
         setPending(false);

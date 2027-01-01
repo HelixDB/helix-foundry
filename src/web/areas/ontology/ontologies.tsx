@@ -132,7 +132,7 @@ export function DeleteOntology() {
       await qc.invalidateQueries({ queryKey: [id, "ontologies"] });
       qc.removeQueries({ queryKey: [id, "ontology", o] });
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
       setConfirming(false);
     } finally {
       setPending(false);

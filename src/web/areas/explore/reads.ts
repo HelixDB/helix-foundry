@@ -2,7 +2,6 @@ import type { EntityRef } from "../../../shared/foundry-read";
 import type { FoundryOntology } from "../../../shared/wfe";
 import {
   ReadFailed,
-  queriesPaused,
   type DatabaseQueryTarget,
   type DynamicQueryRequest,
   type QueryExecutor,
@@ -85,14 +84,11 @@ export function startingOf(error: unknown) {
 }
 
 /**
- * A query error's paused failure: the workspace's Helix billing pauses the
- * database's queries (queriesPaused), so its page says why instead of
- * offering to read again.
+ * Whether a read failed because its database's queries are paused, so its
+ * page says that instead of offering to read again.
  */
-export function pausedOf(error: unknown) {
-  return error instanceof ReadFailed && queriesPaused(error.failure)
-    ? error.failure
-    : null;
+export function isPaused(error: unknown) {
+  return error instanceof ReadFailed && error.failure.kind === "disabled";
 }
 
 /**

@@ -35,11 +35,12 @@ const (
 
 // Deps are what StepInput reads: the store, the workspace's AI setting
 // (ai.Resolver, whose Usable refuses model work as the workers would), and
-// foundry.ontology.max_tables (0 for no cap).
+// foundry.ontology.max_tables and max_document_sets (model.NoCap for none).
 type Deps struct {
-	Store     Store
-	AI        AISetting
-	MaxTables int
+	Store           Store
+	AI              AISetting
+	MaxTables       model.Cap
+	MaxDocumentSets model.Cap
 }
 
 // AISetting refuses a workspace's model work before any is queued, as
@@ -91,7 +92,7 @@ func refused(format string, args ...any) *Refusal {
 //     DraftSet); the sample company's data, unless the head's input
 //     already reads it (it drafts only the sample's own ontology); own
 //     sources with no table, file or text to read; more than
-//     MaxDocumentSets sets or deps.MaxTables tables and files.
+//     deps.MaxDocumentSets sets or deps.MaxTables tables and files.
 //
 // It holds too_large (model.HoldTooLarge) when the head's definition is
 // within 256 KiB of engine.MaxDefinitionBytes, or its base (review
@@ -166,7 +167,7 @@ func StepInput(ctx context.Context, deps Deps, plan *model.OntologyPlan, step En
 	if err != nil {
 		return nil, nil, err
 	}
-	if reads := len(own.tables) + len(own.files) + len(iface.tables) + len(iface.files); deps.MaxTables > 0 && reads > deps.MaxTables {
+	if reads := len(own.tables) + len(own.files) + len(iface.tables) + len(iface.files); !deps.MaxTables.Allows(int64(reads)) {
 		return nil, refused("%s reads %d tables and files with those it uses, and one generation covers at most %d: give it fewer sources",
 			entry.Name, reads, deps.MaxTables), nil
 	}
@@ -174,7 +175,7 @@ func StepInput(ctx context.Context, deps Deps, plan *model.OntologyPlan, step En
 	for _, f := range slices.Concat(own.files, iface.files) {
 		wantedSets = append(wantedSets, f.SetID)
 	}
-	readSets, err := ReadSets(b.sets, wantedSets)
+	readSets, err := ReadSets(b.sets, wantedSets, deps.MaxDocumentSets)
 	if err != nil { // ReadSets only refuses
 		return nil, refused("%s", err), nil
 	}

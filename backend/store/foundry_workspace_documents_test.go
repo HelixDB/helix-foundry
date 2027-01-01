@@ -184,7 +184,7 @@ func TestFoundryLoadScope(t *testing.T) {
 		ownB := s.b.uploaded(t, "ownB")
 		job := s.a.load(t, "L1")
 		ownA := s.a.uploaded(t, "ownA")
-		_, err := s.a.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
+		_, err := s.a.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute, 100)
 		require.NoError(t, err)
 		require.NoError(t, s.a.db.RecordFoundryDocumentExtraction(ctx, job, "w1", extracted(ownA), false))
 		assert.ErrorContains(t, s.a.db.RecordFoundryDocumentExtraction(ctx, job, "w1", extracted(ownB), false), "did not join")
@@ -269,10 +269,10 @@ func TestFoundryDocumentFanOut(t *testing.T) {
 		assert.Empty(t, pending, "it joins the load being written; the owed extract snapshots the current load")
 
 		// B's load fails, so B1 stays current, and its owed extract reads the document.
-		job, err := s.b.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute)
+		job, err := s.b.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute, 100)
 		require.NoError(t, err)
 		for job != nil && job.OntologyID != s.b.ontology.ID {
-			job, err = s.b.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute)
+			job, err = s.b.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute, 100)
 			require.NoError(t, err)
 		}
 		require.NotNil(t, job)
@@ -479,7 +479,7 @@ func TestFoundryOntologyDocuments(t *testing.T) {
 		general := generalSetID(s.a.ontology.ID)
 		read, failed, review := s.a.uploaded(t, "read"), s.a.uploaded(t, "failed"), s.a.uploaded(t, "review")
 		load := s.a.loadReading(t, "L1", general)
-		job, err := s.a.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
+		job, err := s.a.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute, 100)
 		require.NoError(t, err)
 		require.NoError(t, s.a.db.RecordFoundryDocumentExtraction(ctx, job.ID, "w1", extracted(read), false))
 		e := extracted(failed)

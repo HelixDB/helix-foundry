@@ -565,8 +565,7 @@
   color: var(--hf-muted);
   font-size: inherit;
 }
-.dc-sync-failed,
-.dc-pro-gate {
+.dc-sync-failed {
   margin-bottom: var(--hf-space-2);
 }
 /* A connection's page: one box, the page header's, with its logo filling it.
@@ -1095,12 +1094,6 @@
   color: var(--hf-muted);
   font-size: var(--hf-text-sm);
   line-height: 1.45;
-}
-.dc-tile-tags {
-  display: flex;
-  align-items: center;
-  grid-column: 3;
-  grid-row: 1;
 }
 .dc-tile-count {
   color: var(--hf-muted);

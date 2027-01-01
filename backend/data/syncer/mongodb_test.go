@@ -136,14 +136,6 @@ func TestMongoDBSyncsByCursorField(t *testing.T) {
 	}
 }
 
-// MongoDB is a Pro kind: a Free workspace's sync is refused.
-func TestMongoDBNeedsPro(t *testing.T) {
-	f, _ := mongodbFixture(t, "free", "")
-	if _, err := f.syncer.Run(t.Context(), f.sync); err == nil {
-		t.Fatal("a Free workspace synced MongoDB")
-	}
-}
-
 func must[T any](v T, err error) T {
 	if err != nil {
 		panic(err)

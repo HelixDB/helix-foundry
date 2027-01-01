@@ -4,7 +4,7 @@ import type {
 } from "../../../shared/wfe";
 import { PAUSED_QUERIES } from "../../../shared/wfe";
 import { SELF_HOSTED } from "../../../shared/deployment";
-import { ApiError, api, sentence } from "../../api";
+import { ApiError, QUERIES_PAUSED, api } from "../../api";
 import { isRecord } from "../../../shared/json";
 
 // Runs v3 dynamic read queries against an ontology's database with the
@@ -109,9 +109,9 @@ export type DatabaseQueryFailureKind =
   /** WFE 400: a bad request shape. */
   | "invalid"
   /**
-   * Queries paused by the workspace's Helix billing: WFE 400 "tenant queries
-   * are disabled" or "queries … are paused: <why>", or an inner 402. See
-   * queriesPaused.
+   * The database's queries are paused: WFE 400 "tenant queries are disabled"
+   * or "queries … are paused: <why>" (PAUSED_QUERIES), or an inner 402 or
+   * tenant_disabled. Reading again changes nothing until Helix resumes them.
    */
   | "disabled"
   /** WFE 429 for a request or response over the broker's limit. */
@@ -313,8 +313,6 @@ const MESSAGES = {
     "You don’t have read access to this database. Ask a workspace owner or admin to grant Query read on its project.",
   notFound:
     "This database wasn’t found. It may have been deleted, or it isn’t in this workspace.",
-  billingDisabled:
-    "Queries are paused for this database because of the workspace’s Helix billing. Check Billing in the Helix dashboard to resume.",
   requestTooLarge:
     "This query is too large to send. Send fewer ids or smaller values.",
   responseTooLarge:
@@ -411,8 +409,7 @@ function outerFailure(e: ApiError, elapsedMs: number): DatabaseQueryFailure {
     return fail("unavailable", MESSAGES.csrfRejected);
   switch (status) {
     case 400: {
-      const paused = pausedFailure(message);
-      if (paused) return fail("disabled", paused.message);
+      if (PAUSED_QUERIES.test(message)) return fail("disabled", QUERIES_PAUSED);
       return fail(
         "invalid",
         message
@@ -539,13 +536,7 @@ export function databaseResponseResult(
       body: body ?? undefined,
     };
     if (status === 402 || envelope.code === "tenant_disabled")
-      return failure(
-        "disabled",
-        status,
-        MESSAGES.billingDisabled,
-        elapsedMs,
-        extra,
-      );
+      return failure("disabled", status, QUERIES_PAUSED, elapsedMs, extra);
     return failure(
       "database",
       status,
@@ -563,48 +554,6 @@ export function databaseResponseResult(
     bytes: response.bytes ?? new TextEncoder().encode(text).length,
     elapsedMs,
   };
-}
-
-// ============ Queries paused for billing ============
-
-/**
- * Why a read's database takes no queries, from its "disabled" failure: the
- * workspace has no active Helix plan ("no_plan", the WFE's "queries are
- * paused: the workspace has no active plan; choose a plan to resume"), or
- * another billing gate ("billing": a plan unpaid, a quota or credit spent,
- * or a pause the WFE gives no reason for). Null for any other failure.
- * Reading again changes neither: only the plan does.
- *
- * @example
- * queriesPaused({ ...refused, kind: "disabled", message: "Queries are paused: the workspace has no active plan; choose a plan to resume." }); // "no_plan"
- * queriesPaused({ ...refused, kind: "disabled", status: 402 }); // "billing"
- * queriesPaused({ ...refused, kind: "invalid" }); // null
- */
-export function queriesPaused(
-  failure: DatabaseQueryFailure,
-): "no_plan" | "billing" | null {
-  if (failure.kind !== "disabled") return null;
-  return /no active plan/i.test(failure.message) ? "no_plan" : "billing";
-}
-
-/**
- * The WFE's words for a database whose queries are paused, as its
- * "disabled" failure: "tenant queries are disabled", or its
- * FAILED_PRECONDITION's "queries … are paused: <why>" (it sends no reason
- * code), whose words the message keeps. Null for any other words. A load's
- * job keeps them as its error (ontology/model.ts loadPaused).
- *
- * @example
- * pausedFailure("queries are paused: the workspace has no active plan")?.message; // "Queries are paused: the workspace has no active plan."
- * pausedFailure("tenant queries are disabled")?.kind; // "disabled"
- * pausedFailure("the database refused a write"); // null
- */
-export function pausedFailure(message: string): DatabaseQueryFailure | null {
-  if (/tenant queries are disabled/i.test(message))
-    return failure("disabled", 400, MESSAGES.billingDisabled, 0);
-  return PAUSED_QUERIES.test(message)
-    ? failure("disabled", 400, sentence(message), 0)
-    : null;
 }
 
 // ============ A database that is still starting ============

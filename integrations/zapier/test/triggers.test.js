@@ -1,10 +1,21 @@
 "use strict";
 
 const { API, App, appTester, bundle, nock } = require("./setup");
-const { test, afterEach } = require("node:test");
+const clock = require("../src/clock");
+const { test, afterEach, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 
-afterEach(() => nock.cleanAll());
+// The sleeps between a poll's reads, which take no time here.
+const real = { ...clock };
+let slept = [];
+beforeEach(() => {
+  slept = [];
+  clock.sleep = async (ms) => void slept.push(ms);
+});
+afterEach(() => {
+  Object.assign(clock, real);
+  nock.cleanAll();
+});
 
 const run = (key, inputData) =>
   appTester(App.triggers[key].operation.perform, bundle(inputData));
@@ -237,19 +248,24 @@ test("a cannot_answer result without its words leaves them empty", async () => {
   assert.deepEqual([got.cannot_answer_reason, got.gap], ["", ""]);
 });
 
-test("new_answered_question reads at most the ten newest", async () => {
-  const questions = Array.from({ length: 12 }, (_, i) =>
+test("new_answered_question returns every finished question listed, 8 read a second", async () => {
+  const questions = Array.from({ length: 50 }, (_, i) =>
     question(`q${i}`, "answered", true),
   );
   const scope = nock(API)
     .get("/v1/ontologies/ont_1/questions")
     .reply(200, { questions });
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 50; i++) {
     scope
       .get(`/v1/ontologies/ont_1/questions/q${i}`)
       .reply(200, question(`q${i}`, "answered", true));
   }
-  assert.equal((await run("new_answered_question", ont)).length, 10);
+  const got = await run("new_answered_question", ont);
+  assert.deepEqual(
+    got.map((q) => q.id),
+    questions.map((q) => q.id),
+  );
+  assert.deepEqual(slept, Array(6).fill(1000));
   assert.ok(scope.isDone());
 });
 

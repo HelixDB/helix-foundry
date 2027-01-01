@@ -27,7 +27,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { jobSeen, trackEvent } from "../../analytics";
-import { api, ApiError } from "../../api";
+import { api, ApiError, errorText } from "../../api";
 import { useWorkspace } from "../../ui";
 import { POLL_MS } from "../ontology/queries";
 import {
@@ -45,7 +45,7 @@ import {
 // The workspace's documents and document sets (the Data area's), and what
 // an ontology reads of them. A document is an upload or a connector's (the
 // text of a row of one of its tables, in a set of the connector's own):
-// the workspace's list is its uploads, at most 200; a set's list pages
+// the workspace's list is its uploads, all of them; a set's list pages
 // through either, and `byIds` reads any by id. An upload is four steps:
 // hash the file (SHA-256, in the browser), create the document in a set
 // (the WFE answers with a presigned PUT, or the document the workspace
@@ -67,20 +67,21 @@ const setsBase = (ws: string) => `${foundry(ws)}/document-sets`;
 const ontologyDocs = (ws: string, o: string) =>
   `${foundry(ws)}/ontologies/${enc(o)}/documents`;
 
-// A workspace holds at most 200 uploads: 4 pages of 50, all read.
-async function every(path: string): Promise<FoundryDocument[]> {
+// Every document of a list, however many: 200 a page (the most the WFE
+// gives), until a page names no next one.
+async function every(
+  path: string,
+  query: Record<string, string> = {},
+): Promise<FoundryDocument[]> {
   const documents: FoundryDocument[] = [];
-  let token = "";
+  let pageToken = "";
   do {
     const page = await api<ListDocumentsResponse>(
-      path +
-        (token
-          ? `${path.includes("?") ? "&" : "?"}pageToken=${enc(token)}`
-          : ""),
+      `${path}?${new URLSearchParams({ ...query, pageSize: "200", ...(pageToken && { pageToken }) })}`,
     );
     documents.push(...(page.documents || []));
-    token = page.nextPageToken || "";
-  } while (token && documents.length < 1000);
+    pageToken = page.nextPageToken || "";
+  } while (pageToken);
   return documents;
 }
 
@@ -203,9 +204,7 @@ export const documentQueries = {
   list: (ws: string, o: string, status?: OntologyDocumentStatus) => ({
     queryKey: [ws, "ontology", o, "documents", status || ""],
     queryFn: async () => ({
-      documents: await every(
-        ontologyDocs(ws, o) + (status ? `?status=${enc(status)}` : ""),
-      ),
+      documents: await every(ontologyDocs(ws, o), status && { status }),
     }),
   }),
   /**
@@ -427,7 +426,7 @@ export async function uploadDocument(
     // INVALID_ARGUMENT refuses the file itself: trying again can't help.
     return end({
       step: "failed",
-      error: (e as Error).message,
+      error: errorText(e),
       retry: !(e instanceof ApiError && e.code === 3),
     });
   }

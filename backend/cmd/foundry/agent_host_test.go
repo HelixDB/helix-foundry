@@ -144,7 +144,7 @@ func TestFrontRunsAHelpersTurns(t *testing.T) {
 	require.Equal(t, 200, call(t, "POST", rest+"/agent-host/claim", paired.Token, claim, &claimed))
 	assert.Equal(t, turnID, claimed.Turn.ID)
 	assert.Equal(t, "claude_code", claimed.Turn.Runtime)
-	assert.Equal(t, 20, claimed.Turn.MaxSteps)
+	assert.Equal(t, 40, claimed.Turn.MaxSteps, "the turn's own cap, foundry.yaml's")
 	assert.Contains(t, claimed.Turn.System, workspaceID)
 	assert.Equal(t, "Which ontologies do I have?", claimed.Turn.Prompt)
 	assert.Equal(t, "default", claimed.Turn.Model, "its CLI runs on the model picked")

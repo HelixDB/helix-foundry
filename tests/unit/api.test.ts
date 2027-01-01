@@ -473,6 +473,22 @@ describe("sentence()", () => {
       expect(sentence(written)).toBe(written);
   });
 
+  it("replaces the billing gate's words, which name a plan nobody has in Foundry", async () => {
+    const { ApiError, QUERIES_PAUSED, errorText, sentence } = await load();
+    for (const words of [
+      "queries are paused: the workspace has no active plan; choose a plan to resume",
+      "queries are paused: overage is on but the credit balance is spent; top up to resume (gave up after 5 attempts)",
+      "queries for this database are paused; check the workspace's billing status or contact support",
+      "Tenant queries are disabled",
+    ]) {
+      expect(sentence(words)).toBe(QUERIES_PAUSED);
+      expect(errorText(new ApiError(words, 400, 9))).toBe(QUERIES_PAUSED);
+    }
+    expect(QUERIES_PAUSED).toBe(
+      "Queries on this database are paused. Contact Helix to turn them back on.",
+    );
+  });
+
   it("never capitalises a fragment that starts with a path or an identifier", async () => {
     const { sentence } = await load();
     for (const fragment of [

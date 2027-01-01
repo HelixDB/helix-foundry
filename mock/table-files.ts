@@ -3,6 +3,7 @@ import { compressors } from "hyparquet-compressors";
 import Papa from "papaparse";
 import type { DocumentMediaType } from "../src/shared/wfe";
 import { isRecord } from "../src/shared/json";
+import { tsvQuotes } from "../src/shared/tsv";
 
 // The mock's stand-in for the WFE's document worker reading a table file
 // once, when its upload completes (the backend's document/read): CSV and TSV split by their header,
@@ -64,10 +65,15 @@ export async function readTableFile(
     case "text/csv":
     case "text/tab-separated-values": {
       const name = mediaType === "text/csv" ? "CSV" : "TSV";
-      const parsed = Papa.parse<string[]>(bytes.toString("utf8"), {
-        delimiter: mediaType === "text/csv" ? "," : "\t",
-        skipEmptyLines: "greedy",
-      });
+      const text = bytes.toString("utf8");
+      const parsed = Papa.parse<string[]>(
+        name === "TSV" ? tsvQuotes(text) : text,
+        {
+          delimiter: mediaType === "text/csv" ? "," : "\t",
+          newline: name === "TSV" ? "\n" : undefined,
+          skipEmptyLines: "greedy",
+        },
+      );
       const [header, ...body] = parsed.data;
       if (!header?.length || parsed.errors.some((e) => e.type === "Quotes"))
         return unsupported(`It isn’t ${name}: no header row could be read.`);

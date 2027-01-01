@@ -66,7 +66,7 @@ ORDER BY d.created_at, d.id LIMIT 1`, d.WorkspaceID, d.SHA256))
 			}
 			// An abandoned upload no longer counts; asking for its URL again takes a place again.
 			n, err := tx.CountFoundryDocuments(ctx, d.WorkspaceID, limit.PendingSince)
-			if err == nil && n >= limit.Max {
+			if err == nil && !limit.Max.Allows(int64(n)+1) {
 				return ErrLimitExceeded
 			}
 			return err
@@ -80,7 +80,7 @@ ORDER BY d.created_at, d.id LIMIT 1`, d.WorkspaceID, d.SHA256))
 		if err != nil {
 			return err
 		}
-		if n >= limit.Max {
+		if !limit.Max.Allows(int64(n) + 1) {
 			return ErrLimitExceeded
 		}
 		if _, err := tx.db.ExecContext(ctx, `

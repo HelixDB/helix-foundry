@@ -10,7 +10,8 @@ import (
 )
 
 // billingDomain names the refusals a workspace's plan decides, which the
-// site routes by reason (FOUNDRY_PRO_REQUIRED: Settings › Billing).
+// site routes by reason (FOUNDRY_PRO_REQUIRED and FOUNDRY_PLAN_ENDED:
+// Settings › Plan).
 const billingDomain = "billing.helix-db.com"
 
 // foundryDomain names the refusals Foundry's site routes by reason.

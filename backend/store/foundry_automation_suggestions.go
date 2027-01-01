@@ -42,7 +42,8 @@ const foundryAssistantSettled = `(SELECT COALESCE(SUM(usd_micros), 0) FROM found
 // GetFoundryAutomationSuggestions returns a version's suggestions row;
 // ErrNotFound when none was queued.
 func (s *mysqlDB) GetFoundryAutomationSuggestions(ctx context.Context, ontologyID, versionID string) (*model.FoundryAutomationSuggestions, error) {
-	return scanFoundryAutomationSuggestions(s.db.QueryRowContext(ctx, "SELECT "+foundryAutomationSuggestionsColumns+`
+	return scanFoundryAutomationSuggestions(s.db.QueryRowContext(ctx, "SELECT "+foundryAutomationSuggestionsColumns+`,
+  `+dueFoundryAutomationSuggestions+` AND `+s.workspaces.Stopped("foundry_automation_suggestions.workspace_id")+`
 FROM foundry_automation_suggestions WHERE ontology_id=? AND version_id=?`, ontologyID, versionID))
 }
 
@@ -58,11 +59,11 @@ FROM foundry_automation_suggestions WHERE ontology_id=? AND version_id=?`, ontol
 //   - else the row is made, or the failed one reset, queued with no
 //     attempts, and the queue is entered in the ledger.
 func (s *mysqlDB) QueueFoundryAutomationSuggestions(ctx context.Context, workspaceID, ontologyID, versionID string, questions []string,
-	perHour int, retryAfter time.Duration) (*model.FoundryAutomationSuggestions, error) {
+	perHour model.Cap, retryAfter time.Duration) (*model.FoundryAutomationSuggestions, error) {
 	switch {
 	case workspaceID == "" || ontologyID == "" || versionID == "":
 		return nil, fmt.Errorf("automation suggestions are queued for a workspace's ontology version")
-	case perHour < 1 || retryAfter <= 0:
+	case !perHour.Allows(1) || retryAfter <= 0:
 		return nil, fmt.Errorf("automation suggestions' limits must be positive")
 	}
 	if questions == nil {
@@ -89,12 +90,12 @@ FROM foundry_automation_suggestions WHERE ontology_id=? AND version_id=? FOR UPD
 			out, err = tx.GetFoundryAutomationSuggestions(ctx, ontologyID, versionID)
 			return err
 		}
-		var lastHour int
+		var lastHour int64
 		if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_automation_suggestion_ledger
 WHERE workspace_id=? AND kind='queued' AND at >= NOW(6) - INTERVAL 1 HOUR`, workspaceID).Scan(&lastHour); err != nil {
 			return err
 		}
-		if lastHour >= perHour {
+		if !perHour.Allows(lastHour + 1) {
 			return ErrLimitExceeded
 		}
 		if exists {
@@ -120,8 +121,9 @@ VALUES (?, ?, 'queued')`, id.New(), workspaceID); err != nil {
 
 // ClaimFoundryAutomationSuggestions leases the oldest due row to workerID:
 // running, one more attempt. A row whose lease ran out is due again, its
-// attempt counted; the worker ends one past its attempts. Nil means none is
-// due.
+// attempt counted; the worker ends one past its attempts. One of a workspace
+// that may start no work (Workspaces.Stopped) waits until it may. Nil means
+// none is due.
 func (s *mysqlDB) ClaimFoundryAutomationSuggestions(ctx context.Context, workerID string, lease time.Duration) (*model.FoundryAutomationSuggestions, error) {
 	if workerID == "" || lease <= 0 {
 		return nil, fmt.Errorf("invalid automation suggestions claim")
@@ -130,7 +132,7 @@ func (s *mysqlDB) ClaimFoundryAutomationSuggestions(ctx context.Context, workerI
 	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var ontologyID, versionID string
 		err := tx.db.QueryRowContext(ctx, `SELECT ontology_id, version_id FROM foundry_automation_suggestions
-WHERE `+dueFoundryAutomationSuggestions+` ORDER BY requested_at, ontology_id, version_id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&ontologyID, &versionID)
+WHERE `+dueFoundryAutomationSuggestions+` AND NOT `+tx.workspaces.Stopped("foundry_automation_suggestions.workspace_id")+` ORDER BY requested_at, ontology_id, version_id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&ontologyID, &versionID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -207,7 +209,7 @@ func scanFoundryAutomationSuggestions(scanner rowScanner) (*model.FoundryAutomat
 	var suggestions, failure, leaseOwner sql.NullString
 	var leaseUntil sql.NullTime
 	if err := scanner.Scan(&out.OntologyID, &out.VersionID, &out.WorkspaceID, &status, &questions, &suggestions, &failure, &out.Attempts,
-		&leaseOwner, &leaseUntil, &out.RequestedAt, &out.UpdatedAt); err != nil {
+		&leaseOwner, &leaseUntil, &out.RequestedAt, &out.UpdatedAt, &out.Held); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}

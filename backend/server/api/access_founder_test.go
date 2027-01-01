@@ -93,7 +93,7 @@ func (s *founderStore) UpdateFoundryAgentThread(ctx context.Context, ws, userID,
 	return s.agent.UpdateFoundryAgentThread(ctx, ws, userID, id, change)
 }
 
-func (s *founderStore) CreateFoundryAgentThreadGroup(ctx context.Context, g *foundrymodel.FoundryAgentThreadGroup, limit int) (
+func (s *founderStore) CreateFoundryAgentThreadGroup(ctx context.Context, g *foundrymodel.FoundryAgentThreadGroup, limit foundrymodel.Cap) (
 	*foundrymodel.FoundryAgentThreadGroup, error) {
 	return s.agent.CreateFoundryAgentThreadGroup(ctx, g, limit)
 }

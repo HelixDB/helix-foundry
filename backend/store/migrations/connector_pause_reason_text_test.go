@@ -8,7 +8,7 @@ import (
 )
 
 // connectorPauseReasonText lets a connector keep a pause reason of any length.
-const connectorPauseReasonText = 20270210550000
+const connectorPauseReasonText = 20270210850000
 
 // A reason past 255 characters is refused before it and kept whole after it;
 // down keeps what fits, by characters, and up again loses nothing more.

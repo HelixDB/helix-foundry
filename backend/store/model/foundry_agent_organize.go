@@ -79,7 +79,8 @@ const (
 	// FoundryThreadGroupNameMax bounds a group's name, in characters, as its
 	// column does.
 	FoundryThreadGroupNameMax = 80
-	// FoundryThreadGroupsMax is how many groups a person keeps per workspace.
+	// FoundryThreadGroupsMax is how many groups a person keeps per hosted
+	// workspace (config.Host.Hold).
 	FoundryThreadGroupsMax = 50
 )
 

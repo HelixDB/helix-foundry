@@ -4,7 +4,8 @@
 // load failed, not drafted, or drafted for review); and, once, a person who
 // watched the sample draft an ontology a day earlier and has brought no
 // data of their own since, to try Foundry on theirs. Each tick it finds the
-// emails due in the store (foundry_notifications), then claims and sends
+// emails due in the store (foundry_notifications), beside those the host
+// queued about a workspace's trial (QueueFoundryPlanEmail), then claims and sends
 // each one through the host's mail (ports.Mail). Then it sends the
 // reminders due that people asked for on the landing page, from a phone,
 // to try Foundry on a computer (foundry_reminders), on their own topic
@@ -33,6 +34,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/automation"
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/host/ports"
+	foundryplan "github.com/helixdb/helix-foundry/backend/host/ports/plan"
 	"github.com/helixdb/helix-foundry/backend/onboarding/reminder"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
@@ -74,6 +76,9 @@ type Deps struct {
 	DB     store.Store     `optional:"true"`
 	// Mail sends the emails; without it the worker doesn't start.
 	Mail ports.Mail `optional:"true"`
+	// Plans says where a workspace stands with its trial, which a trial's
+	// emails tell of; nil where no plan is sold, and there are none.
+	Plans ports.PlanReader `optional:"true"`
 }
 
 // outbox is foundry_notifications and foundry_reminders, and what the emails
@@ -106,6 +111,7 @@ type Task struct {
 	answerWait time.Duration
 	box        outbox
 	mail       ports.Mail
+	plans      ports.PlanReader
 	// selfHosted is Host.Local: only the emails a person asked for go, and
 	// they are signed by Foundry.
 	selfHosted bool
@@ -129,7 +135,7 @@ func New(d Deps) (*Task, error) {
 		return nil, fmt.Errorf("foundry-notify-worker: %w", err)
 	}
 	return &Task{deps: d, cfg: cfg, reminders: d.Cfg.Foundry.Reminders, answerWait: d.Cfg.Foundry.Ontology.AnswerWait(), box: d.DB, mail: d.Mail,
-		selfHosted: d.Cfg.Host.Local, site: site(cfg.SiteURL), now: time.Now}, nil
+		plans: d.Plans, selfHosted: d.Cfg.Host.Local, site: site(cfg.SiteURL), now: time.Now}, nil
 }
 
 func (t *Task) Name() string { return Name }
@@ -395,8 +401,44 @@ func (t *Task) compose(ctx context.Context, n *model.FoundryNotification) (_ mes
 		return sampleFollowUp(t.site.connect(n.WorkspaceID)), "", nil
 	case model.FoundryNotifyAutomationRun, model.FoundryNotifyAutomationPaused:
 		return t.automationNotice(ctx, n)
+	case model.FoundryNotifyTrialLaunch, model.FoundryNotifyTrialEnding, model.FoundryNotifyTrialEnded:
+		return t.trialNotice(ctx, n)
 	}
 	return message{}, fmt.Sprintf("Foundry sends no email of kind %q", n.Kind), nil
+}
+
+// endingSlack is how much earlier than model.TrialEndingBefore a trial_ending
+// email may still be sent: the host's clock, which found it due, may run ahead
+// of this one.
+const endingSlack = time.Hour
+
+// trialNotice is an email about the workspace's trial, as its plan stands now:
+// one that has paid since it was queued, or whose trial moved, has nothing to
+// be told.
+func (t *Task) trialNotice(ctx context.Context, n *model.FoundryNotification) (_ message, skip string, _ error) {
+	if t.plans == nil {
+		return message{}, "no plan is sold here", nil
+	}
+	current, err := t.plans.Status(ctx, n.WorkspaceID)
+	if err != nil {
+		return message{}, "", fmt.Errorf("read the workspace's plan: %w", err)
+	}
+	page := t.site.plan(n.WorkspaceID)
+	switch state := current.State.(type) {
+	case foundryplan.Included:
+		if n.Kind == model.FoundryNotifyTrialLaunch && state.Trial != nil {
+			return trialLaunch(*state.Trial, page), "", nil
+		}
+	case foundryplan.Trialing:
+		if n.Kind == model.FoundryNotifyTrialEnding && state.End.Sub(t.now()) <= model.TrialEndingBefore+endingSlack {
+			return trialEnding(state, page), "", nil
+		}
+	case foundryplan.Ended:
+		if _, trial := state.Why.(foundryplan.TrialOver); trial && n.Kind == model.FoundryNotifyTrialEnded {
+			return trialEnded(page), "", nil
+		}
+	}
+	return message{}, "the workspace's plan has changed since", nil
 }
 
 // ontologyQuestions is the email of a first draft whose agent asked

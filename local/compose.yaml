@@ -181,32 +181,41 @@ services:
       HELIX_FOUNDRY__AI__DEFAULT__MODELS__VERIFY: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_VERIFY_MODEL:-${FOUNDRY_AI_MODEL:-}}}
       HELIX_FOUNDRY__AI__EXTRA__ANTHROPIC__API_KEY: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_EXTRA_ANTHROPIC_API_KEY:-}}
       HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_EXTRA_OPENAI_API_KEY:-}}
-      # A question's caps (local/README.md, Questions on large data), each
-      # foundry.yaml's while FOUNDRY_ASK_* is unset: the reads it makes
-      # before it answers with what it has (12) and the agent's steps (20).
-      # Never empty: an older foundry image reads an empty cap as 0 and
-      # won't start. The matches one read may hold are
+      # A question's caps (local/README.md, Questions on large data): the
+      # reads it makes before it answers with what it has, and the agent's
+      # steps. Empty, here and below, is unset: the image's own (its
+      # foundry.yaml) holds. The matches one read may hold are
       # FOUNDRY_ASK_READ_SCAN_ENTITIES, below.
-      HELIX_FOUNDRY__ASK__MAX_READS: ${FOUNDRY_ASK_MAX_READS:-12}
-      HELIX_FOUNDRY__ASK__MAX_STEPS: ${FOUNDRY_ASK_MAX_STEPS:-20}
+      HELIX_FOUNDRY__ASK__MAX_READS: ${FOUNDRY_ASK_MAX_READS:-}
+      HELIX_FOUNDRY__ASK__MAX_STEPS: ${FOUNDRY_ASK_MAX_STEPS:-}
       # Review advice: the install's verify model suggests a choice for the
-      # review cards the rules leave undecided, on its own monthly budget in
-      # US dollars, spent on the install's model and key (never on Ollama,
-      # nor on a server taking one call at a time). false turns it off.
+      # review cards the rules leave undecided, on the install's model and
+      # key (never on Ollama, nor on a server taking one call at a time).
+      # false turns it off; what a month spends has no cap unless
+      # FOUNDRY_REVIEW_ADVICE_MONTHLY_USD sets one, in US dollars.
       HELIX_FOUNDRY__REVIEWS__ADVISE__ENABLED: ${FOUNDRY_REVIEW_ADVICE:-true}
-      HELIX_FOUNDRY__REVIEWS__ADVISE__MONTHLY_USD: ${FOUNDRY_REVIEW_ADVICE_MONTHLY_USD:-10}
-      # Spend caps on the install's model key, in US dollars (local/.env,
-      # local/README.md, Limits): one load, a month of loads and drafts; one
-      # draft; one question, a month of questions; a month of the
-      # Assistant's turns and of workflows' Assistant steps. Each default is
-      # foundry.yaml's.
-      HELIX_FOUNDRY__GRAPH__MAX_JOB_USD: ${FOUNDRY_LOAD_MAX_USD:-20}
-      HELIX_FOUNDRY__GRAPH__MONTHLY_USD: ${FOUNDRY_MONTHLY_USD:-100}
-      HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_USD: ${FOUNDRY_DRAFT_MAX_USD:-10}
-      HELIX_FOUNDRY__ASK__MAX_USD: ${FOUNDRY_ASK_MAX_USD:-0.5}
-      HELIX_FOUNDRY__ASK__MONTHLY_USD: ${FOUNDRY_ASK_MONTHLY_USD:-30}
-      HELIX_FOUNDRY__AGENT__MONTHLY_USD: ${FOUNDRY_ASSISTANT_MONTHLY_USD:-30}
-      HELIX_FOUNDRY__AUTOMATIONS__MONTHLY_USD: ${FOUNDRY_WORKFLOWS_MONTHLY_USD:-20}
+      HELIX_FOUNDRY__REVIEWS__ADVISE__MONTHLY_USD: ${FOUNDRY_REVIEW_ADVICE_MONTHLY_USD:-}
+      # What one load, one draft, one question, one of the Assistant's turns
+      # and one Assistant step of a workflow may spend on the install's model
+      # key, in US dollars, and how many steps and seconds a draft and a turn
+      # may take, so that no single run goes on without end (local/.env,
+      # local/README.md, Limits).
+      HELIX_FOUNDRY__GRAPH__MAX_JOB_USD: ${FOUNDRY_LOAD_MAX_USD:-}
+      HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_USD: ${FOUNDRY_DRAFT_MAX_USD:-}
+      HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_STEPS: ${FOUNDRY_DRAFT_MAX_STEPS:-}
+      HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_WALL_SECS: ${FOUNDRY_DRAFT_MAX_SECS:-}
+      HELIX_FOUNDRY__ASK__MAX_USD: ${FOUNDRY_ASK_MAX_USD:-}
+      HELIX_FOUNDRY__AGENT__MAX_USD: ${FOUNDRY_ASSISTANT_MAX_USD:-}
+      HELIX_FOUNDRY__AGENT__MAX_STEPS: ${FOUNDRY_ASSISTANT_MAX_STEPS:-}
+      HELIX_FOUNDRY__AGENT__MAX_WALL_SECS: ${FOUNDRY_ASSISTANT_MAX_SECS:-}
+      HELIX_FOUNDRY__AUTOMATIONS__MAX_USD: ${FOUNDRY_WORKFLOWS_MAX_USD:-}
+      # Foundry sets no monthly limit; an owner may set one on their own key:
+      # a month of loads (drafts don't count in it), of questions, of the
+      # Assistant's turns and of workflows' Assistant steps. Empty is no cap.
+      HELIX_FOUNDRY__GRAPH__MONTHLY_USD: ${FOUNDRY_MONTHLY_USD:-}
+      HELIX_FOUNDRY__ASK__MONTHLY_USD: ${FOUNDRY_ASK_MONTHLY_USD:-}
+      HELIX_FOUNDRY__AGENT__MONTHLY_USD: ${FOUNDRY_ASSISTANT_MONTHLY_USD:-}
+      HELIX_FOUNDRY__AUTOMATIONS__MONTHLY_USD: ${FOUNDRY_WORKFLOWS_MONTHLY_USD:-}
       # How much runs at once, and how large: loads (each of another
       # ontology), the documents each reads at once and how long one attempt
       # of a load may run; the tables loads and drafts unpack into the work
@@ -218,6 +227,7 @@ services:
       # lease and first retry's wait, each at least twice that. Unset, the
       # three graph values are Foundry's own (60, 2m, 2m).
       HELIX_FOUNDRY__GRAPH__CONCURRENCY: ${FOUNDRY_LOADS_AT_ONCE:-3}
+      HELIX_FOUNDRY__GRAPH__MAX_RUNNING_PER_WORKSPACE: ${FOUNDRY_LOADS_AT_ONCE:-3}
       HELIX_FOUNDRY__GRAPH__DOCUMENTS_IN_FLIGHT: ${FOUNDRY_LOAD_DOCUMENTS_AT_ONCE:-12}
       HELIX_FOUNDRY__GRAPH__TIMEOUT: ${FOUNDRY_LOAD_TIMEOUT:-6h}
       HELIX_FOUNDRY__GRAPH__AGENT__MAX_WORK_BYTES: ${FOUNDRY_WORK_MAX_BYTES:-107374182400}

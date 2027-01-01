@@ -434,7 +434,7 @@ func (a *advisor) ask(ctx context.Context, c model.FoundryReviewAdviceClaim, b a
 	prompt := int64((len(system)+len(user)+len(reviewadvice.ToolSchema))/adviceCharsPerToken + 1)
 	room := b.Room(reviewadvice.MaxOutputTokens)
 	worst := adviceCalls * b.Pricer.Micros(llm.Usage{In: prompt, Out: int64(room)})
-	if spent+worst > a.cfg.MonthlyMicros() {
+	if !a.cfg.MonthlyMicros().Allows(spent + worst) {
 		next := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		a.finish(ctx, c, model.FoundryReviewAdviceBudget, next.Sub(now))
 		return false

@@ -35,7 +35,7 @@ const notContinuable = "only a draft that stopped early can be continued, once, 
 // GenerateOntology queues a draft of a version of the ontology for the
 // foundry-ontology-worker, from the synced tables of the chosen connectors
 // (all of them by default, none with no_connectors) and the chosen document
-// sets of the workspace (none by default), at most maxDocumentSets sets,
+// sets of the workspace (none by default), at most foundry.ontology.max_document_sets of them,
 // which the version it stores reads (its scope). Each set's table files
 // whose read succeeded are tables of their own beside the connectors',
 // recorded on the generation (a file still being read is left out); the
@@ -285,7 +285,7 @@ func (s *Service) draftSources(ctx context.Context, ws string, sel draftSelectio
 			return input, sourceStatus(err)
 		}
 	}
-	if input.DocumentSetIDs, err = draftplan.ReadSets(sets, wanted); err != nil {
+	if input.DocumentSetIDs, err = draftplan.ReadSets(sets, wanted, s.deps.Cfg.Foundry.Ontology.MaxDocumentSets); err != nil {
 		return input, sourceStatus(err)
 	}
 	files, err := s.deps.DB.ListReadFoundryTableDocuments(ctx, ws, input.DocumentSetIDs)
@@ -313,7 +313,7 @@ func (s *Service) checkDraftSize(ctx context.Context, ws string, input foundrymo
 				"one CSV, TSV, JSON, JSONL or Parquet file that has been read, or one document set holding Markdown, MDX, text, a WebVTT transcript or a PDF whose text has been read")
 		}
 	}
-	if limit := s.deps.Cfg.Foundry.Ontology.MaxTables; limit > 0 && tables > limit {
+	if limit := s.deps.Cfg.Foundry.Ontology.MaxTables; !limit.Allows(int64(tables)) {
 		return status.Errorf(codes.InvalidArgument,
 			"these connectors and sets have %d tables (%d synced, %d files) and one generation covers at most %d; choose fewer connectors or sets",
 			tables, len(input.Tables), len(input.Documents), limit)
@@ -390,9 +390,9 @@ func (s *Service) GetOntologyGeneration(ctx context.Context, req *foundryv1.GetO
 		return nil, err
 	}
 	out := ontologyGenerationToProto(gen, evidence, s.deps.Cfg.Foundry.Ontology.AnswerWait())
-	// Only this read says where a queued one stands in the worker's queue,
-	// which every workspace shares: a number, of no one's generations by
-	// name. A count that fails leaves it unsaid; the generation is still read.
+	// Only this read says how many of the workspace's own are ahead of a
+	// queued one. A count that fails leaves it unsaid; the generation is
+	// still read.
 	// With foundry.ontology.revision_lane, drafts and revisions are claimed
 	// apart, so only those of its own lane are ahead of it.
 	if gen.Status == foundrymodel.OntologyGenerationQueued {

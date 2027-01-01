@@ -753,7 +753,7 @@ describe("newOntologyWizard", () => {
       projectId: "p1",
       project: "Production",
       name: "ledger",
-      paused: "unpaid" as const,
+      paused: "workspace" as const,
     };
     const withPaused = { databases: [...facts.databases!, paused] };
     // A paused database can't be chosen.
@@ -762,13 +762,13 @@ describe("newOntologyWizard", () => {
     ).toEqual({
       kind: "blocked",
       reason:
-        "ledger’s queries are paused: Helix plan payment overdue. Choose another.",
+        "ledger’s queries are paused. Choose another, or contact Helix to turn them back on.",
     });
     // Nor a new one, by default or named: the gate is the workspace's.
     const gated = {
       kind: "blocked",
       reason:
-        "Helix has paused this workspace’s queries (Helix plan payment overdue), so a new database here would take none.",
+        "Foundry couldn’t make a new database for this workspace. Contact Helix.",
     };
     expect(state({}, withPaused)).toEqual(gated);
     expect(
@@ -827,7 +827,7 @@ describe("newOntologyWizard", () => {
     ).toEqual({
       kind: "blocked",
       reason:
-        "ledger’s queries are paused: check billing or contact support. Choose another.",
+        "ledger’s queries are paused. Choose another, or contact Helix to turn them back on.",
     });
     // A new database isn't gated by it.
     expect(
@@ -988,8 +988,13 @@ describe("companyDomain", () => {
       "jo@eu.gmail.com",
       "jo@live.com.au",
       "jo@hotmail.co.jp",
+      "jo@bigpond.com",
+      // Mail relays, on hosts whose owners are companies all the same.
+      "jo@privaterelay.appleid.com",
+      "jo@Users.noreply.GitHub.com.",
     ])
       expect(companyDomain(email), email).toBe("");
+    expect(companyDomain("jo@github.com")).toBe("github.com");
   });
 
   it("names none for an address without a dotted domain", () => {

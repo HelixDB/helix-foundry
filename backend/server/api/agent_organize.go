@@ -109,7 +109,7 @@ func (s *Service) CreateFoundryAgentThreadGroup(ctx context.Context, req *foundr
 	}
 	sum := sha256.Sum256([]byte("foundry-agent-thread-group\x00" + ws + "\x00" + userID + "\x00" + token))
 	g, err := s.deps.DB.CreateFoundryAgentThreadGroup(ctx, &foundrymodel.FoundryAgentThreadGroup{ID: ulid.ULID(sum[:16]).String(), WorkspaceID: ws,
-		UserID: userID, Name: name}, foundrymodel.FoundryThreadGroupsMax)
+		UserID: userID, Name: name}, s.deps.Cfg.Host.Hold(foundrymodel.FoundryThreadGroupsMax))
 	if err := threadGroupRefusal(err, name); err != nil {
 		return nil, err
 	}

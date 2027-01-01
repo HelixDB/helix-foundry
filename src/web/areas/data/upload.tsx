@@ -73,7 +73,7 @@ export function useDataUpload(onUpload?: (setId: string) => void) {
         if (!found) notify("Couldn’t read the document sets. Try again.", true);
         return found;
       }
-      notify(errorText(e), true);
+      notify(errorText(e), e);
       return undefined;
     } finally {
       void qc.invalidateQueries({ queryKey: [id, "document-sets"] });

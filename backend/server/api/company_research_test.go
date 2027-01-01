@@ -43,7 +43,7 @@ type researchStore struct {
 	active    *foundrymodel.FoundryAIConfig
 }
 
-func (s *researchStore) CheckFoundryCompanyResearchHour(context.Context, string, int) error {
+func (s *researchStore) CheckFoundryCompanyResearchHour(context.Context, string, foundrymodel.Cap) error {
 	return s.hourErr
 }
 
@@ -225,7 +225,7 @@ func TestResearchFoundryCompany(t *testing.T) {
 	assert.Equal(t, "Acme", stored.CompanyName)
 
 	limits := store.limits[0]
-	assert.Equal(t, 20, limits.PerUserPerHour)
+	assert.EqualValues(t, 20, limits.PerUserPerHour)
 	assert.EqualValues(t, 2_000_000, limits.MonthlyMicros)
 	assert.Equal(t, 1, limits.Since.Day())
 	prompt := len(req.System) + len(req.Messages[0].Content[0].(llm.Text).Text) + len(companyresearch.ResearchSchema)

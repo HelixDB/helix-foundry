@@ -401,7 +401,7 @@ func (o *observed) Observe(v float64) { o.values = append(o.values, v) }
 // planNamed is one of the default catalog's plans.
 func planNamed(t *testing.T, code string) *foundryplan.Plan {
 	t.Helper()
-	c, err := foundryplan.NewCatalog(config.DefaultPlans(), nil)
+	c, err := foundryplan.NewCatalog(config.DefaultPlans())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1008,10 +1008,10 @@ func TestFoundrySyncSchedule(t *testing.T) {
 			t.Fatalf("schedule = %+v", got.Schedule)
 		}
 	})
-	// Nothing tells the schedule a plan was bought again, so it checks back daily.
-	t.Run("checks back daily on a plan the workspace no longer has", func(t *testing.T) {
-		got := syncOnce(t, failing(&syncer.Failure{Message: "this connector needs Foundry Pro", Permanent: true, PlanRequired: true}))
-		if got.Schedule == nil || !got.Schedule.NextSyncAt.Equal(now.Add(24*time.Hour)) || got.Schedule.Paused != "this connector needs Foundry Pro" {
+	// Nothing tells the schedule a kind is offered again, so it checks back daily.
+	t.Run("checks back daily on a kind switched off", func(t *testing.T) {
+		got := syncOnce(t, failing(&syncer.Failure{Message: "Stripe connections are switched off here", Permanent: true, NotOffered: true}))
+		if got.Schedule == nil || !got.Schedule.NextSyncAt.Equal(now.Add(24*time.Hour)) || got.Schedule.Paused != "Stripe connections are switched off here" {
 			t.Fatalf("schedule = %+v", got.Schedule)
 		}
 	})

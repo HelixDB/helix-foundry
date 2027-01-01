@@ -30,7 +30,14 @@ import {
   type MockRequest,
   type MockRoute,
 } from "../http";
-import { LOCAL_TOKEN, config, isReply, membership, onReset } from "../state";
+import {
+  LOCAL_TOKEN,
+  config,
+  isReply,
+  membership,
+  onReset,
+  hostedLimit,
+} from "../state";
 import { foundryPrecondition as refused } from "./ai";
 import {
   currentLoadId,
@@ -93,8 +100,8 @@ const settings = new Map<
 export const workspacePublicLinks = (workspaceId: string) =>
   settings.get(workspaceId)?.publicLinks ?? true;
 
-const MAX_DASHBOARDS = 200,
-  MAX_PINNED = 20,
+const MAX_DASHBOARDS = hostedLimit(200),
+  MAX_PINNED = hostedLimit(20),
   MAX_TILES = 20,
   MAX_ROW = 3,
   MAX_TITLE = 80,

@@ -19,13 +19,13 @@ type Billing struct {
 	ReturnURL string `koanf:"return_url"`
 }
 
-// PlanConfig is one plan: the connector kinds it allows and how often
-// its connectors sync and its graphs refresh.
+// PlanConfig is one plan: how often its connectors sync and its graphs
+// refresh. Every plan has the same sources, the deployment's
+// (ConnectorsConfig.Kinds).
 type PlanConfig struct {
 	Code         string          `koanf:"code"`
 	DisplayName  string          `koanf:"display_name"`
 	AutumnPlanID string          `koanf:"autumn_plan_id"`
-	Kinds        []string        `koanf:"kinds"`
 	Sync         SyncRulesConfig `koanf:"sync"`
 }
 
@@ -48,17 +48,13 @@ var CaptureMethods = []string{"full", "cursor", "events", "log"}
 
 // DefaultPlans is Free, Pro and Max, none of them sold.
 func DefaultPlans() []PlanConfig {
-	// Free has the SaaS kinds and the pushed kinds, event sources (API
-	// sources and Clay sources) and SharePoint Server, whose rows Helix holds.
-	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "paypal", "mollie", "triple_whale", "sevdesk", "dealhub", "apollo", "ebay", "sharepoint_server"}
-	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex", "rest")
 	return []PlanConfig{
-		{Code: "free", DisplayName: "Free", Kinds: free, Sync: SyncRulesConfig{
+		{Code: "free", DisplayName: "Free", Sync: SyncRulesConfig{
 			Every: 24 * time.Hour, Shortest: 24 * time.Hour, Capture: []string{"full"}, RefreshEvery: 24 * time.Hour}},
-		{Code: "pro", DisplayName: "Pro", Kinds: every, Sync: SyncRulesConfig{
+		{Code: "pro", DisplayName: "Pro", Sync: SyncRulesConfig{
 			Every: time.Hour, Shortest: time.Hour, Capture: []string{"full", "cursor", "events"},
 			ReconcileEvery: 24 * time.Hour, RefreshEvery: time.Hour}},
-		{Code: "max", DisplayName: "Max", Kinds: every, Sync: SyncRulesConfig{
+		{Code: "max", DisplayName: "Max", Sync: SyncRulesConfig{
 			Every: 15 * time.Minute, Shortest: 15 * time.Minute, Capture: []string{"full", "cursor", "events", "log"},
 			ReconcileEvery: 24 * time.Hour, RefreshEvery: 15 * time.Minute}},
 	}

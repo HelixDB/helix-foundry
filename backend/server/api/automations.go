@@ -584,7 +584,7 @@ func (s *Service) trackAutomation(ctx context.Context, a *foundrymodel.FoundryAu
 	}
 	slices.Sort(ontologies)
 	for _, ontologyID := range slices.Compact(ontologies) {
-		_, err := s.deps.DB.EnsureFoundryAutomationWorkflow(ctx, a.WorkspaceID, a.ID, ontologyID)
+		_, err := s.deps.DB.EnsureFoundryAutomationWorkflow(ctx, a.WorkspaceID, a.ID, ontologyID, s.deps.Cfg.Host.Hold(foundrymodel.FoundryWorkflowsMax))
 		if err != nil && !errors.Is(err, foundrystore.ErrLimitExceeded) && !errors.Is(err, foundrystore.ErrNotFound) {
 			log.From(ctx).Warn("automation workflows: a workflow couldn't be made", "automation", a.ID, "ontology", ontologyID, "err", err)
 		}

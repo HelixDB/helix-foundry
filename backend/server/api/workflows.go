@@ -37,7 +37,7 @@ const (
 
 // CreateFoundryWorkflow makes a workflow of a live ontology for the calling
 // user. The same client token returns the workflow it made; an ontology
-// holds up to foundrymodel.FoundryWorkflowsMax.
+// holds up to foundrymodel.FoundryWorkflowsMax hosted.
 func (s *Service) CreateFoundryWorkflow(ctx context.Context, req *foundryv1.CreateFoundryWorkflowRequest) (*foundryv1.FoundryWorkflowResponse, error) {
 	userID := actor(ctx).UserID
 	if userID == "" {
@@ -65,7 +65,7 @@ func (s *Service) CreateFoundryWorkflow(ctx context.Context, req *foundryv1.Crea
 		ID: id.New(), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, Name: name, Description: description,
 		ClientToken: token, CreatedByUserID: userID,
 	}
-	switch err := s.deps.DB.CreateFoundryWorkflow(ctx, w); {
+	switch err := s.deps.DB.CreateFoundryWorkflow(ctx, w, s.deps.Cfg.Host.Hold(foundrymodel.FoundryWorkflowsMax)); {
 	case errors.Is(err, foundrystore.ErrConflict):
 		existing, err := s.deps.DB.GetFoundryWorkflowByClientToken(ctx, o.ID, token)
 		switch {

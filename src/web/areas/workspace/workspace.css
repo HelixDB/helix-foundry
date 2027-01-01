@@ -655,7 +655,8 @@
 }
 .wk-plans {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   gap: var(--hf-space-2);
 }
 /* The upgrade dialog's Pro and Max, helix-foundry's choice cards side by side. */
@@ -668,7 +669,9 @@
     flex-direction: column;
     align-items: flex-start;
   }
-  .wk-plans,
+  .wk-plans {
+    grid-auto-flow: row;
+  }
   .wk-tier-options {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -740,6 +743,61 @@
 /* A plan card's Choose or Switch button, at the foot of the card. */
 .wk-plan-card-action {
   margin-top: auto;
+}
+
+/* The plan at the sidebar's foot, quiet until it is about to end. */
+.wk-plan-line {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--hf-radius);
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  text-decoration: none;
+}
+a.wk-plan-line:hover {
+  background: var(--hf-hover);
+}
+.wk-plan-line.is-soon {
+  color: var(--hf-text);
+}
+.wk-plan-line > span {
+  color: var(--hf-accent-text);
+  font-weight: 500;
+}
+/* In a composer's place once the plan has ended. */
+.wk-plan-ended {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hf-space-2);
+  padding: var(--hf-space-2);
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-raised);
+  text-align: start;
+}
+.wk-plan-ended > div {
+  min-width: 0;
+}
+.wk-plan-ended strong {
+  color: var(--hf-text);
+  font-size: var(--hf-text-base);
+  font-weight: 600;
+}
+.wk-plan-ended p {
+  margin: 4px 0 0;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  line-height: 1.5;
+}
+.wk-plan-ended > a {
+  flex: none;
+}
+@media (max-width: 640px) {
+  .wk-plan-ended {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 /* The Pro gate, shown where the WFE enforces Foundry Pro. */

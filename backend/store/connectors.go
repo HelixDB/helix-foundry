@@ -375,6 +375,9 @@ WHERE connector_id=? AND workspace_id=? ORDER BY table_name FOR UPDATE`, id, wor
 // that sync read what waits (connector.Pushed), and nothing else would
 // schedule it, since an arrival schedules a sync only when none is.
 //
+// A connector of a workspace that may start no work (Workspaces.Stopped)
+// stays due, so it syncs as soon as the workspace may again.
+//
 // Each workspace whose schedule queued syncs gets one audit event of the
 // scheduler's in the same transaction, counting them and naming up to
 // audit.MaxIDs of their connectors; the syncs arrivals queue (origins events
@@ -394,6 +397,7 @@ func (s *mysqlDB) QueueDueConnectorSyncs(ctx context.Context, limit int, eventsA
 	}()
 	rows, err := tx.QueryContext(ctx, `SELECT id, workspace_id, kind, pushed FROM connectors
 WHERE next_sync_at <= NOW(6) AND deleted_at IS NULL AND account_broken IS NULL
+  AND NOT `+s.workspaces.Stopped("connectors.workspace_id")+`
 ORDER BY next_sync_at, id LIMIT ? FOR UPDATE SKIP LOCKED`, limit)
 	if err != nil {
 		return 0, fmt.Errorf("select due connectors: %w", err)
@@ -506,10 +510,21 @@ func updateConnectorCursor(ctx context.Context, tx *sql.Tx, connectorID string, 
 	return nil
 }
 
+// connectorSyncComing is whether a live sync will read connector, a column of
+// its id, before long: one running under its lease, or one queued while the
+// workspace in its column workspace may start work. One held in a workspace
+// that may start none (Workspaces.Stopped) may never run.
+func connectorSyncComing(workspaces Workspaces, connector, workspace string) string {
+	return `EXISTS (SELECT 1 FROM connector_syncs s WHERE s.connector_id = ` + connector + ` AND s.active_key = 1
+    AND (s.status = 'running' AND s.lease_until >= NOW(6) OR NOT ` + workspaces.Stopped(workspace) + `))`
+}
+
 // ListStrandedConnectorCursors lists connectors of kinds whose change cursor
 // holds something on the source, such as a replication slot, that no sync
-// will read again: deleted in the last 30 days, in a deleted workspace, or
-// with a paused schedule. A connector with a live sync is left to that sync.
+// will read before long: deleted in the last 30 days, in a deleted workspace
+// or one that may start no work (Workspaces.Stopped), or with a paused
+// schedule. A connector with a sync coming (connectorSyncComing) is left to
+// that sync. One given back reads in full at its next sync.
 func (s *mysqlDB) ListStrandedConnectorCursors(ctx context.Context, kinds []string, limit int) ([]*model.Connector, error) {
 	if len(kinds) == 0 {
 		return nil, nil
@@ -522,9 +537,9 @@ func (s *mysqlDB) ListStrandedConnectorCursors(ctx context.Context, kinds []stri
 FROM connectors c
 WHERE c.change_cursor IS NOT NULL AND c.kind IN (`+idPlaceholders(len(kinds))+`)
   AND (c.deleted_at > NOW(6) - INTERVAL 30 DAY
-       OR c.deleted_at IS NULL AND (c.schedule_paused IS NOT NULL OR c.workspace_id IN (
+       OR c.deleted_at IS NULL AND (c.schedule_paused IS NOT NULL OR `+s.workspaces.Stopped("c.workspace_id")+` OR c.workspace_id IN (
          SELECT w.id FROM `+s.workspaces.Table()+` w WHERE w.deleted_at IS NOT NULL OR w.status IN ('deleting', 'deleted'))))
-  AND NOT EXISTS (SELECT 1 FROM connector_syncs s WHERE s.connector_id = c.id AND s.active_key = 1)
+  AND NOT `+connectorSyncComing(s.workspaces, "c.id", "c.workspace_id")+`
 ORDER BY c.id LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("list stranded connector cursors: %w", err)
@@ -543,13 +558,15 @@ ORDER BY c.id LIMIT ?`, append(args, limit)...)
 
 // ListCancelledFirstReads lists connectors of kinds with no change cursor
 // that had a sync cancelled in the last within after one of its attempts
-// began (attempts > 0), and have no live sync. Such a sync was a first read
+// began (attempts > 0), or that have one held since no longer than within,
+// as their workspace may start no work (Workspaces.Stopped), and have no
+// sync coming (connectorSyncComing). Such a sync was a first read
 // that may have taken something on the source, such as a replication slot,
 // and stored no cursor to say so, so ListStrandedConnectorCursors never
 // finds it: one cancelled while it waited for a retry has no worker left to
-// give it back. A connector with a live sync is left to that sync, whose
-// own first read takes the slot up again. Driven by the cancelled syncs
-// (connector_syncs_claim_idx's status), which are few.
+// give it back. A connector with a sync coming is left to that sync, whose
+// own first read takes the slot up again. Driven by the cancelled and the
+// live syncs (connector_syncs_claim_idx's status), which are few.
 func (s *mysqlDB) ListCancelledFirstReads(ctx context.Context, kinds []string, within time.Duration, limit int) ([]*model.Connector, error) {
 	if len(kinds) == 0 {
 		return nil, nil
@@ -561,10 +578,13 @@ func (s *mysqlDB) ListCancelledFirstReads(ctx context.Context, kinds []string, w
 	rows, err := s.db.QueryContext(ctx, "SELECT "+connectorColumns+`
 FROM connectors c
 WHERE c.change_cursor IS NULL AND c.kind IN (`+idPlaceholders(len(kinds))+`)
-  AND c.id IN (SELECT s.connector_id FROM connector_syncs s
-    WHERE s.status = 'cancelled' AND s.attempts > 0 AND s.finished_at > NOW(6) - INTERVAL ? MICROSECOND)
-  AND NOT EXISTS (SELECT 1 FROM connector_syncs s WHERE s.connector_id = c.id AND s.active_key = 1)
-ORDER BY c.id LIMIT ?`, append(args, within.Microseconds(), limit)...)
+  AND (c.id IN (SELECT s.connector_id FROM connector_syncs s
+      WHERE s.status = 'cancelled' AND s.attempts > 0 AND s.finished_at > NOW(6) - INTERVAL ? MICROSECOND)
+    OR `+s.workspaces.Stopped("c.workspace_id")+` AND c.id IN (SELECT s.connector_id FROM connector_syncs s
+      WHERE s.status IN ('queued', 'running') AND s.attempts > 0
+        AND COALESCE(s.lease_until, s.next_attempt_at) > NOW(6) - INTERVAL ? MICROSECOND))
+  AND NOT `+connectorSyncComing(s.workspaces, "c.id", "c.workspace_id")+`
+ORDER BY c.id LIMIT ?`, append(args, within.Microseconds(), within.Microseconds(), limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("list cancelled first reads: %w", err)
 	}
@@ -581,13 +601,13 @@ ORDER BY c.id LIMIT ?`, append(args, within.Microseconds(), limit)...)
 }
 
 // ClearConnectorCursor forgets cursor once what it held on the source is
-// released. A cursor a sync has since replaced, or one a live sync is
-// reading, stays.
+// released. A cursor a sync has since replaced, or one a sync coming
+// (connectorSyncComing) reads, stays.
 func (s *mysqlDB) ClearConnectorCursor(ctx context.Context, connectorID string, cursor json.RawMessage) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE connectors SET change_cursor=NULL
 WHERE id=? AND change_cursor = CAST(? AS JSON)
-  AND NOT EXISTS (SELECT 1 FROM connector_syncs s WHERE s.connector_id = ? AND s.active_key = 1)`,
-		connectorID, string(cursor), connectorID)
+  AND NOT `+connectorSyncComing(s.workspaces, "connectors.id", "connectors.workspace_id"),
+		connectorID, string(cursor))
 	if err != nil {
 		return fmt.Errorf("clear connector %s cursor: %w", connectorID, err)
 	}

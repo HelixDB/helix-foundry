@@ -250,7 +250,7 @@ func TestTitlerLeavesRoomForThinking(t *testing.T) {
 		bound, err := llm.NewFor(ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: ai.Roles{Draft: choice, Ask: choice, Extract: choice, Verify: choice}}},
 			catalog, ai.RoleExtract)
 		require.NoError(t, err)
-		write := func(monthly func(worst int64) int64) (*titleModel, bool) {
+		write := func(monthly func(worst int64) model.Cap) (*titleModel, bool) {
 			db, turn := titleFixture()
 			m := &titleModel{answers: []titleAnswer{titled("Renewals in March")}}
 			w, _ := newTitler(db, m, nil)
@@ -264,11 +264,13 @@ func TestTitlerLeavesRoomForThinking(t *testing.T) {
 			w.Monthly = monthly(titleCalls * bound.Pricer.Micros(llm.Usage{In: prompt, Out: int64(room)}))
 			return m, w.Write(context.Background(), turn)
 		}
-		m, wrote := write(func(worst int64) int64 { return worst })
+		m, wrote := write(func(worst int64) model.Cap { return model.Cap(worst) })
 		require.True(t, wrote, name)
 		assert.Equal(t, room, m.requests[0].MaxOutput, name)
-		m, wrote = write(func(worst int64) int64 { return worst - 1 })
+		m, wrote = write(func(worst int64) model.Cap { return model.Cap(worst - 1) })
 		assert.False(t, wrote, name)
 		assert.Empty(t, m.requests, name)
+		_, wrote = write(func(int64) model.Cap { return model.NoCap })
+		assert.True(t, wrote, "%s: no cap holds any title", name)
 	}
 }

@@ -312,22 +312,23 @@ const (
 // FoundryGraphBudget is a workspace's monthly cap on graph spend: work is
 // queued, and spends, only while the jobs created since Since spent under
 // its cap (CapFor). Work no person started stops ReserveMicros (one job's
-// cap) short of CapMicros, so a backlog nobody asked for always leaves a
-// person one job's worth of the month.
+// cap, or half a small month) short of CapMicros, so a backlog nobody asked
+// for always leaves a person that much of the month.
 type FoundryGraphBudget struct {
 	Since         time.Time
-	CapMicros     int64
+	CapMicros     Cap
 	ReserveMicros int64
 }
 
 // CapFor is the month's cap for a job requestedBy a person, or by nobody
 // (nil): a refresh, or an extract no one asked for, stops ReserveMicros
-// short of CapMicros.
-func (b FoundryGraphBudget) CapFor(requestedBy *string) int64 {
-	if requestedBy == nil {
-		return b.CapMicros - b.ReserveMicros
+// short of CapMicros, and is held back at nothing by no cap.
+func (b FoundryGraphBudget) CapFor(requestedBy *string) Cap {
+	if requestedBy != nil || b.CapMicros == NoCap {
+		return b.CapMicros
 	}
-	return b.CapMicros
+	// Never below 0, where a reserve past the cap could read as NoCap.
+	return max(b.CapMicros-Cap(b.ReserveMicros), 0)
 }
 
 // FoundrySetAllowance is what work no person started (refreshes, and

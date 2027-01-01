@@ -23,6 +23,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -73,10 +74,10 @@ func TestToolsNameAPISourcesOnlyOnAHostWithThem(t *testing.T) {
 	for _, word := range words {
 		assert.Contains(t, hosted, word)
 	}
-	// Nor a subscription and shared cluster an install hasn't.
-	for _, word := range []string{"Helix subscription", "shared cluster"} {
+	// Neither names what a database runs on or a plan it needs.
+	for _, word := range []string{"subscription", "shared cluster"} {
 		assert.NotContains(t, local, word)
-		assert.Contains(t, hosted, word)
+		assert.NotContains(t, hosted, word)
 	}
 	assert.Contains(t, hosted, `"enum":["create_ontology","create_event_source","add_sample_data","sync_connector",`)
 }
@@ -548,6 +549,48 @@ func TestCreateOntologyOnANewDatabaseIsUserOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.IsType(t, NewDatabaseOntologyOperation{}, operation)
 	assert.Equal(t, 1, directory.authorized)
+}
+
+// refusingDirectory makes a project, then no database.
+type refusingDirectory struct{ Directory }
+
+func (refusingDirectory) AuthorizeCreate(context.Context, string, string) error { return nil }
+
+func (refusingDirectory) CreateProject(context.Context, string, string, string) (string, error) {
+	return "project-1", nil
+}
+
+func (refusingDirectory) CreateDatabase(context.Context, string, string, string) (string, error) {
+	refused, err := status.New(codes.FailedPrecondition, "this workspace has no active subscription").
+		WithDetails(&errdetails.ErrorInfo{Reason: "NO_WORKSPACE_SUBSCRIPTION", Metadata: map[string]string{"state": "expired"}})
+	if err != nil {
+		return "", err
+	}
+	return "", refused.Err()
+}
+
+// A Workspace Helix makes no database for is told to contact Helix, never of a plan, and which
+// project was made for it.
+func TestCreateOntologySaysAWorkspaceGetsNoNewDatabase(t *testing.T) {
+	for project, made := range map[string]string{
+		"project_id":   "",
+		"project_name": "; Foundry made project project-1, for database.project_id rather than making another",
+	} {
+		t.Run(project, func(t *testing.T) {
+			s := &Service{Directory: refusingDirectory{}}
+			operation, err := s.ValidateFoundryOperation(context.Background(), everyTool(), FoundryOperationInput{
+				Operation: "create_ontology", Target: "workspace:workspace-1", Payload: map[string]any{
+					"name": "Ontology", "database": map[string]any{"name": "Database", "slug": "database", project: "production"},
+				}})
+			require.NoError(t, err)
+			_, err = operation.(NewDatabaseOntologyOperation).Execute(context.Background(), s, everyTool(), "confirmation-1")
+			require.ErrorIs(t, err, errCodeFailedPrecondition)
+			var refused detailedToolError
+			require.ErrorAs(t, err, &refused)
+			assert.Equal(t, NoNewDatabase+made, refused.message)
+			assert.NotContains(t, refused.message, "subscription")
+		})
+	}
 }
 
 type tenantDirectory struct {
@@ -1566,10 +1609,10 @@ func (b *questionsBackend) ListFoundryQuestions(context.Context, *foundryv1.List
 	return &foundryv1.ListFoundryQuestionsResponse{Questions: b.questions, Budget: b.budget}, nil
 }
 
-// On a model counted at no cost a question is charged nothing, so nothing says it costs money:
+// With no monthly budget, or on a model counted at no cost, nothing meters a question:
 // list_questions' budget leaves the month's money out and says unmetered, carrying the counts
 // and the steps and time a question may take, and a question charged nothing says 0 in its
-// usd_micros, which stays in the contract. A priced model's budget says its money as before. The tools that ask, list
+// usd_micros, which stays in the contract. A metered budget says its money as before. The tools that ask, list
 // and cancel name no dollar amount and qualify every charge by a priced model.
 func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 	limits := func(unmetered bool) *foundryv1.FoundryQuestionBudget {
@@ -1603,6 +1646,21 @@ func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 	fresh := called(t, &Service{Foundry: &questionsBackend{budget: nothingYet}}, toolFoundryListQuestions, args)["budget"].(map[string]any)
 	assert.Equal(t, 0.0, fresh["spent_usd_micros"], "a priced month that spent nothing says so")
 
+	// An install has no monthly budget and no hourly limit: neither is said, as 0 would read as
+	// none allowed.
+	install := &foundryv1.FoundryQuestionBudget{QuestionUsdMicros: 2_000_000, MaxSteps: 40, MaxWallSecs: 299, ConcurrentLimit: 4, Unmetered: true}
+	assert.Equal(t, map[string]any{"unmetered": true, "max_steps": 40.0, "max_wall_secs": 299.0, "concurrent_limit": 4.0},
+		called(t, &Service{Foundry: &questionsBackend{budget: install}}, toolFoundryListQuestions, args)["budget"])
+
+	// A grantee only the workspace's month binds is told its own spend, and no month: 0 would read
+	// as none allowed.
+	granted := limits(false)
+	granted.MonthlyUsdMicros = 0
+	assert.Equal(t, map[string]any{
+		"spent_usd_micros": 1_250_000.0, "reserved_usd_micros": 500_000.0, "question_usd_micros": 500_000.0,
+		"max_steps": 20.0, "max_wall_secs": 299.0, "concurrent_limit": 2.0, "hourly_limit": 30.0,
+	}, called(t, &Service{Foundry: &questionsBackend{budget: granted}}, toolFoundryListQuestions, args)["budget"])
+
 	// The output schema says which fields go when unmetered, and the descriptions carry no dollars.
 	tools, err := connect(t, &Service{}, everyTool()).ListTools(context.Background(), nil)
 	require.NoError(t, err)
@@ -1626,7 +1684,7 @@ func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 			continue
 		}
 		schema := mustJSON(t, tool.OutputSchema)
-		for _, text := range []string{"unmetered", "max_steps", "max_wall_secs", "Absent when unmetered."} {
+		for _, text := range []string{"unmetered", "max_steps", "max_wall_secs", "Absent when unmetered.", "Absent when there is no hourly limit."} {
 			assert.Contains(t, schema, text)
 		}
 	}

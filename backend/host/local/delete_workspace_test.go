@@ -59,6 +59,7 @@ func newDeleteFixture(t *testing.T) deleteFixture {
 	cfg.Host.Local = true
 	cfg.Foundry.Connectors.CurrentKeyID = "k1"
 	cfg.Foundry.Connectors.CurrentKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	cfg.Foundry.Connectors.Kinds = []string{"stripe"}
 	svc, err := api.New(api.Deps{Cfg: &cfg, DB: st, Logger: logger, People: People{Directory: dir}, Databases: Databases{Directory: dir}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, svc.Close()) })
@@ -245,7 +246,7 @@ func TestDeleteWorkspaceWaitsForItsOntologies(t *testing.T) {
 	// load is delete_failed, and nothing retries it by itself.
 	deleteJob := func() *model.FoundryGraphJob {
 		t.Helper()
-		job, err := f.st.ClaimFoundryGraphJob(ctx, "w", time.Minute)
+		job, err := f.st.ClaimFoundryGraphJob(ctx, "w", time.Minute, 100)
 		require.NoError(t, err)
 		require.NotNil(t, job)
 		require.Equal(t, model.FoundryGraphJobDelete, job.Kind)
@@ -255,7 +256,7 @@ func TestDeleteWorkspaceWaitsForItsOntologies(t *testing.T) {
 	next := model.FoundryGraphNext{ExtractID: id.New(), DeleteID: id.New(), ResendID: id.New(), RetainLoads: 5}
 	_, err = f.st.FinishFoundryGraphJob(ctx, deleteJob().ID, "w", model.FoundryGraphJobOutcome{Status: model.FoundryGraphJobFailed, Next: next})
 	require.NoError(t, err)
-	none, err := f.st.ClaimFoundryGraphJob(ctx, "w", time.Minute)
+	none, err := f.st.ClaimFoundryGraphJob(ctx, "w", time.Minute, 100)
 	require.NoError(t, err)
 	require.Nil(t, none, "a failed delete is not queued again by itself")
 

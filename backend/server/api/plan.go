@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -17,14 +16,17 @@ import (
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	foundryplan "github.com/helixdb/helix-foundry/backend/host/ports/plan"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
+// GetFoundryPlan is where the workspace stands with its plan. It is read as
+// someone opens the workspace, so it starts the trial the host gives it.
 func (s *Service) GetFoundryPlan(ctx context.Context, req *foundryv1.GetFoundryPlanRequest) (*foundryv1.FoundryPlanResponse, error) {
 	plans, err := s.foundryPlans(req.GetWorkspaceId())
 	if err != nil {
 		return nil, err
 	}
-	current, err := plans.Status(ctx, req.GetWorkspaceId())
+	current, err := plans.Begin(ctx, req.GetWorkspaceId())
 	if err != nil {
 		return nil, foundryPlanError("read foundry plan", err)
 	}
@@ -74,7 +76,7 @@ func (s *Service) ListFoundryPlans(_ context.Context, req *foundryv1.ListFoundry
 	for _, p := range s.foundryCatalog().Plans() {
 		resp.Plans = append(resp.Plans, &foundryv1.FoundryCatalogPlan{
 			Code: p.Code, DisplayName: p.DisplayName, Sold: p.Sold() && s.deps.Plans != nil,
-			Kinds: p.Kinds, Sync: syncRulesToProto(p.Sync),
+			Sync: syncRulesToProto(p.Sync),
 		})
 	}
 	return resp, nil
@@ -120,7 +122,7 @@ func (s *Service) foundryCatalog() *foundryplan.Catalog {
 	if s.deps.Catalog != nil {
 		return s.deps.Catalog
 	}
-	c, err := foundryplan.NewCatalog(foundryconfig.DefaultPlans(), nil)
+	c, err := foundryplan.NewCatalog(foundryconfig.DefaultPlans())
 	if err != nil {
 		panic(err) // the default catalog is valid by construction
 	}
@@ -139,29 +141,38 @@ func (s *Service) workspacePlan(ctx context.Context, workspaceID string) (*found
 	return current.Plan, nil
 }
 
-// requireKind refuses a kind the workspace's plan doesn't include, naming the
-// lowest plan that does.
-func (s *Service) requireKind(ctx context.Context, workspaceID string, kind connector.Kind) error {
-	var err error
-	if s.deps.Plans == nil {
-		if !s.foundryCatalog().Free().Includes(kind.Name()) {
-			err = &foundryplan.PlanRequiredError{Kind: kind.Name(), Plan: s.foundryCatalog().LowestWith(kind.Name())}
-		}
-	} else {
-		err = s.deps.Plans.RequireKind(ctx, workspaceID, kind.Name())
+// requirePlan refuses a call that starts work (access.NeedsPlan) in a
+// workspace whose plan has ended: FAILED_PRECONDITION with reason
+// FOUNDRY_PLAN_ENDED, saying why and what starts it again to whoever reads it,
+// an owner or not. A workspace's first work starts the trial its host gives it
+// (ports.Plans.Ended). Where the host can't say, it is UNAVAILABLE.
+func (s *Service) requirePlan(ctx context.Context, method string, req any) error {
+	if s.deps.Plans == nil || !access.NeedsPlan(method) {
+		return nil
 	}
-	var required *foundryplan.PlanRequiredError
-	switch {
-	case errors.As(err, &required):
-		name := "a plan this installation does not sell"
-		if required.Plan != nil {
-			name = "Foundry " + required.Plan.DisplayName
-		}
-		return billingPrecondition(workspaceID, "FOUNDRY_PRO_REQUIRED", fmt.Sprintf("%s connectors need %s", kind.DisplayName(), name))
-	case err != nil:
+	workspaceID := req.(interface{ GetWorkspaceId() string }).GetWorkspaceId()
+	if workspaceID == "" {
+		return status.Error(codes.InvalidArgument, "workspace_id is required")
+	}
+	ended, err := s.deps.Plans.Ended(ctx, workspaceID)
+	if err != nil {
 		return status.Errorf(codes.Unavailable, "read foundry plan: %v", err)
 	}
-	return nil
+	if ended == nil {
+		return nil
+	}
+	const stopped = "Foundry has stopped working on new data. You can still read everything, and we keep your data for at least 60 days. " +
+		"An owner or admin can add a card to start it again."
+	var why string
+	switch ended.Why.(type) {
+	case foundryplan.TrialOver:
+		why = "Your free trial of Foundry ended on " + ended.End.UTC().Format("2 January") + ". " + stopped
+	case foundryplan.PaidOver:
+		why = "Your Foundry plan ended on " + ended.End.UTC().Format("2 January") + ". " + stopped
+	case foundryplan.PersonHadTrial:
+		why = "The owner of this workspace has already had a free trial in another one. An owner or admin can add a card to use Foundry here."
+	}
+	return billingPrecondition(workspaceID, "FOUNDRY_PLAN_ENDED", why)
 }
 
 // requireLogCapture refuses database settings that read the log (CDC) on a
@@ -218,12 +229,35 @@ var foundryTiers = map[string]foundryv1.FoundryTier{
 func foundryPlanToProto(s foundryplan.Status) *foundryv1.FoundryPlan {
 	out := &foundryv1.FoundryPlan{Tier: foundryTiers[s.Plan.Code], Code: s.Plan.Code, DisplayName: s.Plan.DisplayName,
 		Sync: syncRulesToProto(s.Plan.Sync)}
-	out.PastDue = s.PastDue
-	out.CancelAtPeriodEnd = s.CancelAtPeriodEnd
-	if s.CurrentPeriodEnd != nil {
-		out.CurrentPeriodEnd = timestamppb.New(*s.CurrentPeriodEnd)
+	switch state := s.State.(type) {
+	case foundryplan.Included:
+		if state.Trial != nil {
+			out.State = foundryTrialToProto(*state.Trial)
+		}
+	case foundryplan.Trialing:
+		out.State = foundryTrialToProto(state)
+	case foundryplan.Paid:
+		out.PastDue, out.CancelAtPeriodEnd, out.CurrentPeriodEnd = state.PastDue, state.Cancelling, timestamppb.New(state.End)
+		if state.Next != nil {
+			out.NextPlanCode = state.Next.Code
+		}
+	case foundryplan.Ended:
+		ended := &foundryv1.FoundryPlanEnded{At: timestamppb.New(state.End)}
+		switch state.Why.(type) {
+		case foundryplan.TrialOver:
+			ended.Why = foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER
+		case foundryplan.PaidOver:
+			ended.Why = foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_PAID_OVER
+		case foundryplan.PersonHadTrial:
+			ended.Why = foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL
+		}
+		out.State = &foundryv1.FoundryPlan_Ended{Ended: ended}
 	}
 	return out
+}
+
+func foundryTrialToProto(t foundryplan.Trialing) *foundryv1.FoundryPlan_Trial {
+	return &foundryv1.FoundryPlan_Trial{Trial: &foundryv1.FoundryTrial{StartsAt: timestamppb.New(t.Start), EndsAt: timestamppb.New(t.End)}}
 }
 
 func syncRulesToProto(r foundryplan.SyncRules) *foundryv1.FoundrySyncRules {

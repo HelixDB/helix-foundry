@@ -1,4 +1,6 @@
 import {
+  memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -110,6 +112,24 @@ const DOCUMENT_DRAG = "application/x-foundry-document";
 const carriesDocument = (e: DragEvent) =>
   [...(e.dataTransfer?.types || [])].includes(DOCUMENT_DRAG);
 
+/** The page's document and the Tab stop, by their rows' keys. */
+type Marks = { current: string | null; tabStop: string | null };
+
+/** A row's attributes: a set's says whether it is `open`. */
+const treeItem = (
+  key: string,
+  level: number,
+  { current, tabStop }: Marks,
+  open?: boolean,
+) => ({
+  role: "treeitem",
+  "data-row": key,
+  "aria-level": level,
+  "aria-expanded": open,
+  "aria-current": current === key ? ("page" as const) : undefined,
+  tabIndex: tabStop === key ? 0 : -1,
+});
+
 /** Indents a row (or a note in a set) to its level, with its guides. */
 const rowLevel = (level: number) => ({ "--dt-level": level }) as CSSProperties;
 
@@ -131,6 +151,11 @@ export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
       document: FoundryDocument;
       into: string;
     } | null>(null);
+  // The same function each render: the documents' rows are memoised.
+  const onMove = useCallback(
+    (document: FoundryDocument) => setMoving({ document, into: "" }),
+    [],
+  );
   const setList = sets.data || [],
     folders = documentFolders(setList, documents.data || [], term);
   // People's sets start open, a connection's closed (they read their
@@ -194,11 +219,14 @@ export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
   useLayoutEffect(() => {
     for (const button of body.current?.querySelectorAll<HTMLElement>(
       "[role=treeitem] > .dt-row button",
-    ) || [])
-      button.tabIndex =
+    ) || []) {
+      const to =
         button.closest<HTMLElement>("[role=treeitem]")?.dataset.row === tabStop
           ? 0
           : -1;
+      // Written only where it changes: thousands of rows have a button.
+      if (button.tabIndex !== to) button.tabIndex = to;
+    }
   });
   const onKeyDown = (e: KeyboardEvent) => {
     const item = e.target as HTMLElement;
@@ -229,15 +257,6 @@ export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
         return inRow(".dt-rename")?.click();
     }
   };
-  const treeItem = (key: string, level: number, open?: boolean) => ({
-    role: "treeitem",
-    "data-row": key,
-    "aria-level": level,
-    "aria-expanded": open,
-    "aria-current": current === key ? ("page" as const) : undefined,
-    tabIndex: tabStop === key ? 0 : -1,
-  });
-
   // A set people made takes dropped files (an upload into it) and a
   // dragged document of another set (a move into it, through the dialog).
   const dropOnto = (s: FoundryDocumentSet) => {
@@ -396,8 +415,8 @@ export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
               over={files.over === f.set.id || dragOver === f.set.id}
               drop={dropOnto(f.set)}
               onChoose={files.choose}
-              treeItem={treeItem}
-              onMove={(document) => setMoving({ document, into: "" })}
+              marks={{ current, tabStop }}
+              onMove={onMove}
             />
           ))}
         </ul>
@@ -416,12 +435,6 @@ export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-type TreeItemProps = (
-  key: string,
-  level: number,
-  open?: boolean,
-) => Record<string, unknown>;
-
 // A set: its name (renamed in place; what it holds and which ontologies
 // read it in the name's tooltip), how many documents it holds, and, for one
 // people made, Upload, Describe and Delete while hovered or focused. A
@@ -435,7 +448,7 @@ function SetItem({
   over,
   drop,
   onChoose,
-  treeItem,
+  marks,
   onMove,
 }: {
   folder: SetFolder;
@@ -446,7 +459,7 @@ function SetItem({
   over: boolean;
   drop: Record<string, unknown>;
   onChoose: (setId?: string) => void;
-  treeItem: TreeItemProps;
+  marks: Marks;
   onMove: (document: FoundryDocument) => void;
 }) {
   const { id } = useWorkspace(),
@@ -473,7 +486,7 @@ function SetItem({
     <li
       className={cx("dt-node", over && "is-over")}
       aria-label={label}
-      {...treeItem(`set:${s.id}`, 1, open)}
+      {...treeItem(`set:${s.id}`, 1, marks, open)}
       {...drop}
     >
       <div
@@ -538,15 +551,16 @@ function SetItem({
       {open && (
         <ul role="group" className="dt-group">
           {s.connector ? (
-            <ConnectorDocuments set={s} treeItem={treeItem} />
+            <ConnectorDocuments set={s} marks={marks} />
           ) : documents.length ? (
             documents.map((d) => (
               <DocumentItem
                 key={d.id}
                 document={d}
                 manage={manage}
-                treeItem={treeItem}
-                onMove={() => onMove(d)}
+                isCurrent={marks.current === `d:${d.id}`}
+                isTabStop={marks.tabStop === `d:${d.id}`}
+                onMove={onMove}
               />
             ))
           ) : (
@@ -600,10 +614,10 @@ const Note = ({ children }: { children: ReactNode }) => (
 // them.
 function ConnectorDocuments({
   set: s,
-  treeItem,
+  marks,
 }: {
   set: FoundryDocumentSet;
-  treeItem: TreeItemProps;
+  marks: Marks;
 }) {
   const { id } = useWorkspace(),
     documents = useInfiniteQuery(documentQueries.set(id, s.id)),
@@ -637,7 +651,7 @@ function ConnectorDocuments({
               key={d.id}
               className="dt-node"
               aria-label={name}
-              {...treeItem(`d:${d.id}`, 2)}
+              {...treeItem(`d:${d.id}`, 2, marks)}
             >
               <div className="dt-row" style={rowLevel(2)}>
                 <span className="dt-twist" aria-hidden />
@@ -683,23 +697,28 @@ function ConnectorDocuments({
 // and, for a table file, its rows in the name's tooltip), and a dot when
 // its upload didn't finish or it couldn't be read. It opens its page;
 // owners and admins drag it onto another set, or move it from its menu.
-function DocumentItem({
+// Memoised, as an install's set may hold thousands: an arrow key redraws the
+// row it leaves and the row it reaches.
+const DocumentItem = memo(function DocumentItem({
   document: d,
   manage,
-  treeItem,
+  isCurrent,
+  isTabStop,
   onMove,
 }: {
   document: FoundryDocument;
   manage: boolean;
-  treeItem: TreeItemProps;
-  onMove: () => void;
+  isCurrent: boolean;
+  isTabStop: boolean;
+  onMove: (document: FoundryDocument) => void;
 }) {
   const { id } = useWorkspace(),
     action = useAction();
   const name = d.name || d.id,
     unfinished = d.status === "pending_upload",
     movable = manage && d.status !== "deleted",
-    read = fileRead(d);
+    read = fileRead(d),
+    key = `d:${d.id}`;
   return (
     <li
       className="dt-node"
@@ -709,7 +728,10 @@ function DocumentItem({
         e.dataTransfer.setData(DOCUMENT_DRAG, d.id);
         e.dataTransfer.effectAllowed = "move";
       }}
-      {...treeItem(`d:${d.id}`, 2)}
+      {...treeItem(key, 2, {
+        current: isCurrent ? key : null,
+        tabStop: isTabStop ? key : null,
+      })}
     >
       <div className="dt-row" style={rowLevel(2)}>
         <span className="dt-twist" aria-hidden />
@@ -751,7 +773,7 @@ function DocumentItem({
               align="end"
               trigger={<MoreHorizontal size={14} aria-hidden />}
             >
-              <MenuItem icon={FolderInput} onSelect={onMove}>
+              <MenuItem icon={FolderInput} onSelect={() => onMove(d)}>
                 Move to another set…
               </MenuItem>
             </DropdownMenu>
@@ -760,4 +782,4 @@ function DocumentItem({
       </div>
     </li>
   );
-}
+});

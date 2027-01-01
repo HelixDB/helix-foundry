@@ -59,6 +59,8 @@ import {
   membership,
   onReset,
   type Membership,
+  LOCAL_TOKEN,
+  hostedLimit,
 } from "../state";
 import {
   advanceLoads,
@@ -89,7 +91,7 @@ import { manages } from "./workspaces";
 // on the ontology's read-only routes (GET .../ontologies/{o}/documents...).
 //
 // - The formats of FORMATS, each by its extensions, 1 byte to 1 MiB of
-//   text and 3 MiB for any other, at most 200 documents a workspace:
+//   text and 3 MiB for any other, at most 2,000 documents a workspace:
 //   uploaded ones and uploads still within their 15 minutes (an abandoned
 //   one asked for again counts again). :content serves the text types'
 //   text, :bytes any type's bytes (base64).
@@ -124,8 +126,8 @@ import { manages } from "./workspaces";
 //   version 1 read); a new workspace starts with none. Names are trimmed, 1
 //   to 120 characters, unique in the workspace (case and accents aside; a
 //   set's own name, byte for byte, is no rename); a workspace creates up to
-//   20 sets (checked before the name), and a set holding a document isn't
-//   deleted.
+//   20 sets hosted, any number on an install (checked before the name), and
+//   a set holding a document isn't deleted.
 // - A version reads the sets of its scope (OntologyVersion.documentSetIds).
 //   A load's documents are its members (`members`): the uploaded documents
 //   of its version's scope when it was created, and those that joined since.
@@ -138,7 +140,8 @@ import { manages } from "./workspaces";
 // - A scanned PDF (its read failed as SCANNED_PDF, keeping its pages) may be
 //   read with AI, the WFE's deep read: GET :deep-read is its quote (its
 //   pages at DEEP_PAGE_MICROS each, at most DEEP_WORST_PAGE_MICROS, on the
-//   workspace's extraction model, against DEEP_READ_CAP_MICROS a month),
+//   workspace's extraction model, against DEEP_READ_CAP_MICROS a month, none
+//   on an install),
 //   POST asks for it (owners and admins), which reads for twice
 //   `documentReadMs` and gives deepReadText's order form. The deep read
 //   then takes the standard one's place: the document reads as it, loads
@@ -160,8 +163,9 @@ import { manages } from "./workspaces";
 //   into such a set, renaming, describing or deleting it, and renaming,
 //   moving or deleting such a document is FAILED_PRECONDITION, saying which
 //   connection to change. They take no place among the 20 sets or their
-//   names; the 200-document cap, the same-bytes answer of a create and the
-//   workspace's list (no setId or ids) are uploads only. `ids` lists those
+//   names; hosted's 2,000-document cap (`maxDocuments` lowers it), the
+//   same-bytes answer of a create and the workspace's list (no setId or
+//   ids) are uploads only. `ids` lists those
 //   documents of either origin, deleted ones too. Deleting the connector
 //   deletes its sets and their documents. An API source's set (Pieces,
 //   ./event-sources.ts) keeps its newest 500 at every sync, and has an
@@ -175,12 +179,13 @@ import { manages } from "./workspaces";
 type ReadKind = "text" | "table" | "pdf";
 /** The most bytes a document holds, by how it is read (MaxBytesFor). */
 export const MAX_BYTES: Record<ReadKind, number> = {
-    text: 1_048_576,
-    table: 3_145_728,
-    pdf: 3_145_728,
-  },
-  MAX_DOCUMENTS = 200;
+  text: 1_048_576,
+  table: 3_145_728,
+  pdf: 3_145_728,
+};
 const PAGE = 50,
+  // The most `pageSize` asks for.
+  MAX_PAGE = 200,
   // The most documents `ids` names.
   MAX_IDS = 100,
   UPLOAD_TTL_MS = 15 * 60_000;
@@ -266,6 +271,7 @@ type Knobs = {
   // The most documents a connector's sync keeps in each of its sets
   // (foundry.documents.max_per_stream).
   documentsPerStream?: number;
+  maxDocuments?: number;
   // Every set with an allowance (an API source's) has spent it this month,
   // as if work no person started had, or the workspace's share for all its
   // API sources were spent: its syncs write and trim no documents.
@@ -322,7 +328,7 @@ const sets = new Map<string, StoredSet>();
 const deletedSets = new Map<string, string>();
 export const MAX_SET_NAME = 120,
   MAX_SET_DESCRIPTION = 1000,
-  MAX_SETS = 20,
+  MAX_SETS = hostedLimit(20),
   MAX_PER_STREAM = 1000;
 export const ACME_GENERAL = "set_acme_general";
 /**
@@ -442,7 +448,7 @@ const rereading = new Set<string>();
 // at worst (its every page writing the most a call may), and its month.
 const DEEP_PAGE_MICROS = 580;
 const DEEP_WORST_PAGE_MICROS = 2_228;
-const DEEP_READ_CAP_MICROS = 10_000_000;
+const DEEP_READ_CAP_MICROS = hostedLimit(10_000_000);
 // What each load read from each document, by load and document id.
 const extractions = new Map<string, DocumentExtraction>();
 const readKey = (loadId: string, documentId: string) =>
@@ -560,13 +566,14 @@ export function deepReadUsage(ws: string) {
     task: "FOUNDRY_USAGE_TASK_DEEP_READS" as const,
     spentUsdMicros: String(spent),
     reservedUsdMicros: String(held),
-    capUsdMicros: String(DEEP_READ_CAP_MICROS),
+    capUsdMicros: LOCAL_TOKEN ? "0" : String(DEEP_READ_CAP_MICROS),
   };
 }
 
 /**
  * A scanned PDF's quote, as the WFE's GetFoundryDeepReadQuote says it: why
- * not, else its pages and cost against the month's budget.
+ * not, else its pages and cost against the month's budget, which an install
+ * has none of.
  */
 function deepReadQuote(d: StoredDocument): FoundryDeepReadQuote {
   const scan = scanOf(d),
@@ -615,7 +622,9 @@ function deepReadQuote(d: StoredDocument): FoundryDeepReadQuote {
       model: aiModel(d.workspaceId, "extract") ?? "",
       estimateUsdMicros: String(pages * DEEP_PAGE_MICROS),
       maxUsdMicros: String(max),
-      monthLeftUsdMicros: String(left),
+      ...(LOCAL_TOKEN
+        ? { unmetered: true }
+        : { monthLeftUsdMicros: String(left) }),
     }),
     ...(existing && { existing }),
   };
@@ -1073,10 +1082,11 @@ const capped = (workspaceId: string) =>
         (d.status === "pending_upload" &&
           Date.parse(d.createdAt) >= Date.now() - UPLOAD_TTL_MS)),
   ).length;
+const maxDocuments = () => hostedLimit(knobs.maxDocuments ?? 2000);
 const full = () =>
   fail(
     "FAILED_PRECONDITION",
-    `a workspace holds up to ${MAX_DOCUMENTS} documents; delete one first`,
+    `a workspace holds up to ${maxDocuments()} documents; delete one first`,
   );
 
 /**
@@ -1523,19 +1533,29 @@ const STATUSES: readonly OntologyDocumentStatus[] = [
   "out_of_scope",
 ];
 
-/** A page of a newest-first list, by `createdAt` (see `listed`). */
+/**
+ * A page of a newest-first list, by `createdAt` (see `listed`): `pageSize`
+ * documents after `pageToken`, 50 when unset, or the WFE's refusal of a size.
+ */
 function page<T extends { createdAt: string; id: string }>(
   all: T[],
-  token: string | null,
+  query: URLSearchParams,
 ) {
+  const size = Number(query.get("pageSize") || 0);
+  if (!Number.isInteger(size) || size < 0 || size > MAX_PAGE)
+    return fail(
+      "INVALID_ARGUMENT",
+      `page_size is 1 to ${MAX_PAGE}, or 0 for ${PAGE}`,
+    );
   const sorted = [...all].sort(
     (a, b) =>
       b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
   );
-  const from = Number(token || 0) || 0;
+  const from = Number(query.get("pageToken") || 0) || 0,
+    to = from + (size || PAGE);
   return {
-    items: sorted.slice(from, from + PAGE),
-    nextPageToken: from + PAGE < sorted.length ? String(from + PAGE) : "",
+    items: sorted.slice(from, to),
+    nextPageToken: to < sorted.length ? String(to) : "",
   };
 }
 
@@ -1571,7 +1591,7 @@ export const documentRoutes: MockRoute[] = [
         if (
           again.status === "pending_upload" &&
           Date.parse(again.createdAt) < Date.now() - UPLOAD_TTL_MS &&
-          capped(m.workspaceId) >= MAX_DOCUMENTS
+          capped(m.workspaceId) >= maxDocuments()
         )
           return full();
         return ok({
@@ -1583,7 +1603,7 @@ export const documentRoutes: MockRoute[] = [
       const into = documentSets(m.workspaceId).find((s) => s.id === want.setId);
       if (!into) return fail("NOT_FOUND", "document set not found");
       if (into.connector) return connectorOwned(into.id, "set");
-      if (capped(m.workspaceId) >= MAX_DOCUMENTS) return full();
+      if (capped(m.workspaceId) >= maxDocuments()) return full();
       const d: StoredDocument = {
         ...want,
         id: id("doc"),
@@ -1726,7 +1746,6 @@ export const documentRoutes: MockRoute[] = [
       if (isReply(m)) return m;
       advanceSyncs(m.workspaceId);
       const setId = req.query.get("setId") || "",
-        token = req.query.get("pageToken"),
         ids = req.query.getAll("ids");
       if (req.grantee && !ids.length)
         return fail(
@@ -1743,10 +1762,10 @@ export const documentRoutes: MockRoute[] = [
             "INVALID_ARGUMENT",
             `ids may name at most ${MAX_IDS} documents`,
           );
-        if (setId || token)
+        if (setId || req.query.get("pageToken") || req.query.get("pageSize"))
           return fail(
             "INVALID_ARGUMENT",
-            "ids takes no set_id or page_token: it lists those documents only",
+            "ids takes no set_id, page_token or page_size: it lists those documents only",
           );
         return ok({
           documents: [...new Set(ids)].flatMap((id) => {
@@ -1764,7 +1783,7 @@ export const documentRoutes: MockRoute[] = [
         } satisfies ListDocumentsResponse);
       }
       // Without a set: the workspace's uploads.
-      const { items, nextPageToken } = page(
+      const listing = page(
         [...documents.values()]
           .filter(
             (d) =>
@@ -1773,11 +1792,12 @@ export const documentRoutes: MockRoute[] = [
               (setId ? d.setId === setId : !d.source),
           )
           .map((d) => ({ d, id: d.id, createdAt: listed(d) })),
-        token,
+        req.query,
       );
+      if ("status" in listing) return listing;
       return ok({
-        documents: items.map((r) => toDocument(r.d)),
-        nextPageToken,
+        documents: listing.items.map((r) => toDocument(r.d)),
+        nextPageToken: listing.nextPageToken,
       } satisfies ListDocumentsResponse);
     },
   },
@@ -1976,13 +1996,14 @@ export const documentRoutes: MockRoute[] = [
               : x?.status === status);
         return keep ? [{ d, x }] : [];
       });
-      const { items, nextPageToken } = page(
+      const listing = page(
         read.map((r) => ({ ...r, id: r.d.id, createdAt: listed(r.d) })),
-        req.query.get("pageToken"),
+        req.query,
       );
+      if ("status" in listing) return listing;
       return ok({
-        documents: items.map((r) => toDocument(r.d, r.x)),
-        nextPageToken,
+        documents: listing.items.map((r) => toDocument(r.d, r.x)),
+        nextPageToken: listing.nextPageToken,
       } satisfies ListDocumentsResponse);
     },
   },
@@ -2344,6 +2365,7 @@ onReset(() => {
   delete knobs.deepReadSpentUsdMicros;
   delete knobs.legacyDocumentSets;
   delete knobs.documentsPerStream;
+  delete knobs.maxDocuments;
   delete knobs.eventSetAllowanceSpent;
   sets.set(ACME_GENERAL, {
     id: ACME_GENERAL,

@@ -64,7 +64,7 @@ func TestOntologyGenerationProgress(t *testing.T) {
 		// writes, and lists leave that out.
 		due := time.Now().Add(-time.Minute)
 		require.NoError(t, db.FinishOntologyGeneration(ctx, gen.ID, "worker-1", model.OntologyGenerationOutcome{RetryAt: &due, State: state, Progress: &stopped}))
-		_, err = db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
+		_, err = db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane, 100)
 		require.NoError(t, err)
 		require.NoError(t, db.SetOntologyGenerationProgress(ctx, gen.ID, "worker-1", live))
 		got, err = db.GetOntologyGeneration(ctx, ontologyID, gen.ID)
@@ -95,7 +95,7 @@ func TestOntologyGenerationProgress(t *testing.T) {
 		assert.Nil(t, queued.Error)
 		assert.False(t, queued.Continuable, "a live generation is no stopped-early draft")
 
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute, model.OntologyDraftLane)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute, model.OntologyDraftLane, 100)
 		require.NoError(t, err)
 		require.NotNil(t, claimed)
 		assert.JSONEq(t, string(state), string(claimed.TurnState))
@@ -107,7 +107,7 @@ func TestOntologyGenerationProgress(t *testing.T) {
 		retrying.Resume, retrying.Steps = nil, 55
 		require.NoError(t, db.FinishOntologyGeneration(ctx, gen.ID, "worker-2", model.OntologyGenerationOutcome{RetryAt: &due, Error: "unavailable",
 			Progress: &retrying}))
-		claimed, err = db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute, model.OntologyDraftLane)
+		claimed, err = db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute, model.OntologyDraftLane, 100)
 		require.NoError(t, err)
 		assert.JSONEq(t, string(state), string(claimed.TurnState))
 		assert.Equal(t, resume, claimed.Progress.Resume)
@@ -135,11 +135,11 @@ func TestOntologyGenerationProgress(t *testing.T) {
 		due := time.Now().Add(-time.Minute)
 		require.NoError(t, db.FinishOntologyGeneration(ctx, gen.ID, "worker-1", model.OntologyGenerationOutcome{RetryAt: &due, Uncounted: true,
 			Error: "the ontology agent is busy; Helix will retry"}))
-		again, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
+		again, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane, 100)
 		require.NoError(t, err)
 		assert.Equal(t, 1, again.Attempts, "the busy attempt was given back")
 		require.NoError(t, db.FinishOntologyGeneration(ctx, gen.ID, "worker-1", model.OntologyGenerationOutcome{RetryAt: &due, State: state, Progress: &stopped}))
-		_, err = db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
+		_, err = db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane, 100)
 		require.NoError(t, err)
 		require.NoError(t, db.FinishOntologyGeneration(ctx, gen.ID, "worker-1", model.OntologyGenerationOutcome{
 			Status: model.OntologyGenerationFailed, Error: "refused"}))
@@ -158,7 +158,7 @@ func TestOntologyGenerationProgress(t *testing.T) {
 		gen := startedGeneration(t, db, draft(ontologyID, "A"))
 		due := time.Now().Add(-time.Minute)
 		require.NoError(t, db.FinishOntologyGeneration(ctx, gen.ID, "worker-1", model.OntologyGenerationOutcome{RetryAt: &due, State: state, Progress: &stopped}))
-		_, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
+		_, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane, 100)
 		require.NoError(t, err)
 		asking := stopped
 		asking.Resume, asking.Stopped = nil, ""
@@ -196,7 +196,7 @@ func TestOntologyGenerationProgress(t *testing.T) {
 		assert.Nil(t, taken.Progress.Resume)
 		assert.Nil(t, storedState(t, gen.ID))
 
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane, 100)
 		require.NoError(t, err)
 		require.Equal(t, next.ID, claimed.ID)
 		assert.JSONEq(t, string(state), string(claimed.TurnState))
@@ -267,14 +267,14 @@ func TestOntologyGenerationProgress(t *testing.T) {
 		revision := draft(other, "R")
 		revision.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GP-V-X"), Change: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, revision, 10))
-		got, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyRevisionLane)
+		got, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyRevisionLane, 100)
 		require.NoError(t, err)
 		require.NotNil(t, got)
 		assert.Equal(t, revision.ID, got.ID)
-		none, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyRevisionLane)
+		none, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyRevisionLane, 100)
 		require.NoError(t, err)
 		assert.Nil(t, none)
-		got, err = db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
+		got, err = db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane, 100)
 		require.NoError(t, err)
 		assert.Equal(t, id26("GP-GEN-A"), got.ID)
 	})

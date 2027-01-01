@@ -41,19 +41,20 @@ type WorkflowStore interface {
 // AutomationUses are one automation run's uses of ontologies, as one
 // attempt of a step finds them: the use case run that records each.
 type AutomationUses struct {
-	db   WorkflowStore
-	run  *model.FoundryAutomationRun
-	name string
-	spec automation.Spec
+	db           WorkflowStore
+	run          *model.FoundryAutomationRun
+	name         string
+	spec         automation.Spec
+	maxWorkflows model.Cap
 	// runs is how calls name each ontology's use case run (its Recording),
 	// "" for one gone untracked.
 	runs map[string]string
 }
 
 // NewAutomationUses are the uses of run, an automation named name running
-// spec.
-func NewAutomationUses(db WorkflowStore, run *model.FoundryAutomationRun, name string, spec automation.Spec) *AutomationUses {
-	return &AutomationUses{db: db, run: run, name: name, spec: spec, runs: map[string]string{}}
+// spec, where an ontology holds up to maxWorkflows use cases.
+func NewAutomationUses(db WorkflowStore, run *model.FoundryAutomationRun, name string, spec automation.Spec, maxWorkflows model.Cap) *AutomationUses {
+	return &AutomationUses{db: db, run: run, name: name, spec: spec, maxWorkflows: maxWorkflows, runs: map[string]string{}}
 }
 
 // workflowToolsRecorded are the Assistant's tools whose calls a use case run
@@ -79,7 +80,7 @@ func (u *AutomationUses) Use(ctx context.Context, ontologyID string) (string, er
 			return "", inputErr
 		}
 		r, err = u.db.StartFoundryAutomationWorkflowRun(ctx, model.FoundryAutomationWorkflowStart{WorkspaceID: u.run.WorkspaceID,
-			AutomationRunID: u.run.ID, OntologyID: ontologyID, Input: input})
+			AutomationRunID: u.run.ID, OntologyID: ontologyID, Input: input, MaxWorkflows: u.maxWorkflows})
 	}
 	switch {
 	case errors.Is(err, foundrystore.ErrNotFound) || errors.Is(err, foundrystore.ErrLimitExceeded):

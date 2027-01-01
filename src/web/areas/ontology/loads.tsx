@@ -30,7 +30,8 @@ import type {
   GraphJob,
   OntologyVersion,
 } from "../../../shared/wfe";
-import { ApiError, errorText, sentence } from "../../api";
+import { LOCAL } from "../../../shared/deployment";
+import { ApiError, QUERIES_PAUSED, errorText, sentence } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -81,6 +82,7 @@ import { startingOf } from "../explore/reads";
 import { DatabasePaused } from "../explore/starting";
 import { useTenantReads } from "../explore/tenant-reads";
 import { SettingsLinked } from "../workspace/ai-gate";
+import { usePlanEnded } from "../workspace/plan-ended";
 import {
   enrichmentLoadText,
   enrichmentQuery,
@@ -88,6 +90,7 @@ import {
 import { AskStart } from "./ask-start";
 import { versionFormat } from "./format";
 import {
+  DOCUMENT_BYTES,
   LOAD_LIMITS,
   continueText,
   budgetStopText,
@@ -626,18 +629,35 @@ export function LoadButton({
             <li>
               <strong>Spending</strong>
               <span>
-                Reading documents costs at most ${LOAD_LIMITS.jobUsd} for this
-                load and ${LOAD_LIMITS.monthUsd} a month for the workspace. A
-                load that reaches the cap stops, and the documents it didn’t
+                {LOAD_LIMITS ? (
+                  `Reading documents costs at most $${LOAD_LIMITS.jobUsd} for this load and $${LOAD_LIMITS.monthUsd} a month for the workspace.`
+                ) : (
+                  <>
+                    Reading documents runs on your install’s AI model. Foundry
+                    sets no monthly limit; one load stops at the cap in your
+                    install’s settings
+                    {LOCAL && (
+                      <>
+                        {" "}
+                        (<code>FOUNDRY_LOAD_MAX_USD</code>)
+                      </>
+                    )}
+                    .
+                  </>
+                )}{" "}
+                A load that reaches the cap stops, and the documents it didn’t
                 reach wait for the next one.
               </span>
             </li>
             <li>
               <strong>Limits</strong>
               <span>
+                {LOAD_LIMITS
+                  ? `Up to ${formatNumber(LOAD_LIMITS.documents)} uploaded documents`
+                  : "Any number of uploaded documents"}
                 {kept
-                  ? `Up to ${LOAD_LIMITS.documents} uploaded documents and the newest ${formatNumber(kept)} of each connection’s set, of ${formatBytes(LOAD_LIMITS.documentBytes)} each.`
-                  : `Up to ${LOAD_LIMITS.documents} documents of ${formatBytes(LOAD_LIMITS.documentBytes)} each.`}
+                  ? ` and the newest ${formatNumber(kept)} of each connection’s set, of ${formatBytes(DOCUMENT_BYTES)} each.`
+                  : ` of ${formatBytes(DOCUMENT_BYTES)} each.`}
               </span>
             </li>
             {enriches && (
@@ -700,6 +720,8 @@ export function LoadButton({
 export function LiveLoad() {
   const { id, role } = useWorkspace(),
     { id: o, ontology } = useOntology(),
+    // A queued job waits for a card once the workspace's plan has ended.
+    planEnded = usePlanEnded(),
     qc = useQueryClient();
   const loads = useQuery(ontologyQueries.loads(id, o));
   const running = liveRead(loads.data?.loads),
@@ -866,7 +888,7 @@ export function LiveLoad() {
       live
       title={
         paused ? (
-          "Helix has paused this database’s queries"
+          "Queries on this database are paused"
         ) : starting ? (
           job.kind === "extract" ? (
             "New documents are waiting for the new database"
@@ -883,6 +905,8 @@ export function LiveLoad() {
           ) : (
             "A load is waiting for the database’s indexes"
           )
+        ) : planEnded && job.status === "queued" ? (
+          `${work} is waiting. It starts when a card is added`
         ) : reloadText ? (
           job.status === "queued" ? (
             <Ticked text={`${reloadText}: queued`} />
@@ -915,7 +939,7 @@ export function LiveLoad() {
       }
       text={
         paused
-          ? `${work} tries again a few times, then stops, unless the workspace’s Helix billing lets its queries run again.`
+          ? `${work} tries again a few times, then stops. Contact Helix to turn queries back on.`
           : starting
             ? `Your new database is starting. ${work} tries again automatically once it’s ready.`
             : indexing
@@ -1312,7 +1336,7 @@ export function PromoteStagedDialog({
       } catch (e) {
         notify(
           `${v} is the current load, but its version couldn’t be made current: ${errorText(e)} Make it current from the version’s page.`,
-          true,
+          e,
         );
       }
     } else notify(`${v} is the current load`);
@@ -2081,7 +2105,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
       notify("Stopping the lookups");
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
     } catch (err) {
-      notify(errorText(err), true);
+      notify(errorText(err), err);
     } finally {
       setStopping(false);
     }
@@ -2149,7 +2173,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
   const reloadText = reloadJobText(j, l)?.replace(/`/g, ""),
     fullLoad = j.kind === "reload" && needsFullLoad(j.error);
   const retry = loadRetry(j, ontology.createdAt, now);
-  // Helix's billing gate turned it away, waiting to try again or for good.
+  // Turned away by paused queries, waiting to try again or for good.
   const paused = loadPaused(j);
   const loadBadgeShown = loadBadge(l);
   const unread = loadUnreadText(l, now);
@@ -2273,7 +2297,6 @@ export function LoadPage({ loadId }: { loadId: string }) {
         )}
         {paused && (j.status === "queued" || j.status === "failed") && (
           <DatabasePaused
-            failure={paused}
             then={
               // Once queries resume, a load that gave up goes on, or is
               // loaded again.
@@ -2647,7 +2670,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
                   return paused ? (
                     <span
                       className="on-error-text on-cell-text"
-                      title={paused.message}
+                      title={QUERIES_PAUSED}
                     >
                       Queries paused
                     </span>

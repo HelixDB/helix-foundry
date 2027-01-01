@@ -436,7 +436,8 @@ WHERE id=? AND auto_refresh AND deleted_at IS NULL`, cause.depth, cause.runID, c
 // ListDueFoundryRefreshes returns up to limit live ontologies whose refresh is
 // due, longest owed first, after the one due at afterDue with afterID (a zero
 // afterDue starts at the first). Those that can't be queued yet stay due, so
-// a tick pages past them.
+// a tick pages past them, as do those of a workspace that may start no work
+// (Workspaces.Stopped), left out until it may.
 func (s *mysqlDB) ListDueFoundryRefreshes(ctx context.Context, afterDue time.Time, afterID string, limit int) ([]*model.FoundryOntology, error) {
 	after, args := "", []any{}
 	if !afterDue.IsZero() {
@@ -444,7 +445,7 @@ func (s *mysqlDB) ListDueFoundryRefreshes(ctx context.Context, afterDue time.Tim
 		args = append(args, afterDue.UTC(), afterDue.UTC(), afterID)
 	}
 	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryOntologyColumns+` FROM foundry_ontologies
-WHERE refresh_due_at <= NOW(6) AND deleted_at IS NULL`+after+` ORDER BY refresh_due_at, id LIMIT ?`, append(args, limit)...)
+WHERE refresh_due_at <= NOW(6) AND deleted_at IS NULL AND NOT `+s.workspaces.Stopped("foundry_ontologies.workspace_id")+after+` ORDER BY refresh_due_at, id LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}

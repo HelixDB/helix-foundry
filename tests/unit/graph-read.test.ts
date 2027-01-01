@@ -9,7 +9,7 @@ import {
   BUSY_RETRY_DELAYS_MS,
   readGraph,
 } from "@/web/areas/explore/graph-read";
-import { pausedOf, startingOf } from "@/web/areas/explore/reads";
+import { isPaused, startingOf } from "@/web/areas/explore/reads";
 
 // How this tab sends typed reads: the WFE runs at most four of a workspace's at
 // once and refuses the rest, so an ontology's go two at a time, a refused one
@@ -174,7 +174,7 @@ describe("readGraph", () => {
       (e: unknown) => e,
     );
     expect(failed).toBeInstanceOf(ReadFailed);
-    expect(pausedOf(failed)).toMatchObject({ kind: "disabled" });
+    expect(isPaused(failed)).toBe(true);
     expect(startingOf(failed)).toBeNull();
   });
 

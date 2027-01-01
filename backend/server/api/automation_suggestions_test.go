@@ -30,8 +30,10 @@ type suggestionStore struct {
 	version  *foundrymodel.OntologyVersion
 	row      *foundrymodel.FoundryAutomationSuggestions
 	rowErr   error
-	// queued counts the queue calls; queueErr refuses them.
+	// queued counts the queue calls, each of which must hold the workspace to
+	// perHour an hour; queueErr refuses them.
 	queued   int
+	perHour  foundrymodel.Cap
 	queueErr error
 	// versionReads counts the reads of the version's definition.
 	versionReads int
@@ -118,13 +120,13 @@ func (s *suggestionStore) GetFoundryAutomationSuggestions(_ context.Context, ont
 	return &row, nil
 }
 
-func (s *suggestionStore) QueueFoundryAutomationSuggestions(_ context.Context, ws, ontologyID, versionID string, questions []string, perHour int,
+func (s *suggestionStore) QueueFoundryAutomationSuggestions(_ context.Context, ws, ontologyID, versionID string, questions []string, perHour foundrymodel.Cap,
 	retryAfter time.Duration) (*foundrymodel.FoundryAutomationSuggestions, error) {
 	s.queued++
 	if s.queueErr != nil {
 		return nil, s.queueErr
 	}
-	if ws != "ws-1" || perHour != suggest.PerHour || retryAfter != suggest.RetryAfter {
+	if ws != "ws-1" || perHour != s.perHour || retryAfter != suggest.RetryAfter {
 		return nil, errors.New("queued for the wrong workspace or limits")
 	}
 	s.row = &foundrymodel.FoundryAutomationSuggestions{OntologyID: ontologyID, VersionID: versionID, WorkspaceID: ws, Questions: questions,
@@ -172,6 +174,7 @@ func suggestionService(t *testing.T) (*Service, *suggestionStore) {
 		sets: []*foundrymodel.FoundryDocumentSet{{ID: "set-contracts", Name: "Contracts", Documents: 3},
 			{ID: "set-notes", Name: "Notes", Documents: 5}},
 		setupErr: map[string]error{},
+		perHour:  suggest.PerHour,
 	}
 	return &Service{deps: &runtimeDeps{Cfg: &cfg, DB: store, People: dashboardPeople{"user-ada": ports.RoleMember}, AI: hostedAI(t)}}, store
 }
@@ -354,13 +357,26 @@ func TestAutomationSuggestionsWrittenMeanwhile(t *testing.T) {
 	assert.False(t, out.GetGenerating())
 }
 
+// A write held because the workspace's plan ended isn't on its way, so a page
+// shows the fallbacks rather than wait for it.
+func TestAutomationSuggestionsHeld(t *testing.T) {
+	s, store := suggestionService(t)
+	store.row = &foundrymodel.FoundryAutomationSuggestions{OntologyID: "ont-1", VersionID: "ver-1", Status: foundrymodel.FoundryAutomationSuggestionsQueued,
+		RequestedAt: time.Now(), UpdatedAt: time.Now()}
+	assert.True(t, listSuggestions(t, s).GetGenerating())
+	store.row.Held = true
+	out := listSuggestions(t, s)
+	assert.False(t, out.GetGenerating())
+	assert.NotEmpty(t, out.GetSuggestions())
+}
+
 // queueReturns answers a queue with row.
 type queueReturns struct {
 	*suggestionStore
 	row *foundrymodel.FoundryAutomationSuggestions
 }
 
-func (q *queueReturns) QueueFoundryAutomationSuggestions(context.Context, string, string, string, []string, int, time.Duration) (
+func (q *queueReturns) QueueFoundryAutomationSuggestions(context.Context, string, string, string, []string, foundrymodel.Cap, time.Duration) (
 	*foundrymodel.FoundryAutomationSuggestions, error) {
 	return q.row, nil
 }
@@ -412,6 +428,14 @@ func TestAutomationSuggestionsAfterAFailure(t *testing.T) {
 	assert.Equal(t, 1, store.queued)
 	assert.Zero(t, store.versionReads, "with the questions the row holds")
 	assert.Equal(t, failed.Questions, store.row.Questions)
+}
+
+// A self-hosted install writes them however many an hour.
+func TestAutomationSuggestionsOfAnInstallHaveNoHourlyLimit(t *testing.T) {
+	s, store := suggestionService(t)
+	s.deps.Cfg.Host.Local, store.perHour = true, foundrymodel.NoCap
+	assert.True(t, listSuggestions(t, s).GetGenerating())
+	assert.Equal(t, 1, store.queued)
 }
 
 // The fallback reads past the first four questions for four titles: two

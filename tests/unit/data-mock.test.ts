@@ -123,125 +123,65 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("connector kinds", () => {
-  it("offers every kind, the database and file ones only on Foundry Pro", () => {
-    // Slack, Notion and Google Workspace are on every plan, as the other
-    // apps are.
-    // API sources (events) and SharePoint Server are on every plan.
-    const kinds = (ws: string) =>
-      ok<{ kinds: { kind: string; available: boolean }[] }>(
-        call("GET", `${base(ws)}/connector-kinds`),
-      ).kinds.map((k) => `${k.kind}:${k.available}`);
-    expect(kinds(ACME)).toEqual([
-      "stripe:true",
-      "workos:true",
-      "posthog:true",
-      "github:true",
-      "linear:true",
-      "calcom:true",
-      "granola:true",
-      "slack:true",
-      "notion:true",
-      "google:true",
-      "databuddy:true",
-      "attio:true",
-      "postgres:true",
-      "mysql:true",
-      "s3:true",
-      "sqlserver:true",
-      "snowflake:true",
-      "bigquery:true",
-      "clickhouse:true",
-      "mongodb:true",
-      "oracle:true",
-      "redshift:true",
-      "databricks:true",
-      "sap_hana:true",
-      "salesforce:true",
-      "atlassian:true",
-      "microsoft365:true",
-      "powerbi:true",
-      "hubspot:true",
-      "convex:true",
-      "shopify:true",
-      "klaviyo:true",
-      "meta_ads:true",
-      "google_ads:true",
-      "microsoft_ads:true",
-      "amazon_seller:true",
-      "triple_whale:true",
-      "paypal:true",
-      "mollie:true",
-      "sevdesk:true",
-      "dealhub:true",
-      "apollo:true",
-      "rest:true",
-      "ebay:true",
-      "clay:true",
-      "events:true",
-      "sharepoint_server:true",
-    ]);
-    expect(kinds(GLOBEX)).toEqual([
-      "stripe:true",
-      "workos:true",
-      "posthog:true",
-      "github:true",
-      "linear:true",
-      "calcom:true",
-      "granola:true",
-      "slack:true",
-      "notion:true",
-      "google:true",
-      "databuddy:true",
-      "attio:true",
-      "postgres:false",
-      "mysql:false",
-      "s3:false",
-      "sqlserver:false",
-      "snowflake:false",
-      "bigquery:false",
-      "clickhouse:false",
-      "mongodb:false",
-      "oracle:false",
-      "redshift:false",
-      "databricks:false",
-      "sap_hana:false",
-      "salesforce:true",
-      "atlassian:true",
-      "microsoft365:true",
-      "powerbi:true",
-      "hubspot:true",
-      "convex:false",
-      "shopify:true",
-      "klaviyo:true",
-      "meta_ads:true",
-      "google_ads:true",
-      "microsoft_ads:true",
-      "amazon_seller:true",
-      "triple_whale:true",
-      "paypal:true",
-      "mollie:true",
-      "sevdesk:true",
-      "dealhub:true",
-      "apollo:true",
-      "rest:false",
-      "ebay:true",
-      "clay:true",
-      "events:true",
-      "sharepoint_server:true",
-    ]);
+  it("offers every kind on every plan", () => {
+    const kinds = () =>
+      ok<{ kinds: { kind: string }[] }>(
+        call("GET", `${base(GLOBEX)}/connector-kinds`),
+      ).kinds.map((k) => k.kind);
+    const every = [
+      "stripe",
+      "workos",
+      "posthog",
+      "github",
+      "linear",
+      "calcom",
+      "granola",
+      "slack",
+      "notion",
+      "google",
+      "databuddy",
+      "attio",
+      "postgres",
+      "mysql",
+      "s3",
+      "sqlserver",
+      "snowflake",
+      "bigquery",
+      "clickhouse",
+      "mongodb",
+      "oracle",
+      "redshift",
+      "databricks",
+      "sap_hana",
+      "salesforce",
+      "atlassian",
+      "microsoft365",
+      "powerbi",
+      "hubspot",
+      "convex",
+      "shopify",
+      "klaviyo",
+      "meta_ads",
+      "google_ads",
+      "microsoft_ads",
+      "amazon_seller",
+      "triple_whale",
+      "paypal",
+      "mollie",
+      "sevdesk",
+      "dealhub",
+      "apollo",
+      "rest",
+      "ebay",
+      "clay",
+      "events",
+      "sharepoint_server",
+    ];
+    expect(kinds()).toEqual(every);
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
-    expect(kinds(GLOBEX)).toEqual(
-      expect.arrayContaining(["mysql:true", "s3:true"]),
-    );
-    // Max grants what Pro grants.
+    expect(kinds()).toEqual(every);
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_MAX");
-    expect(kinds(GLOBEX)).toEqual(
-      expect.arrayContaining(["postgres:true", "mysql:true", "s3:true"]),
-    );
-    setFoundryPlan(GLOBEX, "FOUNDRY_TIER_FREE");
-    expect(kinds(GLOBEX)).toEqual(
-      expect.arrayContaining(["mysql:false", "s3:false"]),
-    );
+    expect(kinds()).toEqual(every);
   });
 
   it("gives s3 the role setup of the workspace, unless role access is off", () => {
@@ -2420,18 +2360,6 @@ describe("testing and creating", () => {
         apiKey: "",
         tables: [],
       },
-    });
-
-    // Free has no Convex.
-    expect(
-      call("POST", `${base(GLOBEX)}/connectors`, {
-        name: "Convex",
-        config: { convex: { deploymentUrl: url, apiKey: key() } },
-      }).body,
-    ).toMatchObject({
-      code: 9,
-      message: "Convex connectors need Foundry Pro",
-      details: [{ reason: "FOUNDRY_PRO_REQUIRED" }],
     });
 
     const c = create({
@@ -5158,10 +5086,6 @@ describe("testing and creating", () => {
       },
     });
     expect(created.secretHint).toMatch(/^SHA256:/);
-    expect(
-      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: sf() }))
-        .message,
-    ).toBe("Snowflake connectors need Foundry Pro");
   });
 
   // Oracle reads SCHEMA.TABLE names of the SALES schema with a password:
@@ -5354,11 +5278,6 @@ describe("testing and creating", () => {
       call("GET", `${base()}/connectors/${c.id}`),
     ).connector;
     expect(read.tables!.map((t) => t.name)).toEqual(["SALES.ORDERS"]);
-    expect(
-      refusal(
-        call("POST", `${base(GLOBEX)}/connectors:test`, { config: ora() }),
-      ).message,
-    ).toBe("Oracle connectors need Foundry Pro");
   });
 
   // Redshift reads the Shop database's public schema with its own checks:
@@ -5474,10 +5393,6 @@ describe("testing and creating", () => {
     });
     expect(created.config.redshift.password).toBeUndefined();
     expect(created.secretHint).toBe("IAM role");
-    expect(
-      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: rs() }))
-        .message,
-    ).toBe("Amazon Redshift connectors need Foundry Pro");
     // A password is kept on an edit only for the same endpoint and port.
     const withPassword = create(rs(), "Warehouse 2");
     const edit = (config: unknown) =>
@@ -5653,10 +5568,6 @@ describe("testing and creating", () => {
     ).toBe(
       "these settings connect to a different server; enter the credential again",
     );
-    expect(
-      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: db() }))
-        .message,
-    ).toBe("Databricks connectors need Foundry Pro");
   });
 
   // A catalog with metric views lists their definitions as three tables of
@@ -5825,11 +5736,6 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain("Secret-1");
-    expect(
-      refusal(
-        call("POST", `${base(GLOBEX)}/connectors:test`, { config: hana() }),
-      ).message,
-    ).toBe("SAP HANA connectors need Foundry Pro");
   });
 
   // BigQuery reads the Shop tables as the sales dataset with a service
@@ -5968,10 +5874,6 @@ describe("testing and creating", () => {
     expect(created.secretHint).toBe(
       "foundry@acme-analytics.iam.gserviceaccount.com…1a2b",
     );
-    expect(
-      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: bq() }))
-        .message,
-    ).toBe("BigQuery connectors need Foundry Pro");
   });
 
   // ClickHouse reads the Shop tables of database shop as DATABASE.TABLE: its
@@ -6111,10 +6013,6 @@ describe("testing and creating", () => {
         }),
       ).config.clickhouse,
     ).toMatchObject({ host: "ch.example.com", port: 8123, disableTls: true });
-    expect(
-      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: ch() }))
-        .message,
-    ).toBe("ClickHouse connectors need Foundry Pro");
   });
 
   // MongoDB takes the password out of its connection string, keeps only the
@@ -6340,11 +6238,6 @@ describe("testing and creating", () => {
     ).toBe(
       "these settings connect to a different server; enter the credential again",
     );
-    expect(
-      refusal(
-        call("POST", `${base(GLOBEX)}/connectors:test`, { config: mongo() }),
-      ).message,
-    ).toBe("MongoDB connectors need Foundry Pro");
   });
 
   it("tests a SQL Server database with its defaults and triggers", () => {
@@ -6414,30 +6307,6 @@ describe("testing and creating", () => {
     expect(
       test(ms({ tables: ["orders"], cursorColumns: { audit: "rv" } })).message,
     ).toBe("cursor column rv names table audit, which is not chosen");
-    expect(
-      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: ms() }))
-        .message,
-    ).toBe("SQL Server connectors need Foundry Pro");
-  });
-
-  it("gates the database kinds on Foundry Pro with the billing reason", () => {
-    const reply = call("POST", `${base(GLOBEX)}/connectors`, {
-      name: "Shop",
-      config: pg(),
-    });
-    expect(reply.status).toBe(400);
-    expect(reply.body).toMatchObject({
-      code: 9,
-      message: "PostgreSQL connectors need Foundry Pro",
-      details: [{ reason: "FOUNDRY_PRO_REQUIRED" }],
-    });
-    expect(
-      refusal(
-        call("POST", `${base(GLOBEX)}/connectors:test`, {
-          config: { mysql: pg().postgres },
-        }),
-      ).message,
-    ).toBe("MySQL connectors need Foundry Pro");
   });
 
   it("creates a connector whose responses never carry the credential", () => {
@@ -6960,22 +6829,20 @@ describe("syncs", () => {
     ).toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
   });
 
-  it("refuses a database sync once the workspace leaves Pro", () => {
-    setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
-    const c = create(pg(), "Shop", GLOBEX);
-    setFoundryPlan(GLOBEX, "FOUNDRY_TIER_FREE");
-    expect(
-      refusal(call("POST", `${base(GLOBEX)}/connectors/${c.id}:sync`, {}))
-        .message,
-    ).toBe("PostgreSQL connectors need Foundry Pro");
-  });
-
-  it("tests and creates a database on Max, as on Pro", () => {
-    setFoundryPlan(GLOBEX, "FOUNDRY_TIER_MAX");
-    expect(
-      call("POST", `${base(GLOBEX)}/connectors:test`, { config: pg() }).status,
-    ).toBe(200);
-    expect(create(pg(), "Shop", GLOBEX).name).toBe("Shop");
+  it("tests, creates and syncs a database on every plan", () => {
+    for (const tier of [
+      "FOUNDRY_TIER_FREE",
+      "FOUNDRY_TIER_PRO",
+      "FOUNDRY_TIER_MAX",
+    ] as const) {
+      setFoundryPlan(GLOBEX, tier);
+      expect(
+        call("POST", `${base(GLOBEX)}/connectors:test`, { config: pg() })
+          .status,
+      ).toBe(200);
+      const c = create(pg(), tier, GLOBEX);
+      ok(call("POST", `${base(GLOBEX)}/connectors/${c.id}:sync`, {}));
+    }
   });
 
   it("seeds Acme with two synced connections", () => {
@@ -7415,12 +7282,6 @@ describe("S3", () => {
     expect(message(viaRole({ tables: ["orders", "invoices"] }))).toBe(
       'table "invoices" is not in this folder any more',
     );
-    // Pro gates it like the databases.
-    expect(refusal(test(viaRole(), GLOBEX)).message).toBe(
-      "Amazon S3 connectors need Foundry Pro",
-    );
-    setFoundryPlan(GLOBEX, "FOUNDRY_TIER_MAX");
-    expect(test(viaRole(), GLOBEX).status).toBe(200);
   });
 
   it("lists the folder's tables with formats, files, sizes and previews", () => {

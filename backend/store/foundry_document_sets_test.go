@@ -390,7 +390,7 @@ func TestFoundryDocumentSets(t *testing.T) {
 		f := newFoundryFixture(t, "SET9")
 		load := f.load(t, "L1")
 		doc := f.uploaded(t, "a")
-		job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
+		job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute, 100)
 		require.NoError(t, err)
 		require.NotNil(t, job)
 		require.NoError(t, f.db.RecordFoundryDocumentExtraction(ctx, job.ID, "w1", &model.FoundryDocumentExtraction{

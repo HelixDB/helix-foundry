@@ -1125,7 +1125,7 @@ describe("cardView", () => {
       "your click approves its steps",
     );
     expect(of("an agent set up").cost).toBe(
-      "Its Founder steps spend the workspace’s agents budget.",
+      "Its Founder steps use the workspace’s AI model.",
     );
     // A status this page doesn't know is left out.
     expect(
@@ -1205,7 +1205,7 @@ describe("cardView", () => {
       "From then on": "Foundry’s AI model",
     });
     expect(of("back to the workspace's model").does).toMatch(
-      /count toward its Founder budget/,
+      /^New threads run on the workspace’s AI model\. Threads/,
     );
     expect(facts("a helper revoked")).toEqual({
       Helper: "Ada's Mac",

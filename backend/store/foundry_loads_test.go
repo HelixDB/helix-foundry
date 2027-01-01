@@ -17,7 +17,7 @@ import (
 // claimed claims the due job as worker and checks it is the one expected.
 func (f foundryFixture) claimed(t *testing.T, worker, jobID string) *model.FoundryGraphJob {
 	t.Helper()
-	job, err := f.db.ClaimFoundryGraphJob(context.Background(), worker, time.Minute)
+	job, err := f.db.ClaimFoundryGraphJob(context.Background(), worker, time.Minute, 100)
 	require.NoError(t, err)
 	require.NotNil(t, job, "a job is due")
 	require.Equal(t, jobID, job.ID)
@@ -194,7 +194,7 @@ func TestFoundryLoadStatus(t *testing.T) {
 				if tc.deleteB {
 					require.NoError(t, f.db.DeleteFoundryDocument(ctx, ws, docs["b"]))
 				}
-				job, err := f.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute)
+				job, err := f.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute, 100)
 				require.NoError(t, err)
 				require.Equal(t, id26("RJ-"+tag), job.ID)
 				for _, name := range tc.recorded {
@@ -219,7 +219,7 @@ func TestFoundryLoadStatus(t *testing.T) {
 		ctx := context.Background()
 		f := newFoundryFixture(t, "LS6")
 		f.load(t, "L1")
-		job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
+		job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute, 100)
 		require.NoError(t, err)
 		retry := time.Now().Add(time.Minute)
 		for _, outcome := range []model.FoundryGraphJobOutcome{
@@ -1066,7 +1066,7 @@ func TestFoundryLoadIngestViolations(t *testing.T) {
 		return l.IngestViolations
 	}
 	require.Nil(t, violations(), "unknown before Ingest")
-	job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
+	job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute, 100)
 	require.NoError(t, err)
 	documents := model.FoundryGraphJobUpdate{Phase: model.FoundryGraphJobDocuments, Progress: model.FoundryGraphJobProgress{ChunksDone: 2}}
 
@@ -1107,7 +1107,7 @@ func TestUpdateFoundryGraphJobReport(t *testing.T) {
 	ctx := context.Background()
 	f := newFoundryFixture(t, "UJR")
 	f.load(t, "UJR")
-	job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
+	job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute, 1)
 	require.NoError(t, err)
 	report := func() string {
 		t.Helper()
@@ -1130,7 +1130,7 @@ func TestUpdateFoundryGraphJobReport(t *testing.T) {
 
 	// The worker is killed: the next claim hands it on.
 	require.NoError(t, f.db.RenewFoundryGraphJobLease(ctx, job.ID, "w1", -time.Second))
-	again, err := f.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute)
+	again, err := f.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute, 1)
 	require.NoError(t, err)
 	require.Equal(t, job.ID, again.ID)
 	assert.Equal(t, model.FoundryGraphJobDocuments, again.Phase)

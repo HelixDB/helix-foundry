@@ -52,22 +52,11 @@ const (
 	maxFoundrySlugStem = 56
 )
 
-// FoundryNoHelixSubscription refuses create_ontology's new database in a Workspace whose Helix
-// subscription the backend's gate refuses: at prepare, from the host's Directory.AuthorizeCreate,
-// and at Execute, from CreateTenant, should it lapse in between. lapse is model.WorkspaceSubscription.Lapse's word for why ("" when the
-// backend didn't say). Only a Workspace with none may get one from Foundry, whose wizard gives
-// a Foundry Workspace its free plan; one that lapsed is settled in the Helix dashboard.
-func FoundryNoHelixSubscription(lapse string) string {
-	otherwise := "; or create the ontology on a database the workspace already has, with target tenant:<id>"
-	if lapse == "none" {
-		return "the workspace needs a Helix subscription for a new database on the shared cluster: open Foundry or the Helix dashboard to get one" + otherwise
-	}
-	if lapse != "" {
-		lapse = " (" + lapse + ")"
-	}
-	return "the workspace's Helix subscription isn't active" + lapse + ", and a new database on the shared cluster needs one that is: " +
-		"an owner or admin settles it or chooses a plan in the Helix dashboard" + otherwise
-}
+// NoNewDatabase refuses create_ontology's new database in a Workspace Helix makes none for: at
+// prepare, from the host's Directory.AuthorizeCreate, and at Execute, from CreateTenant, should
+// that change in between.
+const NoNewDatabase = "Foundry couldn't make a new database for this workspace: contact Helix, " +
+	"or create the ontology on a database the workspace already has, with target tenant:<id>"
 
 // foundrySlugPattern is a slug as the website makes one: lowercase letters and digits in runs
 // joined by single dashes.

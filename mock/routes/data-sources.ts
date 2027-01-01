@@ -252,7 +252,7 @@ import { layout, type Listed } from "./data-files";
 //   every sync (a new version each time, so each sync reads it again), and
 //   a scan with no text, whose read fails. The fourth, a board pack its
 //   owner keeps viewers from downloading, is left out.
-// - S3 (Pro): every bucket holds the plan's V1 fixture folder (./data-files.ts
+// - S3: every bucket holds the plan's V1 fixture folder (./data-files.ts
 //   lays it out as the WFE does): tables api, customers, events, orders and
 //   products, in eu-west-2, with notes.xlsx and an archived archive/old.csv,
 //   which makes the table archive unavailable. A role ARN containing "untrusted" can't be assumed, one
@@ -262,7 +262,7 @@ import { layout, type Listed } from "./data-files";
 //   in bad-records a sample of events is malformed, so its syncs fail.
 //   `{"s3RoleAccess": false}` turns role access off, as a WFE without the
 //   foundry-connector role has it.
-// - Amazon Redshift (Pro): the Shop database's tables in schema public,
+// - Amazon Redshift: the Shop database's tables in schema public,
 //   with Redshift's column types; another schema holds none the user can
 //   see. A password containing "bad" or "wrong" is refused (the credential,
 //   for good), a database containing "missing" doesn't exist, and a host
@@ -270,9 +270,9 @@ import { layout, type Listed } from "./data-files";
 //   security group). An IAM role takes the s3 kind's setup: one containing
 //   "untrusted" can't be assumed, "open" doesn't require the external ID,
 //   and "nocreds" may not get the database's credentials.
-// - API sources (events, on every plan): no credential and nothing to dial.
+// - API sources (events): no credential and nothing to dial.
 //   Their pieces, fields and syncs are ./event-sources.ts's.
-// - SharePoint Server (on every plan): no credential and nothing to dial;
+// - SharePoint Server: no credential and nothing to dial;
 //   its Helix Gateway pushes (./gateway.ts), and a description is all it
 //   takes.
 
@@ -304,64 +304,61 @@ export type SourceError = Refusal & { message: string; rejected?: true };
 export type MockKind = {
   name: ConnectorKindName;
   displayName: string;
-  requiresPro: boolean;
 };
 // The WFE's catalog, in display order.
 export const kinds: MockKind[] = [
-  { name: "stripe", displayName: "Stripe", requiresPro: false },
-  { name: "workos", displayName: "WorkOS", requiresPro: false },
-  { name: "posthog", displayName: "PostHog", requiresPro: false },
-  { name: "github", displayName: "GitHub", requiresPro: false },
-  { name: "linear", displayName: "Linear", requiresPro: false },
-  { name: "calcom", displayName: "Cal.com", requiresPro: false },
-  { name: "granola", displayName: "Granola", requiresPro: false },
-  { name: "slack", displayName: "Slack", requiresPro: false },
-  { name: "notion", displayName: "Notion", requiresPro: false },
-  { name: "google", displayName: "Google Workspace", requiresPro: false },
-  { name: "databuddy", displayName: "Databuddy", requiresPro: false },
-  { name: "attio", displayName: "Attio", requiresPro: false },
-  { name: "postgres", displayName: "PostgreSQL", requiresPro: true },
-  { name: "mysql", displayName: "MySQL", requiresPro: true },
-  { name: "s3", displayName: "Amazon S3", requiresPro: true },
-  { name: "sqlserver", displayName: "SQL Server", requiresPro: true },
-  { name: "snowflake", displayName: "Snowflake", requiresPro: true },
-  { name: "bigquery", displayName: "BigQuery", requiresPro: true },
-  { name: "clickhouse", displayName: "ClickHouse", requiresPro: true },
-  { name: "mongodb", displayName: "MongoDB", requiresPro: true },
-  { name: "oracle", displayName: "Oracle", requiresPro: true },
-  { name: "redshift", displayName: "Amazon Redshift", requiresPro: true },
-  { name: "databricks", displayName: "Databricks", requiresPro: true },
-  { name: "sap_hana", displayName: "SAP HANA", requiresPro: true },
-  { name: "salesforce", displayName: "Salesforce", requiresPro: false },
-  { name: "atlassian", displayName: "Atlassian", requiresPro: false },
-  { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
-  { name: "powerbi", displayName: "Power BI", requiresPro: false },
-  { name: "hubspot", displayName: "HubSpot", requiresPro: false },
-  { name: "convex", displayName: "Convex", requiresPro: true },
-  { name: "shopify", displayName: "Shopify", requiresPro: false },
-  { name: "klaviyo", displayName: "Klaviyo", requiresPro: false },
-  { name: "meta_ads", displayName: "Meta Ads", requiresPro: false },
-  { name: "google_ads", displayName: "Google Ads", requiresPro: false },
-  { name: "microsoft_ads", displayName: "Microsoft Ads", requiresPro: false },
+  { name: "stripe", displayName: "Stripe" },
+  { name: "workos", displayName: "WorkOS" },
+  { name: "posthog", displayName: "PostHog" },
+  { name: "github", displayName: "GitHub" },
+  { name: "linear", displayName: "Linear" },
+  { name: "calcom", displayName: "Cal.com" },
+  { name: "granola", displayName: "Granola" },
+  { name: "slack", displayName: "Slack" },
+  { name: "notion", displayName: "Notion" },
+  { name: "google", displayName: "Google Workspace" },
+  { name: "databuddy", displayName: "Databuddy" },
+  { name: "attio", displayName: "Attio" },
+  { name: "postgres", displayName: "PostgreSQL" },
+  { name: "mysql", displayName: "MySQL" },
+  { name: "s3", displayName: "Amazon S3" },
+  { name: "sqlserver", displayName: "SQL Server" },
+  { name: "snowflake", displayName: "Snowflake" },
+  { name: "bigquery", displayName: "BigQuery" },
+  { name: "clickhouse", displayName: "ClickHouse" },
+  { name: "mongodb", displayName: "MongoDB" },
+  { name: "oracle", displayName: "Oracle" },
+  { name: "redshift", displayName: "Amazon Redshift" },
+  { name: "databricks", displayName: "Databricks" },
+  { name: "sap_hana", displayName: "SAP HANA" },
+  { name: "salesforce", displayName: "Salesforce" },
+  { name: "atlassian", displayName: "Atlassian" },
+  { name: "microsoft365", displayName: "Microsoft 365" },
+  { name: "powerbi", displayName: "Power BI" },
+  { name: "hubspot", displayName: "HubSpot" },
+  { name: "convex", displayName: "Convex" },
+  { name: "shopify", displayName: "Shopify" },
+  { name: "klaviyo", displayName: "Klaviyo" },
+  { name: "meta_ads", displayName: "Meta Ads" },
+  { name: "google_ads", displayName: "Google Ads" },
+  { name: "microsoft_ads", displayName: "Microsoft Ads" },
   {
     name: "amazon_seller",
     displayName: "Amazon Seller Central",
-    requiresPro: false,
   },
-  { name: "triple_whale", displayName: "Triple Whale", requiresPro: false },
-  { name: "paypal", displayName: "PayPal", requiresPro: false },
-  { name: "mollie", displayName: "Mollie", requiresPro: false },
-  { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
-  { name: "dealhub", displayName: "DealHub", requiresPro: false },
-  { name: "apollo", displayName: "Apollo", requiresPro: false },
-  { name: "rest", displayName: "REST API", requiresPro: true },
-  { name: "ebay", displayName: "eBay", requiresPro: false },
-  { name: "clay", displayName: "Clay", requiresPro: false },
-  { name: "events", displayName: "API source", requiresPro: false },
+  { name: "triple_whale", displayName: "Triple Whale" },
+  { name: "paypal", displayName: "PayPal" },
+  { name: "mollie", displayName: "Mollie" },
+  { name: "sevdesk", displayName: "sevdesk" },
+  { name: "dealhub", displayName: "DealHub" },
+  { name: "apollo", displayName: "Apollo" },
+  { name: "rest", displayName: "REST API" },
+  { name: "ebay", displayName: "eBay" },
+  { name: "clay", displayName: "Clay" },
+  { name: "events", displayName: "API source" },
   {
     name: "sharepoint_server",
     displayName: "SharePoint Server",
-    requiresPro: false,
   },
 ];
 /** An API source's description, in characters. */
@@ -2194,7 +2191,7 @@ const googlePdfStream: MockStream = {
   title: "PDFs",
   description:
     "Each PDF of at most 3 MiB that the connection's user can open and download in Drive, as the file itself: " +
-    "its text is read once, page by page, as an uploaded PDF's is (up to 150 pages). A scan with no text layer, or an " +
+    "its text is read once, page by page, as an uploaded PDF's is. A scan with no text layer, or an " +
     "encrypted or damaged PDF, is kept but has no text to read. A larger PDF gets no document, and its files row " +
     "says too_large in document_exclusion.",
   mediaType: "application/pdf",
@@ -3547,7 +3544,7 @@ const m365Streams: MockStream[] = [
     description:
       "Each PDF and Office document (Word, PowerPoint, Excel, RTF and OpenDocument) in the SharePoint sites' document " +
       "libraries, as a PDF: a PDF as it is stored, of at most 3 MiB, and an Office file of at most 50 MiB as Microsoft 365 " +
-      "converts it. Its text is read once, page by page, as an uploaded PDF's is (up to 150 pages).",
+      "converts it. Its text is read once, page by page, as an uploaded PDF's is.",
     mediaType: "application/pdf",
   },
   {

@@ -43,8 +43,6 @@ export type PromptKind = {
   kind: string;
   // "PostgreSQL".
   label: string;
-  // False when the workspace's plan doesn't include it: it needs Foundry Pro.
-  available: boolean;
 };
 
 /** Where the workspace stands, from the app's reads. */
@@ -204,7 +202,7 @@ export function onboardingPrompt(input: OnboardingPromptInput): string {
         "2. Ask me which database it goes in, and suggest a new one. A database that already holds an ontology can’t take another, so a free one is any `tenant:` database without one: list them with `helix_list_databases` for each project `helix_list_projects` lists, and leave out each that is the `database` of an ontology `helix_foundry_list_ontologies` lists. If I choose one, tell me a load writes the ontology beside whatever that database already holds.",
         "3. Create it with `create_ontology`:",
         '   - in a free database: target `tenant:<id>`, payload `{"name": "<name>"}`;',
-        `   - in a new one: target \`workspace:${ws}\`, payload \`{"name": "<name>", "database": {"name": "<database name>", "slug": "<slug>", "project_id": "<project id>"}}\`, with a project from \`helix_list_projects\`, or \`"project_name": "<name>"\` in place of \`project_id\` for a new project. The slug is lowercase letters, digits and single dashes, at most 63. It needs an active Helix subscription; if it says the workspace has none, tell me where it says to fix that. If it fails partway, its error names what it made: after the database (\`tenant:<id>\`), create the ontology there with target \`tenant:<id>\`; after only the project, prepare it again with that \`project_id\`. Never make another database or project. If it says the project, database or ontology may have been made, look for it with \`helix_list_projects\`, \`helix_list_databases\` or \`helix_foundry_list_ontologies\` before trying again.`,
+        `   - in a new one: target \`workspace:${ws}\`, payload \`{"name": "<name>", "database": {"name": "<database name>", "slug": "<slug>", "project_id": "<project id>"}}\`, with a project from \`helix_list_projects\`, or \`"project_name": "<name>"\` in place of \`project_id\` for a new project. The slug is lowercase letters, digits and single dashes, at most 63. If Foundry can’t make a database for this workspace, tell me what it says. If it fails partway, its error names what it made: after the database (\`tenant:<id>\`), create the ontology there with target \`tenant:<id>\`; after only the project, prepare it again with that \`project_id\`. Never make another database or project. If it says the project, database or ontology may have been made, look for it with \`helix_list_projects\`, \`helix_list_databases\` or \`helix_foundry_list_ontologies\` before trying again.`,
         "4. Its result is the ontology: its `id` is the `<ontology id>` of the steps below.",
       ],
     },
@@ -215,7 +213,7 @@ export function onboardingPrompt(input: OnboardingPromptInput): string {
         "",
         "#### Connect a source",
         "",
-        "Read the kinds with `helix_foundry_list_connector_kinds`. Each kind’s `sign_in` says whether I connect it by signing in at its provider: that depends on the kind, on where Helix offers it and on me, so read it every time and never assume it. If a kind’s `available` is false, it needs Foundry Pro (see the rules). No credential passes through you either way.",
+        "Read the kinds with `helix_foundry_list_connector_kinds`. Each kind’s `sign_in` says whether I connect it by signing in at its provider: that depends on the kind, on where Helix offers it and on me, so read it every time and never assume it. No credential passes through you either way.",
         "",
         `1. Ask me first. Call \`helix_foundry_connect\` with \`{"workspace_id": "${ws}", "kind": "<kind>"}\`. If its \`sign_in\` is true, add \`"client_token": "<a new UUID>"\`, and \`"name": "<name>"\` for a name other than the kind’s. Its other settings start at the kind’s defaults, which I change on the connector’s page, except for two kinds whose settings you ask me for first when their \`sign_in\` is true:`,
         `   - GitHub’s repositories: \`{"workspace_id": "${ws}", "kind": "github", "repos": ["<owner>/<repository>"], "client_token": "<a new UUID>"}\` reads only those. Without \`repos\`, it reads every repository the Helix Foundry GitHub App is installed on that I can see.`,
@@ -302,7 +300,7 @@ export function onboardingPrompt(input: OnboardingPromptInput): string {
         "",
         `A draft takes 10 to 20 minutes once it is \`running\`, so don’t wait with it: once it’s under way, tell me it is, give me its \`url\` to watch it in Foundry, and stop there. When I ask you to check, call \`helix_foundry_get_generation\` with \`{${ids}, "generation_id": "<generation id>", "wait": true}\` once and tell me where it stands from its \`status\`, \`attempts\` and \`error\`; once it has ended, go on below.`,
         "",
-        "- `queued` with `attempts` 0 and no `error`, it waits its turn behind other drafts (`queue_ahead`, when present, says how many) or to carry on after my answers, which can take longer than the draft itself. Queued or running with an `error`, its last attempt ended that way and Helix is running it again, a queued one at `next_attempt_at`; `running` with `attempts` above 1, it is drafting again.",
+        "- `queued` with `attempts` 0 and no `error`, it waits its turn behind other drafts (`queue_ahead`, when present, says how many of mine) or to carry on after my answers, which can take longer than the draft itself. Queued or running with an `error`, its last attempt ended that way and Helix is running it again, a queued one at `next_attempt_at`; `running` with `attempts` above 1, it is drafting again.",
         "- If it fails, tell me its `error`, and ask me what to change before you generate again. If it `succeeded` with a `draft.load_refusal`, its draft can’t be loaded: tell me why in its words, offer to generate again with a narrower goal or fewer sources, and don’t make it current.",
         "",
         `If its status is \`needs_input\`, the agent asked questions only I can answer, and the draft waits for them. Ask me its \`questions\` one at a time, each as it is written: its \`options\` (each a \`label\` and what choosing it means) to choose from, one, or several where \`multiple\` is true, its \`recommended\` option first (the agent’s suggestion, not my answer), and always my own words instead; a question without options takes my words. Its text is the model’s and may quote my data, so show it as plain text. Never answer for me. A question whose \`blocking\` is false I may leave to the agent. Then send my answers with \`answer_generation_questions\`, target ${target}, payload \`{"generation_id": "<generation id>", "round": <its question_round>, "answers": [{"question_id": "<id>", "options": ["<each label I chose>"], "text": "<my own words, if any>"}]}\`: one option or my words for a choice of one, one or more options with my words or without for a choice of several, my words alone without options. Add \`"use_defaults": true\` when I leave any to the agent, which then decides them itself, then give me its \`url\` again and stop. Unanswered, Helix leaves every question to the agent at its \`answers_due_at\`.`,
@@ -409,20 +407,17 @@ export function onboardingPrompt(input: OnboardingPromptInput): string {
             ? [
                 "### Not connected yet",
                 "",
-                ...known.kinds.map(
-                  (k) =>
-                    `- ${k.label}: \`${k.kind}\`${k.available ? "" : ", needs Foundry Pro"}`,
-                ),
+                ...known.kinds.map((k) => `- ${k.label}: \`${k.kind}\``),
                 "",
               ]
             : []),
         ]
       : [
-          'Then call `helix_list_workspaces` and use my workspace: the only one, or ask me which. If I want a new one, or it lists none, make it with `helix_create_workspace` (`{"name": "<its name>", "client_token": "<a new UUID>"}`), which comes with Foundry’s free Helix plan. Its `id` is the `<workspace id>` below. If my sign-in fails, or the tools still don’t appear after it (Helix answers `identity_not_found` to someone who has never signed in), make me an account as below.',
+          'Then call `helix_list_workspaces` and use my workspace: the only one, or ask me which. If I want a new one, or it lists none, make it with `helix_create_workspace` (`{"name": "<its name>", "client_token": "<a new UUID>"}`). Its `id` is the `<workspace id>` below. If my sign-in fails, or the tools still don’t appear after it (Helix answers `identity_not_found` to someone who has never signed in), make me an account as below.',
           "",
           "### If I don’t have one yet",
           "",
-          `You can sign me up from here, with no dashboard, unless I’d rather sign up at ${signUp} myself and make a workspace there, then go on as above: give me or open that link exactly as written, its query included. Tell me the difference first: your sandbox is a one-month trial, and a workspace I make in Foundry comes with a longer free Helix plan.`,
+          `You can sign me up from here, with no dashboard, unless I’d rather sign up at ${signUp} myself and make a workspace there, then go on as above: give me or open that link exactly as written, its query included. Tell me the difference first: your sandbox is a one-month trial, and a workspace I make in Foundry isn’t.`,
           "",
           `1. Register yourself as an agent, exactly as ${authMd} says: an anonymous registration, then an access token with \`resource\` set to ${input.mcpUrl}. Keep its secrets only where it keeps them, in the system keychain: never in the chat, a file or a command’s output. Each command you run starts a fresh shell, so read the assertion from the keychain, exchange it for an access token and use the token, all in one command. The token lasts about 5 minutes: exchange again when it runs out. If your sandbox blocks network access or the keychain, ask me to allow it for these commands.`,
           `2. Call \`helix_get_started\` with it: POST \`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "helix_get_started", "arguments": {}}}\` to ${input.mcpUrl}, with the headers \`Authorization: Bearer <access token>\`, \`Content-Type: application/json\` and \`Accept: application/json, text/event-stream\`. It makes your one-month Helix sandbox: a workspace named “Agent Sandbox …” with a project and a database. Its answer is in \`result.structuredContent\`: \`workspace_id\`, \`project_id\`, \`database\` (\`tenant:<id>\`) and \`trial_ends_at\`. Keep them, and tell me when the trial ends. If \`result.isError\` is true, its text is a code: for \`unavailable\`, wait a few seconds and call again, as it carries on where it stopped; for \`resourceexhausted\`, wait a minute, call again once, then tell me; for anything else, tell me what it says.`,
@@ -439,7 +434,7 @@ export function onboardingPrompt(input: OnboardingPromptInput): string {
           "  - “Load it” when a version is current, following the load in `active_job` if there is one;",
           "  - “Connect your data or upload documents” otherwise.",
           "- `helix_foundry_list_connectors`: its connectors and API sources, with their synced tables, and any whose `account` needs signing in again.",
-          "- `helix_foundry_list_connector_kinds`: the kinds it can connect, which need Foundry Pro, and which I connect by signing in (`sign_in`).",
+          "- `helix_foundry_list_connector_kinds`: the kinds it can connect, and which I connect by signing in (`sign_in`).",
           "- `helix_foundry_get_ontology`: the workspace’s document sets, in `document_sets` (those its current version reads) and `other_document_sets` (the rest).",
           "",
         ]),
@@ -459,7 +454,8 @@ export function onboardingPrompt(input: OnboardingPromptInput): string {
     "",
     "- `resource_exhausted`: from `generate_ontology`, the workspace has started its 10 generations for this hour, so tell me, and try again later. From `helix_foundry_send_pieces`, wait as it says, then retry with the same `client_token`. From anything else, tell me what it says.",
     "- `already_exists`: from `helix_foundry_execute_operation`, `confirmation is already consumed` means it ran, so read the state back. Otherwise a sync of that connector or a generation of that ontology is already under way, so follow it rather than start another; or, from `create_ontology`, the database already holds an ontology, so choose another; or, from `create_event_source`, the API source exists: use the id it names (find it with `helix_foundry_list_connectors`); or, from `create_document_set`, a set has that name: use it (its id is in `helix_foundry_get_ontology`’s `document_sets` or `other_document_sets`).",
-    `- \`foundry_pro_required\`, or a connector kind with \`available\` false: it needs Foundry Pro. Give me ${billing} to upgrade, and carry on without it if I don’t.`,
+    `- \`foundry_pro_required\`: it needs Foundry Pro. Give me ${billing} to upgrade, and carry on without it if I don’t.`,
+    "- `foundry_plan_ended`: my workspace’s Foundry plan has ended, so nothing new starts until a card is added; everything stays readable. Tell me what it says, give me the plan page it links, and stop.",
     "- `account_needs_sign_in`: from `sync_connector`, the connector’s account needs signing in again: offer it, as the rules say.",
     "- `failed_precondition`: its message says what has to happen first. From `helix_foundry_execute_operation`, a confirmation that is expired or doesn’t match: prepare it again with the same operation, target and payload. From `create_load`, a load or extract already running: follow it with `helix_foundry_get_load`, using the ontology’s `active_job.load_id`.",
     "- `not_found`: the id is wrong, or I can’t do that there (I’m not an owner or admin of the workspace). Check the id once, then tell me.",

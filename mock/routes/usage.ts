@@ -4,7 +4,7 @@ import type {
   FoundryUsageResponse,
 } from "../../src/shared/wfe";
 import { ok, type MockRoute } from "../http";
-import { config, isReply, membership, onReset } from "../state";
+import { config, isReply, membership, onReset, LOCAL_TOKEN } from "../state";
 import { deepReadUsage, systemSpend } from "./documents";
 import { MONTH_CAP_MICROS, monthSpend, monthSpendDays } from "./loads";
 import { ASK_LIMITS, spend, spendDays } from "./questions";
@@ -34,7 +34,13 @@ const API_SOURCES_CAP_MICROS = 20_000_000;
 /** foundry.reviews.advise.monthly_usd: $10. The mock's advice spends nothing. */
 const REVIEW_ADVICE_CAP_MICROS = 10_000_000;
 
-/** The backend's defaults (config.Defaults), with the mock's ask caps. */
+/** A month's cap as the backend sends it: 0 where there is none (an install). */
+const cap = (micros: number) => (LOCAL_TOKEN ? "0" : String(micros));
+
+/**
+ * The backend's hosted defaults (config.Defaults), with the mock's ask caps;
+ * a self-hosted site shows none of them.
+ */
 export const LIMITS = {
   loadMaxUsdMicros: "20000000",
   questionMaxUsdMicros: String(ASK_LIMITS.questionUsdMicros),
@@ -43,18 +49,18 @@ export const LIMITS = {
   tableDocumentMaxBytes: String(3 << 20),
   pdfDocumentMaxBytes: String(3 << 20),
   pdfMaxPages: 150,
-  uploadedDocuments: 200,
+  uploadedDocuments: 2000,
   documentSets: 20,
   connectorSetDocuments: 1000,
   syncedTableMaxRows: "2000000",
   syncedTableMaxBytes: String(2 * 1024 ** 3),
-  syncsRunning: 1,
+  syncsRunning: 2,
   apiSources: 20,
   apiSourceTokens: 10,
   generationTables: 200,
   generationsPerHour: 10,
   loadsKept: 5,
-  questionsPerHour: ASK_LIMITS.hourly,
+  questionsPerHour: LOCAL_TOKEN ? 0 : ASK_LIMITS.hourly,
   questionsRunning: ASK_LIMITS.concurrent,
   granteeQuestionsPerHour: 10,
 } as const satisfies FoundryLimits;
@@ -146,31 +152,31 @@ export const usageRoutes: MockRoute[] = [
               task: "FOUNDRY_USAGE_TASK_LOADS",
               spentUsdMicros: String(loads),
               reservedUsdMicros: "0",
-              capUsdMicros: String(MONTH_CAP_MICROS),
+              capUsdMicros: cap(MONTH_CAP_MICROS),
             },
             {
               task: "FOUNDRY_USAGE_TASK_API_SOURCES",
               spentUsdMicros: String(systemSpend(m.workspaceId, "events")),
               reservedUsdMicros: "0",
-              capUsdMicros: String(API_SOURCES_CAP_MICROS),
+              capUsdMicros: cap(API_SOURCES_CAP_MICROS),
             },
             {
               task: "FOUNDRY_USAGE_TASK_QUESTIONS",
               spentUsdMicros: String(questionsSpent),
               reservedUsdMicros: String(questions.reserved),
-              capUsdMicros: String(ASK_LIMITS.monthlyUsdMicros),
+              capUsdMicros: cap(ASK_LIMITS.monthlyUsdMicros),
             },
             {
               task: "FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS",
               spentUsdMicros: String(assessed),
               reservedUsdMicros: "0",
-              capUsdMicros: String(ASSESSMENTS_CAP_MICROS),
+              capUsdMicros: cap(ASSESSMENTS_CAP_MICROS),
             },
             {
               task: "FOUNDRY_USAGE_TASK_REVIEW_ADVICE",
               spentUsdMicros: "0",
               reservedUsdMicros: "0",
-              capUsdMicros: String(REVIEW_ADVICE_CAP_MICROS),
+              capUsdMicros: cap(REVIEW_ADVICE_CAP_MICROS),
             },
             ...(deep ? [deep] : []),
           ],

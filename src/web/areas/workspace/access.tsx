@@ -1013,7 +1013,7 @@ function AgentsPanel({
       notify(`Revoked ${k.name || "the key"}.`);
       setRevoking(undefined);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setPending(false);
     }
@@ -1205,7 +1205,7 @@ function RestrictSwitch({
       );
     } catch (e) {
       setShown(restricted);
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setPending(false);
     }
@@ -1240,7 +1240,7 @@ function LiftButton({ member }: { member: WorkspaceMember }) {
       await qc.invalidateQueries({ queryKey: accessQuery(id).queryKey });
       notify(`${name} sees everything again.`);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setPending(false);
     }
@@ -1590,7 +1590,7 @@ function TeamsPanel({ data }: { data: AccessData }) {
       notify(`Deleted ${t.name}.`);
       setDeleting(undefined);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setPending(false);
     }

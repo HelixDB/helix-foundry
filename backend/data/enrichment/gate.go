@@ -1,6 +1,8 @@
 package enrichment
 
 import (
+	_ "embed"
+	"encoding/json"
 	"net/url"
 	"regexp"
 	"slices"
@@ -54,34 +56,36 @@ func LinkedInURL(slug string) string {
 	return "https://www.linkedin.com/in/" + url.PathEscape(slug)
 }
 
-// freeMailDomains are consumer mail providers: a person's address there says
-// nothing about their employer, so it is not sent.
-var freeMailDomains = map[string]bool{
-	"gmail.com": true, "googlemail.com": true, "ymail.com": true, "rocketmail.com": true, "icloud.com": true, "me.com": true,
-	"mac.com": true, "proton.me": true, "protonmail.com": true, "protonmail.ch": true, "pm.me": true, "web.de": true,
-	"mail.com": true, "email.com": true, "mail.ru": true, "bk.ru": true, "inbox.ru": true, "list.ru": true, "qq.com": true,
-	"163.com": true, "126.com": true, "sina.com": true, "zoho.com": true, "fastmail.com": true, "hey.com": true,
-	"tutanota.com": true, "tuta.io": true, "comcast.net": true, "verizon.net": true, "att.net": true, "sbcglobal.net": true,
-	"btinternet.com": true, "orange.fr": true, "free.fr": true, "laposte.net": true, "libero.it": true, "seznam.cz": true,
-	"naver.com": true, "daum.net": true, "rediffmail.com": true, "t-online.de": true, "freenet.de": true, "wp.pl": true,
-	"o2.pl": true, "interia.pl": true, "abv.bg": true, "rambler.ru": true,
-}
+//go:embed free_mail.json
+var freeMailJSON []byte
 
-// freeMailBrands are consumer providers under many country domains
-// (yahoo.co.uk, hotmail.fr, gmx.de), matched on the registrable domain's
-// first label.
-var freeMailBrands = map[string]bool{
-	"yahoo": true, "hotmail": true, "outlook": true, "live": true, "msn": true, "aol": true, "gmx": true, "yandex": true,
-}
+// freeMail is free_mail.json: consumer mail providers, and the hosts that
+// relay a person's mail to their own (Apple's Hide My Email, GitHub's
+// no-reply). An address there says nothing about its owner's employer. The
+// site reads the same file (contract/free-mail.json).
+var freeMail = func() (list struct {
+	// Domains are the providers' registrable domains and the relays' hosts.
+	Domains []string `json:"domains"`
+	// Brands are providers under many country domains (yahoo.co.uk, gmx.de),
+	// matched on the registrable domain's first label.
+	Brands []string `json:"brands"`
+}) {
+	if err := json.Unmarshal(freeMailJSON, &list); err != nil {
+		panic(err) // embedded, and parsed by every test
+	}
+	return list
+}()
 
-// FreeMail reports a consumer mail domain.
-func FreeMail(domain string) bool {
-	registrable, ok := RegistrableDomain(domain)
+// FreeMail reports whether an address at host is a consumer's: host's
+// registrable domain is a mail provider's, or host itself relays mail.
+func FreeMail(host string) bool {
+	registrable, ok := RegistrableDomain(host)
 	if !ok {
 		return false
 	}
 	brand, _, _ := strings.Cut(registrable, ".")
-	return freeMailDomains[registrable] || freeMailBrands[brand]
+	return slices.Contains(freeMail.Domains, registrable) || slices.Contains(freeMail.Brands, brand) ||
+		slices.Contains(freeMail.Domains, strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), "."))
 }
 
 // roleMailboxes are shared inboxes: no one person reads them.

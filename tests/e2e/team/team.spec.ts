@@ -1,5 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { e2eTeamPorts } from "../../../mock/env";
+import type { PlanKnob } from "../../../mock/routes/billing";
+import { makeContractsCurrent } from "../support/mock";
 
 // A team build (src/shared/deployment.ts) against its own mock, which plays a
 // team install's API (MOCK_TEAM): people sign in with the company's SSO (the
@@ -16,6 +18,8 @@ const configure = (config: {
   teamAllowedDomains?: string[];
   // The install as it first starts: one empty workspace, My workspace.
   freshInstall?: boolean;
+  // A plan that ended: an install holds none, so it changes nothing.
+  foundryPlans?: Record<string, PlanKnob>;
 }) =>
   fetch(`${MOCK}/__mock/config`, {
     method: "POST",
@@ -247,6 +251,7 @@ test("a member reads the people and changes nothing", async ({ page }) => {
 });
 
 test("shows nothing of Helix's", async ({ page }) => {
+  await configure({ foundryPlans: { ws_acme: { ended: "trial" } } });
   await page.goto("/settings");
   await signIn(page, "ada@example.com");
   await expect(page).toHaveURL(/\/settings$/);
@@ -298,6 +303,8 @@ test("shows nothing of Helix's", async ({ page }) => {
   await expect(panel.getByRole("link", { name: /Slack/ })).toHaveCount(0);
   await page.goto("/data/slack");
   await expect(page).toHaveURL(/\/data$/);
+  // Nor a plan: none to try, or to end.
+  await expect(page.locator(".wk-plan-line")).toHaveCount(0);
 
   // No files for Helix's crawlers and agents, and nothing for search engines.
   expect((await page.request.get("/llms.txt")).status()).toBe(404);
@@ -341,4 +348,20 @@ test("offers no Clay: no tile, no palette entry, and ?add=clay opens the kinds",
   await expect(
     palette.getByRole("option", { name: /New Clay source/ }),
   ).toHaveCount(0);
+});
+
+test("says a load runs on the install's AI model, with no month's dollars", async ({
+  page,
+}) => {
+  await page.goto("/ontology/ont_acme_contracts/versions/ver_seed_3");
+  await signIn(page, "ada@example.com");
+  await makeContractsCurrent(page);
+  await page.goto("/ontology/ont_acme_contracts?new-load=1");
+  const load = page.getByRole("dialog", { name: /^Load/ });
+  await expect(load).toContainText(
+    "Foundry sets no monthly limit; one load stops at the cap in your install’s settings.",
+  );
+  // The variable is a local install's.
+  await expect(load).not.toContainText("FOUNDRY_LOAD_MAX_USD");
+  await expect(load).not.toContainText("$");
 });

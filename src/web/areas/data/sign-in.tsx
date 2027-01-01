@@ -410,7 +410,7 @@ export function SignInAgainButton({
   const start = useSignInStart(),
     { notify } = useWorkspace();
   useEffect(() => {
-    if (start.error) notify(errorText(start.error), true);
+    if (start.error) notify(errorText(start.error), start.error);
   }, [start.error]);
   return (
     <Button

@@ -1327,6 +1327,12 @@ describe("database guides", () => {
       "10,000 files, 200 tables and 20 GiB, and a table up to 2 GiB as stored, 2 GiB uncompressed and 2,000,000 rows.",
     );
     expect(out).toContain("Glacier");
+    // An install reads more, as its settings have it.
+    vi.stubEnv("NEXT_PUBLIC_FOUNDRY_MODE", "local");
+    const local = await load();
+    expect(text(local.guide(local.form("s3")))).toContain(
+      "10,000 files, 200 tables and 100 GiB, and a table up to 4 GiB as stored, 4 GiB uncompressed and 100,000,000 rows, unless your install’s settings say otherwise. A table with a file in Glacier",
+    );
   });
 
   it("S3 says where each other store makes its key and what its endpoint is", async () => {

@@ -49,7 +49,7 @@ import { Flyout } from "./Flyout";
 import { ExplorerBar, ExplorerTools } from "./ExplorerBar";
 import { ExplorerSearch } from "./ExplorerSearch";
 import {
-  BillingPausedState,
+  PausedState,
   CanvasLoading,
   EmptyCanvasState,
   EmptyDatabaseState,
@@ -145,8 +145,8 @@ export interface DatabaseExplorerProps {
   canRead: boolean | null;
   /** Index catalog entries when available; enables text search and index badges. */
   indexes?: IndexCatalogEntry[];
-  /** Links the error and empty states use: the Helix dashboard's members and billing, and a load. */
-  links?: { members?: string; billing?: string; load?: string };
+  /** Links the error and empty states use: the Helix dashboard's members, and a load. */
+  links?: { members?: string; load?: string };
   /** Shows a toast (Foundry's), for what the explorer reports. */
   notify?: (text: string, error?: boolean) => void;
   /** Opens a node's page in Foundry, for the nodes that have one. */
@@ -1247,7 +1247,7 @@ export function DatabaseExplorer({
     (booting ||
       (state.overview.status === "loading" && !state.pending.has("overview")));
   const activity = pendingLabel(state.pending);
-  /** No access or billing paused: nothing here can be queried. */
+  /** No access, or queries paused: nothing here can be queried. */
   const blocked =
     phase === "no-access" ||
     (phase === "error" && state.bootError?.kind === "disabled");
@@ -1597,7 +1597,7 @@ export function DatabaseExplorer({
             failure={failure}
           />
         ) : failure?.kind === "disabled" ? (
-          <BillingPausedState billingHref={links?.billing} failure={failure} />
+          <PausedState />
         ) : failure ? (
           <LoadFailedState
             failure={failure}

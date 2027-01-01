@@ -645,14 +645,14 @@ type proPlans struct {
 func (p *proPlans) Status(context.Context, string) (foundryplan.Status, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	free := foundryplan.Status{Plan: &foundryplan.Plan{Code: "free"}}
+	free := foundryplan.Status{Plan: &foundryplan.Plan{Code: "free"}, State: foundryplan.Included{}}
 	if p.off {
 		return free, nil
 	}
 	if p.err != nil {
 		return free, p.err
 	}
-	return foundryplan.Status{Plan: &foundryplan.Plan{Code: "pro", AutumnPlanID: "foundry-pro", Rank: 1}}, nil
+	return foundryplan.Status{Plan: &foundryplan.Plan{Code: "pro", AutumnPlanID: "foundry-pro", Rank: 1}, State: foundryplan.Paid{}}, nil
 }
 
 func (p *proPlans) set(on bool) {

@@ -17,7 +17,6 @@ import {
   SkeletonText,
   SourceLogo,
   StatusBadge,
-  Tag,
   formatNumber,
   plural,
 } from "../../kit";
@@ -203,16 +202,13 @@ export function StartWith({
         action: badge ? (
           <StatusBadge status={badge.status} label={badge.label} size="sm" />
         ) : (
-          <>
-            {!entry.available && <Tag tone="info">Pro</Tag>}
-            <Button
-              size="sm"
-              aria-label={`Connect ${entry.title}`}
-              onClick={() => setConnecting(s.kind)}
-            >
-              Connect
-            </Button>
-          </>
+          <Button
+            size="sm"
+            aria-label={`Connect ${entry.title}`}
+            onClick={() => setConnecting(s.kind)}
+          >
+            Connect
+          </Button>
         ),
       },
     ];

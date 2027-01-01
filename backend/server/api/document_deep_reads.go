@@ -121,9 +121,12 @@ func (s *Service) GetFoundryDeepReadQuote(ctx context.Context, req *foundryv1.Ge
 		}
 		quote.EstimateUsdMicros = int64(pages) * plan.typicalPage
 		quote.MaxUsdMicros = int64(pages) * plan.budget.WorstPageMicros
-		quote.MonthLeftUsdMicros = max(plan.budget.CapMicros-spend.SpentMicros-spend.ReservedMicros, 0)
+		left := max(plan.budget.CapMicros.Left(spend.SpentMicros+spend.ReservedMicros), 0)
+		if quote.Unmetered = plan.budget.CapMicros == foundrymodel.NoCap; !quote.Unmetered {
+			quote.MonthLeftUsdMicros = left
+		}
 		if quote.Unavailable == foundryv1.FoundryDeepReadUnavailable_FOUNDRY_DEEP_READ_UNAVAILABLE_UNSPECIFIED &&
-			quote.MaxUsdMicros > quote.MonthLeftUsdMicros {
+			quote.MaxUsdMicros > left {
 			quote.Unavailable = foundryv1.FoundryDeepReadUnavailable_FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET
 		}
 	}
@@ -134,7 +137,8 @@ func (s *Service) GetFoundryDeepReadQuote(ctx context.Context, req *foundryv1.Ge
 }
 
 // StartFoundryDeepRead queues the document's deep read, requested by the
-// caller, within the month's budget (FOUNDRY_DEEP_READ_BUDGET); one queued,
+// caller, within the month's budget where there is one
+// (FOUNDRY_DEEP_READ_BUDGET); one queued,
 // running or read already is the answer as it is. Refused: deep reads off
 // or the document no scan (FOUNDRY_DEEP_READ_UNAVAILABLE), and no model
 // that reads pictures (the same, saying why). Authz has checked the caller

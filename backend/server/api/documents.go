@@ -26,6 +26,22 @@ import (
 // call.
 const maxFoundryDocumentIDs = 100
 
+// maxDocumentPageSize is the most documents a page of a documents list holds;
+// one that names no page_size holds foundryPageSize.
+const maxDocumentPageSize = 200
+
+// documentPageSize is how many documents a page asked with page_size asked
+// holds: InvalidArgument for a negative one or one past maxDocumentPageSize.
+func documentPageSize(asked int32) (int, error) {
+	switch {
+	case asked < 0 || asked > maxDocumentPageSize:
+		return 0, status.Errorf(codes.InvalidArgument, "page_size is 1 to %d, or 0 for %d", maxDocumentPageSize, foundryPageSize)
+	case asked == 0:
+		return foundryPageSize, nil
+	}
+	return int(asked), nil
+}
+
 // foundryDocumentStore is where documents' bytes live (document.Store).
 type foundryDocumentStore interface {
 	PresignPut(ctx context.Context, key string, d document.Declared, ttl time.Duration) (document.Upload, error)
@@ -279,8 +295,8 @@ func (s *Service) ListFoundryDocuments(ctx context.Context, req *foundryv1.ListF
 		switch {
 		case len(ids) > maxFoundryDocumentIDs:
 			return nil, status.Errorf(codes.InvalidArgument, "ids may name at most %d documents", maxFoundryDocumentIDs)
-		case req.GetSetId() != "" || req.GetPageToken() != "":
-			return nil, status.Error(codes.InvalidArgument, "ids takes no set_id or page_token: it lists those documents only")
+		case req.GetSetId() != "" || req.GetPageToken() != "" || req.GetPageSize() != 0:
+			return nil, status.Error(codes.InvalidArgument, "ids takes no set_id, page_token or page_size: it lists those documents only")
 		}
 		byID, err := s.deps.DB.ListFoundryDocumentsByID(ctx, req.GetWorkspaceId(), ids)
 		if err != nil {
@@ -306,7 +322,11 @@ func (s *Service) ListFoundryDocuments(ctx context.Context, req *foundryv1.ListF
 		}
 		return resp, nil
 	}
-	docs, next, err := s.deps.DB.ListFoundryDocuments(ctx, req.GetWorkspaceId(), req.GetSetId(), req.GetPageToken(), foundryPageSize)
+	size, err := documentPageSize(req.GetPageSize())
+	if err != nil {
+		return nil, err
+	}
+	docs, next, err := s.deps.DB.ListFoundryDocuments(ctx, req.GetWorkspaceId(), req.GetSetId(), req.GetPageToken(), size)
 	switch {
 	case errors.Is(err, foundrystore.ErrInvalidPageToken):
 		return nil, status.Error(codes.InvalidArgument, "page_token is not one this list returned")
@@ -608,6 +628,10 @@ func (s *Service) ListFoundryOntologyDocuments(ctx context.Context, req *foundry
 	if !filter.Valid() {
 		return nil, status.Errorf(codes.InvalidArgument, "status %q is none of waiting, extracted, review, duplicate, failed or out_of_scope", filter)
 	}
+	size, err := documentPageSize(req.GetPageSize())
+	if err != nil {
+		return nil, err
+	}
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
 		return nil, err
@@ -635,7 +659,7 @@ func (s *Service) ListFoundryOntologyDocuments(ctx context.Context, req *foundry
 			held = &part.Documents
 		}
 	}
-	docs, next, err := s.deps.DB.ListFoundryOntologyDocuments(ctx, o.WorkspaceID, currentLoad, reader.scope, held, filter, req.GetPageToken(), foundryPageSize)
+	docs, next, err := s.deps.DB.ListFoundryOntologyDocuments(ctx, o.WorkspaceID, currentLoad, reader.scope, held, filter, req.GetPageToken(), size)
 	switch {
 	case errors.Is(err, foundrystore.ErrInvalidPageToken):
 		return nil, status.Error(codes.InvalidArgument, "page_token is not one this list returned")

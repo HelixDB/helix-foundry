@@ -17,12 +17,12 @@ enum FoundryTier {
   FOUNDRY_TIER_MAX = 3;
 }
 
-// FoundryPlan is a workspace's Foundry plan as the billing system reports it now.
+// FoundryPlan is where a workspace stands with its Foundry plan now.
 message FoundryPlan {
   FoundryTier tier = 1;
   // A paid tier with an unpaid invoice.
   bool past_due = 2;
-  // End of the paid period; unset on Free.
+  // End of the paid period; unset while nothing is paid.
   google.protobuf.Timestamp current_period_end = 3;
   // The paid tier ends at current_period_end unless resumed.
   bool cancel_at_period_end = 4;
@@ -30,6 +30,39 @@ message FoundryPlan {
   string code = 5;
   string display_name = 6;
   FoundrySyncRules sync = 7;
+  // Unset while the workspace pays, or is on the plan nobody buys.
+  oneof state {
+    FoundryTrial trial = 8;
+    FoundryPlanEnded ended = 9;
+  }
+  // With a paid tier, the code of the plan the workspace goes on with if this
+  // one isn't renewed: one it is switching to at current_period_end (with
+  // cancel_at_period_end), or free. Empty when it then may start no new work,
+  // and while nothing is paid.
+  string next_plan_code = 10;
+}
+
+// FoundryTrial is a trial of a sold plan. The plan above is the one being
+// tried, or, while starts_at is ahead, still the one the workspace has.
+message FoundryTrial {
+  google.protobuf.Timestamp starts_at = 1;
+  google.protobuf.Timestamp ends_at = 2;
+}
+
+// FoundryPlanEnded is a workspace that may start no new work: what it holds
+// stays readable, and buying a plan starts it again. The plan above is the
+// last one it was on.
+message FoundryPlanEnded {
+  google.protobuf.Timestamp at = 1;
+  FoundryPlanEndedWhy why = 2;
+}
+
+enum FoundryPlanEndedWhy {
+  FOUNDRY_PLAN_ENDED_WHY_UNSPECIFIED = 0;
+  FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER = 1;
+  FOUNDRY_PLAN_ENDED_WHY_PAID_OVER = 2;
+  // No trial was given: the workspace's owner had one in another workspace.
+  FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL = 3;
 }
 
 // FoundrySyncRules is how often a plan syncs connectors and refreshes graphs.
@@ -52,7 +85,8 @@ message FoundryCatalogPlan {
   string display_name = 2;
   // False for Free and for a plan the deployment does not sell.
   bool sold = 3;
-  repeated string kinds = 4;
+  // No longer set: every plan has the sources ListConnectorKinds lists.
+  repeated string kinds = 4 [deprecated = true];
   FoundrySyncRules sync = 5;
 }
 
@@ -65,8 +99,10 @@ message ConnectorKind {
   // dealhub, apollo, rest, ebay, clay or events.
   string kind = 1;
   string display_name = 2;
-  bool requires_pro = 3;
-  // False when the workspace's plan does not include the kind.
+  // No longer set: no kind needs a plan.
+  bool requires_pro = 3 [deprecated = true];
+  // Always true: only the kinds the deployment offers are listed, the same on
+  // every plan. Sites from before that read it.
   bool available = 4;
   // What a customer sets up for the kind: s3 where role access is configured,
   // github where connectors sign in through Helix Foundry's GitHub App,
@@ -77,8 +113,8 @@ message ConnectorKind {
     GitHubConnectorSetup github = 8;
     SlackConnectorSetup slack = 9;
   }
-  // The lowest catalog plan that includes the kind.
-  string plan_code = 6;
+  // No longer set: every plan has the kind.
+  string plan_code = 6 [deprecated = true];
   // True when the caller can connect the kind by signing in at its provider
   // (StartConnectorSignIn) instead of entering a key.
   bool sign_in = 7;
@@ -2114,9 +2150,10 @@ message OntologyGeneration {
   // Which round of questions questions are, from 1 (0 without questions):
   // each answer lets the agent ask again. AnswerOntologyGeneration names it.
   int32 question_round = 26;
-  // How many other generations and revisions, of any workspace, the worker
+  // How many of the workspace's other generations and revisions the worker
   // takes before this one: those running and those queued to start earlier.
-  // A number only. Set only by GetOntologyGeneration, while status is queued.
+  // Workspaces take turns, so with none ahead it still may wait its turn. Set
+  // only by GetOntologyGeneration, while status is queued.
   optional int32 queue_ahead = 27;
   // What an AI draft's agent has done so far, written every few seconds
   // while it runs and kept once it ends; unset for a sample, a revision,
@@ -2512,14 +2549,15 @@ enum FoundryDeepReadUnavailable {
   // The workspace's provider has no way to send pictures here: an
   // OpenAI-compatible server, Cohere or Ollama.
   FOUNDRY_DEEP_READ_UNAVAILABLE_PROVIDER = 4;
-  // The month's deep read budget left is less than its worst case.
+  // The month's deep read budget has less left than its worst case; never
+  // where there is no such budget.
   FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET = 5;
 }
 
 // FoundryDeepReadQuote is whether a PDF can be read with AI, and what it
 // would cost: its pages at the extraction model's prices. A quote is an
 // estimate: a page's text is what it costs, and its worst case, every page
-// writing max_page_output_tokens, is what the month's budget holds back.
+// writing max_page_output_tokens, is what a month's budget holds back.
 message FoundryDeepReadQuote {
   bool available = 1;
   // Why not, when not available.
@@ -2534,19 +2572,23 @@ message FoundryDeepReadQuote {
   int64 estimate_usd_micros = 5;
   int64 max_usd_micros = 6;
   // What the month's deep read budget has left, after what live deep reads
-  // hold back.
+  // hold back: 0 once nothing is, and where unmetered or with no model.
   int64 month_left_usd_micros = 7;
   // The model that reads it: the workspace's extraction model.
   string model = 8;
   // The deep read already there: READING, READY or FAILED (asking again
   // after a failure reads it again).
   FoundryFileReadState existing = 9;
+  // No month's budget binds deep reads, as on a self-hosted install unless
+  // its owner sets one. Unset is metered.
+  bool unmetered = 10;
 }
 
 // FoundryFileReadError is why a file can't be read.
 message FoundryFileReadError {
-  // too_large (past a reading limit: a PDF of more than 150 pages, or whose
-  // text is past 1 MiB) or unsupported (not what its type says; a PDF that
+  // too_large (past a reading limit: a PDF of more pages than are read here,
+  // foundry.documents.worker.max_pages, 150 hosted, or whose text is past
+  // 1 MiB) or unsupported (not what its type says; a PDF that
   // is damaged, encrypted, or scanned with no text, whose message is
   // "Scanned PDF: no text to read").
   string code = 1;
@@ -3216,7 +3258,7 @@ message FoundryQuestion {
   // with attempts above 0 is waiting to be retried, and error says why,
   // unless a workspace limit holds it back (an error starting "waiting: ").
   int32 attempts = 16;
-  // What a running question holds back of the month's budget: its cap, until
+  // What a running question holds back of a month's budget: its cap, until
   // its attempt finds it runs on a model priced free, which holds back none.
   int64 reserved_micros = 17;
   // The day it is answered as of, YYYY-MM-DD; empty for when it was asked.
@@ -3259,14 +3301,16 @@ message FoundryQuestionRating {
   google.protobuf.Timestamp rated_at = 3;
 }
 
-// FoundryQuestionBudget is a workspace's questions budget this calendar
-// month (UTC), apart from its loads', and the caps every question runs
-// under. A question is refused when what the month spent plus its cap passes
-// the budget, and waits, queued, while running questions' reservations
-// leave too little. On a model priced free (unmetered) nothing is charged, so
-// only the counts bind.
+// FoundryQuestionBudget is what bounds a workspace's questions: its budget
+// this calendar month (UTC), apart from its loads', where it has one, and
+// the caps every question runs under. A question is refused when what the
+// month spent plus its cap passes the budget, and waits, queued, while
+// running questions' reservations leave too little. Unmetered, no month's
+// budget binds them, so only the counts do.
 message FoundryQuestionBudget {
-  // In millionths of a US dollar.
+  // In millionths of a US dollar. A metered month of 0 is one that may spend
+  // nothing, or a grantee's with no budget of its own: the workspace's binds
+  // its questions, and isn't the grantee's to see.
   int64 monthly_usd_micros = 1;
   int64 spent_usd_micros = 2;
   int64 reserved_usd_micros = 3;
@@ -3274,12 +3318,15 @@ message FoundryQuestionBudget {
   int64 question_usd_micros = 4;
   int32 max_steps = 5;
   int32 max_wall_secs = 6;
-  // Per workspace: questions running at once, and asked in an hour.
+  // Per workspace: questions running at once, and asked in an hour (0 is no
+  // hourly limit, as on a self-hosted install).
   int32 concurrent_limit = 7;
   int32 hourly_limit = 8;
-  // The workspace's questions run on a model priced free (its owner's
-  // setting, else the deployment's default): they are charged nothing, so the
-  // money fields say nothing of what a question costs. Unset is metered.
+  // No monthly budget binds the questions: the deployment sets none, as a
+  // self-hosted install does unless its owner sets one, or they run on a
+  // model priced free (the workspace's setting, else the deployment's
+  // default), which charges nothing. The money fields then bound nothing.
+  // Unset is metered.
   bool unmetered = 9;
 }
 
@@ -3370,7 +3417,8 @@ message FoundryUsageDay {
 // FoundryLimits are the fixed limits this deployment holds every workspace
 // to, read from its configuration and the backend's own constants: what
 // refuses or stops work past them. The monthly caps are FoundryUsageEntry's
-// cap_usd_micros. Amounts are millionths of a US dollar; sizes are bytes.
+// cap_usd_micros. Amounts are millionths of a US dollar; sizes are bytes; 0
+// is no limit.
 message FoundryLimits {
   // Spending. One load's or extract's model spend
   // (foundry.graph.max_job_usd).
@@ -3413,7 +3461,7 @@ message FoundryLimits {
   int32 api_source_tokens = 15;
 
   // Ontologies. Tables, synced and table files, one generation reads
-  // (foundry.ontology.max_tables); 0 when there is no limit.
+  // (foundry.ontology.max_tables).
   int32 generation_tables = 16;
   // Generations a workspace starts in an hour (foundry.ontology.per_hour).
   int32 generations_per_hour = 17;

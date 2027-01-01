@@ -24,15 +24,15 @@ var ErrBudgetSpent = errors.New("store: the month's budget would be spent")
 // perUserPerHour research or goal calls in the past hour (advice's never
 // count): a check before a research reads a site, which
 // StartFoundryCompanyResearch makes again under the workspace's lock.
-func (s *mysqlDB) CheckFoundryCompanyResearchHour(ctx context.Context, userID string, perUserPerHour int) error {
+func (s *mysqlDB) CheckFoundryCompanyResearchHour(ctx context.Context, userID string, perUserPerHour model.Cap) error {
 	class := model.FoundryCompanyResearchOfSite.Class()
-	var lastHour int
+	var lastHour int64
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_company_research
 WHERE user_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR AND kind IN (`+idPlaceholders(len(class))+`)`,
 		append([]any{userID}, researchKinds(class)...)...).Scan(&lastHour); err != nil {
 		return err
 	}
-	if lastHour >= perUserPerHour {
+	if !perUserPerHour.Allows(lastHour + 1) {
 		return ErrLimitExceeded
 	}
 	return nil
@@ -56,7 +56,7 @@ func (s *mysqlDB) StartFoundryCompanyResearch(ctx context.Context, r *model.Foun
 		return fmt.Errorf("unknown company research kind %q", r.Kind)
 	case r.ID == "" || r.WorkspaceID == "" || r.UserID == "" || (r.Domain == "") != advice:
 		return fmt.Errorf("a company research is a person's, of a workspace and, unless it is advice, a domain")
-	case limits.PerUserPerHour < 1 || limits.MonthlyMicros < 1 || limits.WorstUSDMicros < 0:
+	case limits.PerUserPerHour == 0 || limits.MonthlyMicros == 0 || limits.WorstUSDMicros < 0:
 		return fmt.Errorf("company research's limits must be positive")
 	}
 	return s.withTx(ctx, func(tx *mysqlDB) error {
@@ -65,12 +65,12 @@ func (s *mysqlDB) StartFoundryCompanyResearch(ctx context.Context, r *model.Foun
 		}
 		class := r.Kind.Class()
 		inClass, kinds := ` AND kind IN (`+idPlaceholders(len(class))+`)`, researchKinds(class)
-		var lastHour int
+		var lastHour int64
 		if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_company_research
 WHERE user_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR`+inClass, append([]any{r.UserID}, kinds...)...).Scan(&lastHour); err != nil {
 			return err
 		}
-		if lastHour >= limits.PerUserPerHour {
+		if !limits.PerUserPerHour.Allows(lastHour + 1) {
 			return ErrLimitExceeded
 		}
 		var spent int64
@@ -78,7 +78,7 @@ WHERE user_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR`+inClass, append([]an
 WHERE workspace_id=? AND created_at >= ?`+inClass, append([]any{r.WorkspaceID, limits.Since.UTC()}, kinds...)...).Scan(&spent); err != nil {
 			return err
 		}
-		if spent+limits.WorstUSDMicros > limits.MonthlyMicros {
+		if !limits.MonthlyMicros.Allows(spent + limits.WorstUSDMicros) {
 			return ErrBudgetSpent
 		}
 		if _, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_company_research (id, workspace_id, user_id, kind, domain, usd_micros)

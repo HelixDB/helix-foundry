@@ -1072,11 +1072,26 @@ func TestGranteeAnswers(t *testing.T) {
 		}
 		ask := s.deps.Cfg.Foundry.Ask
 		if b := listed.GetBudget(); b.GetSpentUsdMicros() != 7 || b.GetReservedUsdMicros() != 3 ||
-			b.GetMonthlyUsdMicros() != ask.GranteeMonthlyMicros() || b.GetHourlyLimit() != int32(ask.GranteePerHour) {
+			b.GetMonthlyUsdMicros() != int64(ask.GranteeMonthlyMicros()) || b.GetHourlyLimit() != int32(ask.GranteePerHour) {
 			t.Fatalf("budget %+v", b)
 		}
+		// On an install a grantee's own month may have no cap. The workspace's
+		// still binds its questions where the owner set one, which it reads as
+		// metered, without the workspace's amount.
+		for _, tc := range []struct {
+			workspace, own float64
+			unmetered      bool
+			monthly        int64
+		}{{30, -1, false, 0}, {-1, 10, false, 10_000_000}, {-1, -1, true, 0}} {
+			s.deps.Cfg.Foundry.Ask.MonthlyUSD, s.deps.Cfg.Foundry.Ask.GranteeMonthlyUSD = tc.workspace, tc.own
+			got, err := client.ListFoundryQuestions(ctx, &foundryv1.ListFoundryQuestionsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+			if b := got.GetBudget(); err != nil || b.GetUnmetered() != tc.unmetered || b.GetMonthlyUsdMicros() != tc.monthly || b.GetSpentUsdMicros() != 7 {
+				t.Fatalf("a workspace's $%v, its own $%v: %+v, %v", tc.workspace, tc.own, b, err)
+			}
+		}
+		s.deps.Cfg.Foundry.Ask = ask
 		hostList, err := client.ListFoundryQuestions(as(person), &foundryv1.ListFoundryQuestionsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
-		if err != nil || hostList.GetBudget().GetMonthlyUsdMicros() != ask.MonthlyMicros() || len(hostList.GetQuestions()) != 6 {
+		if err != nil || hostList.GetBudget().GetMonthlyUsdMicros() != int64(ask.MonthlyMicros()) || len(hostList.GetQuestions()) != 6 {
 			t.Fatalf("the host's caller keeps every question and the workspace's budget: %+v, %v", hostList.GetBudget(), err)
 		}
 		// Asking again with the token of a question it can no longer read
@@ -1988,6 +2003,10 @@ func TestFoundryTeams(t *testing.T) {
 	}
 	if _, err := s.CreateFoundryTeam(ctx, &foundryv1.CreateFoundryTeamRequest{WorkspaceId: "ws-1", Name: "One more"}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("past the cap: %v", err)
+	}
+	s.deps.Cfg.Host.Local = true
+	if _, err := s.CreateFoundryTeam(ctx, &foundryv1.CreateFoundryTeamRequest{WorkspaceId: "ws-1", Name: "One more"}); err != nil {
+		t.Fatalf("a self-hosted install has no such limit: %v", err)
 	}
 	s.deps.People = nil
 	if _, err := s.CreateFoundryTeam(ctx, &foundryv1.CreateFoundryTeamRequest{WorkspaceId: "ws-1", Name: "Y", MemberUserIds: []string{"ada"}}); status.Code(err) != codes.FailedPrecondition {

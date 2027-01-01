@@ -45,9 +45,9 @@ import { applyConfig, config, db, resetState } from "../../mock/state";
 
 // The mock WFE's questions behave as the backend's API and ask worker
 // do: a ready load only (the current one by default),
-// claims oldest first, 2 running at a time, each reserving its cap from the
+// claims oldest first, 4 running at a time, each reserving its cap from the
 // workspace's own month, events by afterSeq with the question's status and
-// last seq, the result settled, cancel, and refusals past 30 questions an
+// last seq, the result settled, cancel, and refusals past 200 questions an
 // hour or the month's budget, in the WFE's words. Its events and results are
 // the engine's JSON: each fits ask_event.json or ask_result.json, and the
 // Ask panel's parsers read them.
@@ -237,8 +237,8 @@ describe("mock questions", () => {
       questionUsdMicros: "500000",
       maxSteps: 20,
       maxWallSecs: 240,
-      concurrentLimit: 2,
-      hourlyLimit: 30,
+      concurrentLimit: 4,
+      hourlyLimit: 200,
     });
 
     later(3_000);
@@ -684,19 +684,24 @@ describe("mock questions", () => {
     expect((await call("GET", Q)).status).toBe(403);
   });
 
-  it("runs 2 at a time, oldest first, and cancels what is queued or running", async () => {
+  it("runs 4 at a time, oldest first, and cancels what is queued or running", async () => {
     const { load } = await loaded();
     Object.assign(config, { askStepMs: 60_000 });
-    const [a, b, c] = [
-      (await ask({ loadId: load })).body.question,
-      (await ask({ loadId: load })).body.question,
-      (await ask({ loadId: load })).body.question,
-    ];
+    const asked: any[] = [];
+    for (let i = 0; i < 5; i++)
+      asked.push((await ask({ loadId: load })).body.question);
+    const [a, b, , , c] = asked;
     later(60_000);
     const status = async () =>
       (await call("GET", Q)).body.questions.map((x: any) => x.status);
-    // Newest first: the third waits, queued, for a place.
-    expect(await status()).toEqual(["queued", "running", "running"]);
+    // Newest first: the fifth waits, queued, for a place.
+    expect(await status()).toEqual([
+      "queued",
+      "running",
+      "running",
+      "running",
+      "running",
+    ]);
     const get = async (id: string) =>
       (await call("GET", `${Q}/${id}`)).body.question;
     // It says which limit holds it back, in the backend's words.
@@ -704,7 +709,7 @@ describe("mock questions", () => {
       attempts: 0,
       reservedMicros: "0",
       error:
-        "waiting: 2 of the workspace's questions are running, the most at once",
+        "waiting: 4 of the workspace's questions are running, the most at once",
     });
     // A running question is charged what it reserved, and frees its place.
     const cancelled = (await call("POST", `${Q}/${a.id}:cancel`, {})).body
@@ -794,16 +799,16 @@ describe("mock questions", () => {
     ).toMatchObject({ rating: 5 });
   });
 
-  it("refuses past 30 questions an hour", async () => {
+  it("refuses past 200 questions an hour", async () => {
     const { load } = await loaded();
     Object.assign(config, { askStepMs: 1 });
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 200; i++) {
       expect((await ask({ loadId: load })).status).toBe(200);
       later(50);
     }
     expect(refusal(await ask({ loadId: load }))).toEqual([
       429,
-      "the workspace has asked 30 questions in the last hour; try again later",
+      "the workspace has asked 200 questions in the last hour; try again later",
     ]);
     later(3_600_000);
     expect((await ask({ loadId: load })).status).toBe(200);

@@ -125,12 +125,13 @@ FROM foundry_agent_turns WHERE id=? FOR UPDATE`, id))
 // under its workspace's lock as ClaimFoundryQuestion decides a question: a
 // month that can't fit it fails it; a workspace running claim.Limits.Running
 // turns, or whose reservations leave too little, defers it; otherwise it
-// runs, reserving its cap. A turn of a deleted thread is cancelled. Nil means
+// runs, reserving its cap. A turn of a deleted thread is cancelled, and one of
+// a workspace that may start no work (Workspaces.Stopped) fails. Nil means
 // none is due, or none of the first few could run. A reservation an attempt
 // left unsettled (its lease ran out) is charged, and counted lost.
 func (s *mysqlDB) ClaimFoundryAgentTurn(ctx context.Context, workerID string, claim model.FoundryAgentClaim) (*model.FoundryAgentTurn, error) {
-	if workerID == "" || claim.Runtime == "" || claim.Lease <= 0 || claim.Defer <= 0 || claim.Limits.CapMicros <= 0 || claim.Limits.Running < 1 ||
-		claim.Runtime == model.FoundryAgentRuntimeAPI && (claim.Automations.CapMicros <= 0 || claim.Automations.Running < 1) {
+	if workerID == "" || claim.Runtime == "" || claim.Lease <= 0 || claim.Defer <= 0 || claim.Limits.Running < 1 ||
+		claim.Runtime == model.FoundryAgentRuntimeAPI && claim.Automations.Running < 1 {
 		return nil, fmt.Errorf("invalid foundry agent turn claim")
 	}
 	for range claimFoundryAgentTurnTries {
@@ -173,6 +174,11 @@ FROM foundry_agent_turns WHERE id=? AND `+dueFoundryAgentTurn+` FOR UPDATE`, can
 			if deleted {
 				return tx.endFoundryAgentTurn(ctx, t, model.FoundryAgentTurnCancelled, "the thread was deleted")
 			}
+			if stopped, err := tx.workStopped(ctx, t.WorkspaceID); err != nil {
+				return err
+			} else if stopped {
+				return tx.endFoundryAgentTurn(ctx, t, model.FoundryAgentTurnFailed, planEnded)
+			}
 			// A turn is reserved against its own pool: people's or automations'.
 			l, pool := claim.Limits, "Founder"
 			automation := t.AutomationRunID != nil
@@ -199,10 +205,10 @@ FROM foundry_agent_turns WHERE workspace_id=? AND id<>? AND (status='running' OR
 			}
 			own := t.Spend.USDMicros + t.ReservedMicros + t.MaxUSDMicros
 			switch {
-			case settled+own > l.CapMicros:
+			case !l.CapMicros.Allows(settled + own):
 				return tx.endFoundryAgentTurn(ctx, t, model.FoundryAgentTurnFailed,
 					fmt.Sprintf("the workspace has spent this month's $%.2f of %s", float64(l.CapMicros)/1e6, pool))
-			case running >= l.Running || settled+reserved+own > l.CapMicros:
+			case running >= l.Running || !l.CapMicros.Allows(settled+reserved+own):
 				_, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_turns
 SET status='queued', lease_owner=NULL, lease_until=NULL, usd_micros=usd_micros+reserved_micros,
     lost_micros=lost_micros+reserved_micros, reserved_micros=0, next_attempt_at=NOW(6) + INTERVAL ? MICROSECOND
