@@ -1345,6 +1345,15 @@ func TestAmazonSellerRateLimits(t *testing.T) {
 			t.Fatalf("err = %v, reports = %d", err, len(f.reports))
 		}
 	})
+	t.Run("a server error on a restricted token is retried: another token starts no work", func(t *testing.T) {
+		f := newAmazonFake(t)
+		f.streams = map[string]string{amazonVATTransactions: amazonVATFile(map[string]string{})}
+		f.failing["createRestrictedDataToken"] = 1
+		rows, err := amazonSync(t, f, amazonVATChosen, "vat_transactions")
+		if err != nil || len(rows) != 1 || f.failing["createRestrictedDataToken"] != 0 || len(f.reports) != 2 {
+			t.Fatalf("rows = %v, %v; %d reports", rows, err, len(f.reports))
+		}
+	})
 	t.Run("a limit that outlasts the retries is refused with when it lifts", func(t *testing.T) {
 		f := newAmazonFake(t)
 		f.limited["getInventorySummaries"] = maxRetries + 1

@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/maphash"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -836,7 +838,7 @@ func (r *amazonRead) fullReport(ctx context.Context, t amazonTable, now time.Tim
 	for _, w := range amazonWindows(r.historyStart, now, t.windowDays) {
 		specs = append(specs, amazonReportSpec{Type: t.report, Marketplaces: r.ids(), Start: w[0], End: w[1]})
 	}
-	return r.reports(ctx, specs, amazonDedupe(t.key, write))
+	return r.reports(ctx, specs, amazonDedupe(t.key, write, nil))
 }
 
 // amazonOrderSpecs are the order reports from start to now, 30 days each:
@@ -873,19 +875,30 @@ func amazonWindows(from, to time.Time, days int) [][2]time.Time {
 }
 
 // amazonDedupe writes each key once: report windows meet at their ends, and
-// a row on a boundary may show in both.
-func amazonDedupe(key []string, write func(map[string]any) error) func(amazonReportSpec, map[string]any) error {
-	seen := map[string]bool{}
+// a row on a boundary may show in both. differs, unless nil, is told of each
+// row left out whose values, but for the month it was asked for, aren't those
+// of the row written.
+func amazonDedupe(key []string, write func(map[string]any) error, differs func()) func(amazonReportSpec, map[string]any) error {
+	seen, seed := map[string]uint64{}, maphash.MakeSeed()
 	return func(_ amazonReportSpec, row map[string]any) error {
 		parts := make([]any, len(key))
 		for i, column := range key {
 			parts[i] = row[column]
 		}
 		id := string(encodeJSON(parts))
-		if seen[id] {
+		var values uint64
+		if differs != nil {
+			rest := maps.Clone(row)
+			delete(rest, "month")
+			values = maphash.Bytes(seed, encodeJSON(rest))
+		}
+		if first, ok := seen[id]; ok {
+			if first != values {
+				differs()
+			}
 			return nil
 		}
-		seen[id] = true
+		seen[id] = values
 		return write(row)
 	}
 }

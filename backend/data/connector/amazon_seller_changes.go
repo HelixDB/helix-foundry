@@ -260,7 +260,7 @@ func (r *amazonRead) recent(ctx context.Context, t amazonTable, since, now time.
 		for _, w := range amazonWindows(since, now, t.windowDays) {
 			specs = append(specs, amazonReportSpec{Type: t.report, Marketplaces: r.ids(), Start: w[0], End: w[1]})
 		}
-		return r.reports(ctx, specs, amazonDedupe(t.key, write))
+		return r.reports(ctx, specs, amazonDedupe(t.key, write, nil))
 	}
 	return fmt.Errorf("amazon %s has no recent read", t.name)
 }

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 )
 
 // The amazon_seller kind's optional tables (settings.extra_tables): a flat
@@ -167,10 +169,15 @@ func (r *amazonRead) streamSpecs(t amazonTable, from, now time.Time) []amazonRep
 }
 
 // stream writes a stream's rows from from to now: a dated row with its
-// month, each key once.
+// month, each key once. Amazon documents no key of its VAT report, so rows
+// of it left out for their key that hold other figures are logged.
 func (r *amazonRead) stream(ctx context.Context, t amazonTable, from, now time.Time, write func(map[string]any) error) error {
-	dedupe, ids, specs := amazonDedupe(t.key, write), r.ids(), r.streamSpecs(t, from, now)
-	return r.reports(ctx, specs, func(spec amazonReportSpec, row map[string]any) error {
+	differing, differs := 0, (func())(nil)
+	if t.report == amazonVATTransactions {
+		differs = func() { differing++ }
+	}
+	dedupe, ids, specs := amazonDedupe(t.key, write, differs), r.ids(), r.streamSpecs(t, from, now)
+	err := r.reports(ctx, specs, func(spec amazonReportSpec, row map[string]any) error {
 		dated := spec.Start
 		if spec.Type == amazonLedger {
 			day, ok := amazonLedgerDay(amazonString(row["date"]))
@@ -198,6 +205,10 @@ func (r *amazonRead) stream(ctx context.Context, t amazonTable, from, now time.T
 		}
 		return dedupe(spec, row)
 	})
+	if differing > 0 {
+		log.From(ctx).Warn("amazon: rows left out, as others with their key but other values were read first", "table", t.name, "rows", differing)
+	}
+	return err
 }
 
 // streamAlone writes a stream's last report_months. What keeps it from being

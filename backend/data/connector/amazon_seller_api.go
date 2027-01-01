@@ -229,9 +229,10 @@ func amazonMessage(body []byte) string {
 
 // do sends one call of op: a GET of path with query, or with body a POST of
 // it as JSON, under op's limiter and the account's access token. A rate
-// limit waits a token of the bucket, at least retryBackoff's doubling, and a
-// GET's server error or dropped connection (resend) is retried, each up to
-// maxRetries; a wait past longWait is refused with when the limit lifts. An
+// limit waits a token of the bucket, at least retryBackoff's doubling, and the
+// server error or dropped connection (resend) of a GET, or of a Restricted
+// Data Token's POST, is retried, each up to maxRetries; a wait past longWait
+// is refused with when the limit lifts. An
 // access token Amazon calls expired is exchanged once more; a client secret
 // it calls expired is refused as a rejected credential. Every other answer
 // comes back as it is.
@@ -264,6 +265,9 @@ func (c *amazonClient) do(ctx context.Context, op, method, path string, query ur
 			"X-Amz-Date": {time.Now().UTC().Format("20060102T150405Z")}}
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
+		}
+		if op == "createRestrictedDataToken" {
+			readOnly(req) // another token is as good, and starts no work
 		}
 		res, err := c.k.http.Do(req)
 		if err != nil {
@@ -307,10 +311,10 @@ func (c *amazonClient) do(ctx context.Context, op, method, path string, query ur
 			}
 			continue
 		case res.StatusCode >= 500 && res.StatusCode != http.StatusNotImplemented:
-			// A POST starts work (a report, a query) that a server error may
-			// have started anyway: it isn't sent again, so the next attempt
+			// A POST that starts work (a report, a query) may have started it
+			// despite a server error: it isn't sent again, so the next attempt
 			// spends no second slot of the create quota on it.
-			if attempt >= maxRetries || method != http.MethodGet {
+			if attempt >= maxRetries || !replayable(req) {
 				return 0, nil, refused(nil, "Amazon's %s failed (HTTP %d); Helix will retry", op, res.StatusCode)
 			}
 			if err := amazonSleep(ctx, retryBackoff(attempt, res.Header.Get("Retry-After"))); err != nil {

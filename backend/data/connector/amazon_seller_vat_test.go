@@ -1,12 +1,16 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 )
 
 // amazonVATHeader are the VAT report's columns as Amazon documents them, its
@@ -95,6 +99,33 @@ func TestAmazonSellerVATRows(t *testing.T) {
 				t.Errorf("%s is stored", column)
 			}
 		}
+	}
+}
+
+// TestAmazonSellerVATKey: of two rows with one key the first is kept, and
+// the log counts those left out that say something else, never a repeat.
+func TestAmazonSellerVATKey(t *testing.T) {
+	amazonNoPace(t)
+	movement := func(value string) map[string]string {
+		return map[string]string{"activity_transaction_id": "ACT-1", "total_activity_value_vat_amt": value}
+	}
+	for _, tc := range []struct{ name, second, want string }{
+		{"a repeat", "19", ""},
+		{"other figures", "21", "table=vat_transactions rows=2"}, // one in each month's report
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, sink := newAmazonFake(t), &rowSink{}
+			f.streams = map[string]string{amazonVATTransactions: amazonVATFile(movement("19"), movement(tc.second))}
+			var logs bytes.Buffer
+			k := f.kind()
+			_, err := k.Sync(log.Into(t.Context(), slog.New(slog.NewTextHandler(&logs, nil))), amazonTestSource(k, t, amazonVATChosen), Table{Name: "vat_transactions"}, sink)
+			if err != nil || len(sink.rows) != 1 || len(f.reports) != 2 {
+				t.Fatalf("rows = %v, %v; %d reports", sink.rows, err, len(f.reports))
+			}
+			if got := logs.String(); tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+				t.Fatalf("logs = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

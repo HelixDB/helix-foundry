@@ -81,6 +81,26 @@ func TestAmazonSellerLedger(t *testing.T) {
 			t.Fatalf("rows = %q, %v", rows, err)
 		}
 	})
+	t.Run("on the 1st, last month is the first of the months counted", func(t *testing.T) {
+		k := newAmazonFake(t).kind()
+		r, err := k.read(context.Background(), amazonTestSource(k, t, `,"history_start":"2025-01-15","extra_tables":["fba_inventory_ledger"]`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			now         time.Time
+			first, last string
+		}{
+			{time.Date(2026, 2, 28, 12, 0, 0, 0, time.UTC), "2025-12-01", "2026-02-28"},
+			{time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), "2025-12-01", "2026-03-01"}, // today isn't over: March has no day yet
+			{time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC), "2026-01-01", "2026-03-02"},
+		} {
+			specs := r.streamSpecs(table, r.streamFloor(table, tc.now), tc.now)
+			if len(specs) != 3 || specs[0].Start.Format(time.DateOnly) != tc.first || specs[2].End.Format(time.DateOnly) != tc.last {
+				t.Errorf("at %s it asks for %v; want three months, %s to %s", tc.now, specs, tc.first, tc.last)
+			}
+		}
+	})
 	t.Run("a history that starts today asks for nothing", func(t *testing.T) {
 		f := newAmazonFake(t)
 		k := f.kind()
