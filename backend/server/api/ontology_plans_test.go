@@ -733,6 +733,22 @@ func TestRunOntologyPlanContinue(t *testing.T) {
 		assert.Equal(t, "draft", skipped.GetSteps()[1].GetMode(), "skipped: the next entry")
 	})
 
+	// Once the AI the plan includes decides, nobody is told what the run cost,
+	// so nobody can name the next ceiling: Continue raises it by half.
+	t.Run("a ceiling goes up by half without one once the allowance decides", func(t *testing.T) {
+		h, p := confirmed(t, "")
+		p = h.hold(p.GetId(), foundrymodel.PlanHold{Reason: foundrymodel.HoldCeiling, Entry: 1})
+		cfg := *h.s.deps.Cfg
+		cfg.Billing = allowancetest.Billing()
+		h.s.deps.Cfg = &cfg
+		raised, err := h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanContinue{})
+		require.NoError(t, err)
+		assert.Equal(t, p.GetMaxUsdMicros()+p.GetMaxUsdMicros()/2+1, raised.GetMaxUsdMicros())
+		low := int64(1)
+		_, err = h.run(h.as("user-ada"), raised, &foundryv1.OntologyPlanContinue{MaxUsdMicros: &low})
+		assert.Equal(t, "max_usd_micros must exceed what the plan has spent", status.Convert(err).Message(), "and no amount is said")
+	})
+
 	t.Run("ceiling, paused, failed and capped", func(t *testing.T) {
 		h, p := confirmed(t, "")
 		p = h.hold(p.GetId(), foundrymodel.PlanHold{Reason: foundrymodel.HoldCeiling, Entry: 1})

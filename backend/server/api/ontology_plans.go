@@ -437,8 +437,9 @@ func (s *Service) UpdateOntologyPlan(ctx context.Context, req *foundryv1.UpdateO
 //     exports APPLY queues a partition revision of the head adding what the
 //     step wanted, and the entry's uses with it; failed queues the entry
 //     again; capped continues the stopped step's draft; ceiling needs
-//     max_usd_micros above what the run spent; the rest build the next
-//     step again. Continue is the resume: it clears a pause asked for. A
+//     max_usd_micros above what the run spent, or, once the AI the
+//     workspace's plan includes decides, goes up by half without one; the
+//     rest build the next step again. Continue is the resume: it clears a pause asked for. A
 //     move that leads to another hold (a review past the ceiling, say)
 //     writes that hold with what the continue settled; the same hold again,
 //     or a step that still can't be built, is FAILED_PRECONDITION and
@@ -644,8 +645,8 @@ func (s *Service) continuePlan(ctx context.Context, o *foundrymodel.FoundryOntol
 	working := *plan
 	working.DriverUserID, working.PauseRequested = &userID, false
 	if cont.MaxUsdMicros != nil {
-		if spent := run.Spent(); cont.GetMaxUsdMicros() <= spent {
-			return status.Errorf(codes.InvalidArgument, "max_usd_micros must exceed what the plan has spent (%d micro-USD)", spent)
+		if cont.GetMaxUsdMicros() <= run.Spent() {
+			return status.Error(codes.InvalidArgument, "max_usd_micros must exceed what the plan has spent")
 		}
 		ceiling := cont.GetMaxUsdMicros()
 		update.MaxUSDMicros, working.MaxUSDMicros = &ceiling, &ceiling
@@ -676,7 +677,16 @@ func (s *Service) continuePlan(ctx context.Context, o *foundrymodel.FoundryOntol
 		}
 	case foundrymodel.HoldCeiling:
 		if cont.MaxUsdMicros == nil {
-			return status.Error(codes.InvalidArgument, "raise max_usd_micros above what the plan has spent to continue")
+			if !s.deps.Cfg.Billing.AllowanceDecides(time.Now()) {
+				return status.Error(codes.InvalidArgument, "raise max_usd_micros above what the plan has spent to continue")
+			}
+			// Nobody is told what it spent (costless): half as much again.
+			ceiling := run.Spent()
+			if plan.MaxUSDMicros != nil {
+				ceiling = max(ceiling, *plan.MaxUSDMicros)
+			}
+			ceiling += ceiling/2 + 1
+			update.MaxUSDMicros, working.MaxUSDMicros = &ceiling, &ceiling
 		}
 	case foundrymodel.HoldFailed:
 		if gen, err = s.retryStep(ctx, &working, run, hold.Entry, last); err != nil {

@@ -215,10 +215,11 @@ func New(d Deps) (*Service, error) {
 }
 
 // Register serves FoundryService and FoundryEventsService on srv, every call
-// through the access check (authorize). Install ActorInterceptor on srv, and
+// through the access check (authorize), and its answer without what work cost
+// where a plan includes it (costless). Install ActorInterceptor on srv, and
 // keep srv off any public network: every call is trusted as its Actor.
 func (s *Service) Register(srv *grpc.Server) {
-	srv.RegisterService(guarded(&foundryv1.FoundryService_ServiceDesc, s.authorize), s)
+	srv.RegisterService(guarded(guarded(&foundryv1.FoundryService_ServiceDesc, s.costless), s.authorize), s)
 	srv.RegisterService(guarded(&foundryv1.FoundryEventsService_ServiceDesc, s.authorize), s)
 }
 
