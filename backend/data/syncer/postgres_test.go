@@ -2,8 +2,11 @@ package syncer
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/helixdb/helix-foundry/backend/data/connector"
@@ -43,4 +46,76 @@ GRANT SELECT ON ALL TABLES IN SCHEMA %[1]s TO %[1]s`, schema))
 	sync("sync-1", model.ConnectorSyncFull, first)
 	postgresExec(t, fmt.Sprintf(`INSERT INTO %s.docs VALUES (2, E'{\n}')`, schema))
 	sync("sync-2", model.ConnectorSyncChanges, first, `{"id":2,"doc":{ }}`)
+}
+
+// A table that can no longer be read, or not whole, keeps the rows a sync
+// stored, and the sync names it; the tables beside it sync, and it does again
+// once the user may read it. A table the source dropped goes.
+func TestSyncerPostgresUnreadableTable(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct{ lose, regain, want string }{
+		"row-level security": {"ALTER TABLE %[1]s.a ENABLE ROW LEVEL SECURITY", "ALTER ROLE %[1]s WITH BYPASSRLS", "WITH BYPASSRLS"},
+		"a lost grant":       {"REVOKE SELECT ON %[1]s.a FROM %[1]s", "GRANT SELECT ON %[1]s.a TO %[1]s", "the user may not SELECT from it"},
+	} {
+		for follow, settings := range map[string]map[string]any{
+			"read in full":              nil,
+			"followed by cursor column": {"cursor_columns": map[string]string{"a": "generation", "b": "generation"}},
+		} {
+			t.Run(name+", "+follow, func(t *testing.T) {
+				f, kind, schema, next := postgresFixture(t, "pro", "", settings)
+				if settings != nil {
+					postgresFollowing(f, kind)
+				}
+				holds := func(a, b int) {
+					t.Helper()
+					for table, generation := range map[string]int{"a": a, "b": b} {
+						if got := f.snapshotRows(t, table); !slices.Equal(got, []string{fmt.Sprintf(`{"id":1,"generation":%d}`, generation)}) {
+							t.Fatalf("%s = %v, want generation %d", table, got, generation)
+						}
+					}
+				}
+				if _, err := f.syncer.Run(ctx, newSync("sync-1")); err != nil {
+					t.Fatal(err)
+				}
+				postgresExec(t, fmt.Sprintf(tc.lose, schema))
+				next()
+				var failure *Failure
+				if _, err := f.syncer.Run(ctx, newSync("sync-2")); !errors.As(err, &failure) || !failure.TablesFailed ||
+					!strings.HasPrefix(failure.Message, "table a can't be synced: ") || !strings.Contains(failure.Message, tc.want) {
+					t.Fatalf("Run error = %v, want table a failed alone", err)
+				}
+				holds(1, 2)
+				postgresExec(t, fmt.Sprintf(tc.regain, schema))
+				if _, err := f.syncer.Run(ctx, newSync("sync-3")); err != nil {
+					t.Fatal(err)
+				}
+				holds(2, 2)
+				postgresExec(t, fmt.Sprintf("DROP TABLE %s.a", schema))
+				if settings != nil { // its cursor column goes with it
+					f.store.connectors["conn-1"].Config = []byte(strings.Replace(string(f.store.connectors["conn-1"].Config), `"a":"generation",`, "", 1))
+				}
+				if _, err := f.syncer.Run(ctx, newSync("sync-4")); err != nil {
+					t.Fatal(err)
+				}
+				if got := slices.Sorted(maps.Keys(f.store.tables)); !slices.Equal(got, []string{"b"}) {
+					t.Fatalf("stored tables = %v, want the dropped table gone", got)
+				}
+			})
+		}
+	}
+	t.Run("losing every table is a refusal", func(t *testing.T) {
+		f, _, schema, _ := postgresFixture(t, "free", "", nil)
+		if _, err := f.syncer.Run(ctx, newSync("sync-1")); err != nil {
+			t.Fatal(err)
+		}
+		postgresExec(t, fmt.Sprintf("REVOKE SELECT ON ALL TABLES IN SCHEMA %[1]s FROM %[1]s", schema))
+		var failure *Failure
+		if _, err := f.syncer.Run(ctx, newSync("sync-2")); !errors.As(err, &failure) || failure.TablesFailed || failure.Permanent ||
+			!strings.Contains(failure.Message, "may not SELECT from any table") {
+			t.Fatalf("Run error = %v, want the sync refused", err)
+		}
+		if got := slices.Sorted(maps.Keys(f.store.tables)); !slices.Equal(got, []string{"a", "b"}) {
+			t.Fatalf("stored tables = %v, want both kept", got)
+		}
+	})
 }

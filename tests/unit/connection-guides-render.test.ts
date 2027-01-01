@@ -781,6 +781,15 @@ describe("database guides", () => {
     expect(out).not.toContain("CREATE PUBLICATION");
   });
 
+  // Supabase's tables have row-level security, which hides rows from a role
+  // it isn't bypassed for; elsewhere the role reads what it is granted.
+  it("Supabase's role reads past row-level security", async () => {
+    const t = await load();
+    const bypass = "ALTER ROLE foundry_readonly WITH BYPASSRLS;";
+    expect(text(t.guide(t.form("postgres", {}), "supabase"))).toContain(bypass);
+    expect(text(t.guide(t.form("postgres", {})))).not.toContain(bypass);
+  });
+
   it("PostgreSQL's change data capture says the log, the grant and the publication", async () => {
     const t = await load();
     const out = text(
