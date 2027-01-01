@@ -21,6 +21,7 @@ on:
       - backend/agent/**
       - backend/host/local/**
       - backend/cmd/foundry/**
+      - .github/actions/setup-go/**
       - .github/workflows/agent-host.yml
   pull_request:
     paths:
@@ -28,6 +29,7 @@ on:
       - backend/agent/**
       - backend/host/local/**
       - backend/cmd/foundry/**
+      - .github/actions/setup-go/**
       - .github/workflows/agent-host.yml
   workflow_dispatch:
     inputs:
@@ -72,10 +74,7 @@ jobs:
         env:
           REAL_CODEX: ${{ github.workspace }}/agent-host/node_modules/.bin/codex
       - run: pnpm build
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+      - uses: ./.github/actions/setup-go
       - run: docker compose -f compose.test.yaml up -d --wait mysql
         working-directory: backend
       - run: go test -run 'TestFrontWithTheHelper|TestFrontRunsAHelpersTurns' -v ./cmd/foundry/

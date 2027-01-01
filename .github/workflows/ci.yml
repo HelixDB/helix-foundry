@@ -92,11 +92,8 @@ jobs:
           [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "No agent contract found at $revision" >&2; exit 1; }
           echo "$agent must speak contract $want, that of $foundry (built from $revision)"
           { echo "agent=$agent"; echo "want=$want"; } >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: ./.github/actions/setup-go
         if: steps.pair.outputs.agent != ''
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
       - name: Ask the pinned agent its contract
         if: steps.pair.outputs.agent != ''
         working-directory: backend
@@ -220,10 +217,11 @@ jobs:
             playwright-report
             test-results
           retention-days: 7
-  # Each dev or main push saves new next-e2e and check-tools caches; only the
-  # newest of each is read (restore-keys picks the latest), so the older copies
-  # on the same branch are deleted rather than left to push out other jobs'
-  # caches. Never on a pull request: this job may delete caches.
+  # Each dev or main push saves new next-e2e and check-tools caches, and
+  # backend.yml's tests a new go-backend one (.github/actions/setup-go); only
+  # the newest of each is read (restore-keys picks the latest), so the older
+  # copies on the same branch are deleted rather than left to push out other
+  # jobs' caches. Never on a pull request: this job may delete caches.
   prune-caches:
     needs: [check, e2e-shard]
     if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
@@ -235,7 +233,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for prefix in next-e2e-hosted- next-e2e-install- check-tools-; do
+          for prefix in next-e2e-hosted- next-e2e-install- check-tools- go-backend-; do
             gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?key=$prefix&ref=$GITHUB_REF&sort=created_at&direction=desc&per_page=100" \
               --jq '.actions_caches[] | "\(.id) \(.key)"' | tail -n +2 | while read -r id key; do
               echo "Deleting $key"

@@ -218,10 +218,7 @@ jobs:
           agent=${AGENT_IMAGE:-$pinned}
           [[ -n "$agent" ]] || { echo "No ontology agent pin found in local/compose.yaml" >&2; exit 1; }
           echo "agent=$agent" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+      - uses: ./.github/actions/setup-go
       - name: Ask the agent its contract
         working-directory: backend
         env:

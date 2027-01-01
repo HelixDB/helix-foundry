@@ -31,11 +31,8 @@ jobs:
         with:
           # buf breaking compares with the pull request's base.
           fetch-depth: 0
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: ./.github/actions/setup-go
         id: go
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
       # golangci-lint and buf, built from source with this job's Go, so lint
       # accepts the module's Go version (a prebuilt v1 refuses it). The
       # binaries are kept per Go and tool version; only pushes to dev and
