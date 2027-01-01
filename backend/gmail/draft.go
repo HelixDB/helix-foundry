@@ -47,7 +47,6 @@ type Tool string
 
 const (
 	ToolCreateDraft Tool = "create_draft"
-	ToolUpdateDraft Tool = "update_draft"
 	ToolSendMessage Tool = "send_message"
 )
 
@@ -102,25 +101,13 @@ func (d *Drafts) Create(ctx context.Context, e Email, answer *Answer) (string, *
 	return made.ID, nil, nil
 }
 
-// SetBody makes body the whole text of the draft id, which drops the message
-// Google quotes under a reply. Its recipients and subject stay: Google takes
-// a field left out as unchanged.
-func (d *Drafts) SetBody(ctx context.Context, id, body string, answer *Answer) (*Question, error) {
-	question, err := d.call(ctx, ToolUpdateDraft, map[string]any{"draftId": id, "body": body}, answer, &wireDraft{})
-	return question, d.ofDraft(err)
-}
-
 // Raw is the draft id whole, as the MIME message that would go.
 func (d *Drafts) Raw(ctx context.Context, id string) ([]byte, error) {
 	var got wireDraft
-	err := d.get(ctx, id, "RAW", &got)
-	var e Error
-	switch {
-	case errors.As(err, &e) && e.Status == http.StatusBadRequest:
-		return nil, ErrOtherParts
-	case err != nil:
+	if err := d.get(ctx, id, formatRaw, &got); err != nil {
 		return nil, err
-	case strings.Contains(got.Raw, ":"):
+	}
+	if strings.Contains(got.Raw, ":") {
 		// No base64 holds a colon, and every message's headers do.
 		return []byte(got.Raw), nil
 	}
@@ -145,8 +132,7 @@ func (d *Drafts) Send(ctx context.Context, id string, answer *Answer) (Sent, *Qu
 		ID       string `json:"id"`
 		ThreadID string `json:"threadId"`
 	}
-	question, err := d.call(ctx, ToolSendMessage, map[string]any{"draftId": id}, answer, &sent)
-	err = d.ofDraft(err)
+	question, err := d.call(ctx, ToolSendMessage, map[string]any{argDraft: id}, answer, &sent)
 	var e Error
 	switch {
 	case question != nil:
@@ -176,25 +162,49 @@ type wireDraft struct {
 	Raw string `json:"raw"`
 }
 
+// argDraft is the argument that names a draft, argFormat how one is read, and
+// formatRaw that it is read whole.
+const (
+	argDraft  = "draftId"
+	argFormat = "messageFormat"
+	formatRaw = "RAW"
+)
+
 // get reads the draft id in format. A question here is one no one can
 // answer: the read is Foundry's own check.
 func (d *Drafts) get(ctx context.Context, id, format string, out *wireDraft) error {
-	question, err := d.call(ctx, "get_draft", map[string]any{"draftId": id, "messageFormat": format}, nil, out)
-	switch {
-	case err != nil:
-		return d.ofDraft(err)
-	case question != nil:
+	question, err := d.call(ctx, "get_draft", map[string]any{argDraft: id, argFormat: format}, nil, out)
+	if question != nil {
 		return Error{Kind: KindNeedsApproval}
 	}
-	return nil
+	return err
 }
 
-// ofDraft reads a failure of a call that names a draft: ErrNoDraft when the
-// tool itself says there is none, never when an HTTP 404 does, which may be
-// of the server's session.
-func (d *Drafts) ofDraft(err error) error {
-	if IsKind(err, KindNotFound) && d.wire.status.Load() == 0 {
+// noDraft is all Google says of a draft that was sent, or never was: the
+// tool's own error, with this text and no error data.
+const noDraft = "The requested draft could not be found."
+
+// refusal is a tool's own refusal of the call args made, by Google's error
+// data. It alone says of a draft that there is none (ErrNoDraft) or that it
+// can't be given whole (ErrOtherParts): an HTTP 404 may be of the server's
+// session. No refusal but noDraft is read by its words, which Google may
+// change: they are all that tells a draft that went from one still there, so
+// without them a send whose answer was lost could never be settled.
+func refusal(res *mcp.CallToolResult, args map[string]any) error {
+	err := toolError(res)
+	if _, names := args[argDraft]; !names {
+		return err
+	}
+	gone := err.Kind == KindNotFound
+	if _, data := res.Meta[errorData]; !data && len(res.Content) == 1 {
+		text, ok := res.Content[0].(*mcp.TextContent)
+		gone = ok && text.Text == noDraft
+	}
+	switch {
+	case gone:
 		return ErrNoDraft
+	case args[argFormat] == formatRaw && err.Kind == KindRejected && (err.Status == 0 || err.Status == http.StatusBadRequest):
+		return ErrOtherParts
 	}
 	return err
 }
@@ -221,7 +231,7 @@ func (d *Drafts) call(ctx context.Context, tool Tool, args map[string]any, answe
 	case res.NeedsInput():
 		return questionOf(res)
 	case res.IsError:
-		return nil, toolError(res)
+		return nil, refusal(res, args)
 	}
 	return nil, decode(res, out)
 }

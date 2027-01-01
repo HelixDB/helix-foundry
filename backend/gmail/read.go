@@ -347,10 +347,13 @@ func decode(res *mcp.CallToolResult, out any) error {
 	return nil
 }
 
-// toolError classifies a tool's own refusal by the error metadata Google
-// attaches, never by its words.
+// errorData is where a tool's own refusal holds Google's error data, if any.
+const errorData = "google.com/error"
+
+// toolError classifies a tool's own refusal by its error data, never by its
+// words.
 func toolError(res *mcp.CallToolResult) Error {
-	raw, err := json.Marshal(res.Meta["google.com/error"])
+	raw, err := json.Marshal(res.Meta[errorData])
 	if err != nil {
 		return Error{Kind: KindRejected}
 	}

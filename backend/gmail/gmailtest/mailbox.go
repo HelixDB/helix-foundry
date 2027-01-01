@@ -28,8 +28,9 @@ type Mailbox struct {
 
 	// Address is the account's, and From, when set, what its emails are from.
 	Address, From string
-	// KeepsQuote has update_draft keep the message quoted under a reply.
-	KeepsQuote bool
+	// Adds is text put after the message quoted under a reply, in both parts,
+	// as no Gmail does today.
+	Adds string
 	// PlainRaw gives a RAW draft as it is, not in base64.
 	PlainRaw bool
 	// Asks are the tools whose every call asks its person first, until they
@@ -39,10 +40,11 @@ type Mailbox struct {
 	Tool func(name string, args map[string]any) any
 }
 
-// Answered is a message a draft may answer.
+// Answered is a message a draft may answer: HTML is it as it was formatted,
+// its Body's when empty.
 type Answered struct {
-	ThreadID, From, Body string
-	Date                 time.Time
+	ThreadID, Name, From, Body, HTML string
+	Date                             time.Time
 }
 
 // Draft is an email the mailbox holds, or sent.
@@ -52,8 +54,9 @@ type Draft struct {
 	Subject           string
 	Plain, HTML       string
 	ReplyTo, ThreadID string
-	Quote             string
-	File              bool
+	// Quote is the end of Plain that quotes the message a reply answers.
+	Quote string
+	File  bool
 }
 
 // Fault is what one call of a tool does in place of answering: Instead of
@@ -128,6 +131,15 @@ func (m *Mailbox) Deliver(id string) bool {
 	return ok
 }
 
+// NoDraft is all Google answers a call that names a draft it sent, or never
+// had.
+const NoDraft = "The requested draft could not be found."
+
+// Failed is a tool's own refusal with text alone: none of Google's error data.
+func Failed(text string) map[string]any {
+	return map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": text}}}
+}
+
 // Refused is a tool's own refusal with Google's error data.
 func Refused(code int, reason string) map[string]any {
 	return map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": reason}},
@@ -135,7 +147,7 @@ func Refused(code int, reason string) map[string]any {
 }
 
 func (m *Mailbox) tool(name string, args map[string]any) any {
-	work := map[string]func(map[string]any) any{"create_draft": m.create, "update_draft": m.update, "get_draft": m.get, "send_message": m.send}[name]
+	work := map[string]func(map[string]any) any{"create_draft": m.create, "get_draft": m.get, "send_message": m.send}[name]
 	if work == nil {
 		if m.Tool == nil {
 			return Answer{Code: -32602, Message: "unknown tool"}
@@ -201,55 +213,41 @@ func (m *Mailbox) create(args map[string]any) any {
 			return Refused(404, "no such message")
 		}
 		d.ReplyTo, d.ThreadID = id, answered.ThreadID
-		wrote := "On " + answered.Date.Format("Mon, Jan 2, 2006 at 3:04 PM") + " " + answered.From + " wrote:"
-		d.Quote = "\n\n" + wrote + "\n> " + strings.ReplaceAll(answered.Body, "\n", "\n> ")
-		d.HTML = `<div dir="ltr">` + asHTML(d.Plain) + `</div><br><div class="gmail_quote"><div class="gmail_attr">` + asHTML(wrote) +
-			`<br></div><blockquote class="gmail_quote">` + asHTML(answered.Body) + `</blockquote></div>`
-		d.Plain += d.Quote
+		d.quote(answered, m.Adds)
 	}
 	m.drafts[d.ID] = d
 	return Structured(map[string]any{"id": d.ID, "threadId": d.ThreadID, "viewUrl": "https://mail.example.com/" + d.ID})
 }
 
-// update merges, as Google's does: a field left out or empty stays, a body
-// clears the HTML, and files go.
-func (m *Mailbox) update(args map[string]any) any {
-	id, _ := args["draftId"].(string)
-	d, ok := m.drafts[id]
-	switch {
-	case !m.allowed():
-		return Refused(403, "requires draft permissions")
-	case !ok:
-		return Refused(404, "no such draft")
+// quote puts the message a under d's text, then adds, in both parts, as
+// Google writes it.
+func (d *Draft) quote(a Answered, adds string) {
+	line, body := "On "+a.Date.Format("Mon, Jan 02, 2006 3:04 PM")+", "+a.Name+" ", a.HTML
+	if body == "" {
+		body = `<div dir="ltr">` + asHTML(a.Body) + `</div>`
 	}
-	for field, into := range map[string]*[]string{"to": &d.To, "cc": &d.CC, "bcc": &d.BCC} {
-		if given := texts(args[field]); len(given) > 0 {
-			*into = given
-		}
+	d.HTML = `<div dir="auto">` + asHTML(d.Plain) + `<br></div><br><div class="gmail_extra"><div>` + asHTML(line) +
+		`&lt;<a href="mailto:` + a.From + `">` + a.From + `</a>&gt; wrote:<br><blockquote class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px #ccc solid;padding-left:1ex">` +
+		body + `</blockquote></div></div>` + asHTML(adds)
+	d.Quote = "\n\n" + line + "<\n" + a.From + "> wrote:\n\n> " + strings.ReplaceAll(a.Body, "\n", "\n> ") + "\n>"
+	if adds != "" {
+		d.Quote += "\n\n" + adds
 	}
-	if subject, _ := args["subject"].(string); subject != "" {
-		d.Subject = subject
-	}
-	if body, _ := args["body"].(string); body != "" && !m.KeepsQuote {
-		d.Plain, d.HTML = body, ""
-	}
-	d.File = false
-	m.drafts[id] = d
-	return Structured(map[string]any{"id": d.ID, "threadId": d.ThreadID})
+	d.Plain += d.Quote
 }
 
 func (m *Mailbox) get(args map[string]any) any {
 	id, _ := args["draftId"].(string)
 	d, ok := m.drafts[id]
 	if !ok {
-		return Refused(404, "no such draft")
+		return Failed(NoDraft)
 	}
 	out := map[string]any{"id": d.ID, "threadId": d.ThreadID, "sender": d.From, "toRecipients": d.To, "ccRecipients": d.CC, "bccRecipients": d.BCC}
 	switch args["messageFormat"] {
 	case "METADATA_ONLY":
 	case "RAW":
 		if d.File {
-			return Refused(400, "INVALID_ARGUMENT")
+			return Failed("The draft can't be read in this format.")
 		}
 		raw := d.MIME()
 		if !m.PlainRaw {
@@ -269,8 +267,10 @@ func (m *Mailbox) send(args map[string]any) any {
 	switch {
 	case !m.allowed():
 		return Refused(403, "requires draft send permissions")
-	case len(args) != 1 || !ok:
-		return Refused(404, "no such draft")
+	case len(args) != 1:
+		return Refused(400, "INVALID_ARGUMENT")
+	case !ok:
+		return Failed(NoDraft)
 	}
 	delete(m.drafts, id)
 	m.sent = append(m.sent, d)

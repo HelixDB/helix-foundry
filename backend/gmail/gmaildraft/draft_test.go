@@ -24,7 +24,7 @@ func thread() gmail.Thread {
 	at := func(day int) time.Time { return time.Date(2026, 12, day, 9, 0, 0, 0, time.UTC) }
 	return gmail.Thread{ID: "18f0", Count: 3, Messages: []gmail.Message{
 		{ID: "18f3", Date: at(29), From: "Maya Chen <maya@supplier.example>", To: []string{own}, CC: []string{"cy@supplier.example", "lin@work.example.com"}, Subject: "Re: Renewal",
-			Names: map[string]string{"maya@supplier.example": "Maya Chen"}},
+			Names: map[string]string{"maya@supplier.example": "Maya Chen"}, Body: "\r\nShall we renew?\u200b\r\n\r\nMaya\r\n"},
 		{ID: "18f2", Date: at(28), From: own, To: []string{"maya@supplier.example"}, CC: []string{"bo@supplier.example"}, Subject: "Re: Renewal", Sent: true,
 			Names: map[string]string{own: "Ada Lovelace"}},
 		{ID: "18f1", Date: at(27), From: "maya@supplier.example", To: []string{own}, Subject: "Renewal"},
@@ -52,7 +52,7 @@ func TestAnswering(t *testing.T) {
 	assert.Equal(t, Draft{MailThreadID: "18f0", ReplyTo: "18f3", Email: Email{To: []string{"maya@supplier.example"}, Subject: "Re: Renewal"}, People: []Person{
 		{Address: "maya@supplier.example", Name: "Maya Chen", WroteTo: true}, {Address: own, Name: "Ada Lovelace"}, {Address: "cy@supplier.example"},
 		{Address: "lin@work.example.com"}, {Address: "bo@supplier.example", WroteTo: true},
-	}}, d)
+	}, Below: "Shall we renew?\n\nMaya"}, d)
 
 	th := thread()
 	th.Messages = th.Messages[1:]
@@ -73,6 +73,15 @@ func TestAnswering(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, []rune(d.Subject), maxThreadSubject)
 	assert.True(t, strings.HasPrefix(d.Subject, "Re: long x"))
+
+	th = thread()
+	th.Messages[0].Body, th.Messages[1].Body = strings.Repeat("x", MaxBelow), strings.Repeat("x", 2*MaxBelow)
+	d, err = Answering(th, own)
+	require.NoError(t, err)
+	assert.Len(t, d.Below, MaxBelow, "as much as a card shows, whatever the older ones hold")
+	th.Messages[0].Body += "y"
+	_, err = Answering(th, own)
+	assert.Equal(t, Refusal("That email is too long to answer here: tell the person to answer it in Gmail"), err)
 
 	for name, change := range map[string]func(*gmail.Thread){
 		"no messages": func(th *gmail.Thread) { th.Messages = nil },
@@ -126,6 +135,11 @@ func TestFoundersWrite(t *testing.T) {
 	assert.Equal(t, &base.Email, two.Before)
 	assert.Equal(t, []string{"bo@supplier.example"}, two.CC, "what it left out stays")
 	assert.Equal(t, base.ReplyTo, two.ReplyTo)
+	assert.Equal(t, "Shall we renew?\n\nMaya", two.Below, "the message it answers stays under it")
+	took, _ := two.Took(*two.Before)
+	assert.Equal(t, two.Below, took.Below)
+	assert.Empty(t, two.Sent("").Below)
+	assert.Empty(t, two.Done().Below)
 	none, err := Founders{Body: "Two.", CC: &[]string{}}.Write(two, true)
 	require.NoError(t, err)
 	assert.Empty(t, none.CC)

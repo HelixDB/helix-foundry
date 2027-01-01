@@ -28,7 +28,7 @@ const (
 	MaxSubject    = 200
 	MaxBody       = 10_000
 	maxWhy        = 300
-	// MaxBelow is the most text Gmail may add that a card shows, in bytes.
+	// MaxBelow is the most text under the body that a card shows, in bytes.
 	MaxBelow = 256 << 10
 	// maxThreadSubject and maxTyped cut what a reply's thread and a field
 	// being typed in may hold.
@@ -126,7 +126,9 @@ type Draft struct {
 	ReplyTo      string   `json:"reply_to,omitempty"`
 	People       []Person `json:"people,omitempty"`
 	Email
-	// Below is text Gmail puts under the body, which the card shows.
+	// Below is the text the card shows under the body: of a reply, the
+	// message it answers, which Gmail quotes there, until a Send finds Gmail
+	// puts something else there, then all of that.
 	Below string `json:"below,omitempty"`
 	// Why is Founder's word on it.
 	Why string `json:"why,omitempty"`
@@ -207,7 +209,10 @@ func Answering(thread gmail.Thread, own string) (Draft, error) {
 		return Draft{}, Refusal("That thread can't be answered here: tell the person to answer it in Gmail")
 	}
 	newest := thread.Messages[0]
-	d := Draft{MailThreadID: thread.ID, ReplyTo: newest.ID}
+	d := Draft{MailThreadID: thread.ID, ReplyTo: newest.ID, Below: strings.TrimSpace(Clean(newest.Body))}
+	if len(d.Below) > MaxBelow {
+		return Draft{}, Refusal("That email is too long to answer here: tell the person to answer it in Gmail")
+	}
 	wrote := newest.Sent || strings.EqualFold(address(newest.From), own)
 	to := []string{newest.From}
 	if wrote {
@@ -246,6 +251,20 @@ func Answering(thread gmail.Thread, own string) (Draft, error) {
 		}
 	}
 	return d, nil
+}
+
+// Shows reports whether the card shows what a draft of d in the person's
+// Gmail holds under the body: nothing, the very text below it, or Gmail's
+// quote of the message below it, under a line that names someone in the
+// thread. The quote has that message's pictures and links too, which its text
+// below doesn't; of a message with no text the card shows nothing at all.
+func (d Draft) Shows(added gmail.Added) bool {
+	if text := Clean(added.Text); strings.TrimSpace(text) == "" || gmail.SameText(text, d.Below) {
+		return true
+	}
+	q := added.Quote
+	return q != nil && d.Below != "" && gmail.SameText(Clean(q.Text), d.Below) &&
+		slices.ContainsFunc(d.People, func(p Person) bool { return strings.EqualFold(p.Address, q.From) })
 }
 
 // Founders is an email as Founder writes it: a field nil is one it left out.

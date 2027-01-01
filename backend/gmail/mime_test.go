@@ -62,7 +62,8 @@ func TestAdded(t *testing.T) {
 			tc.change(&d)
 			added, err := email.Added([]byte(d.MIME()), "ADA@example.com")
 			require.Equal(t, tc.err, err)
-			assert.Equal(t, tc.added, added)
+			assert.Equal(t, tc.added, added.Text)
+			assert.Nil(t, added.Quote, "Gmail's line names an address and a time")
 		})
 	}
 	plain := func(headers, body string) string {

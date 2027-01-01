@@ -91,7 +91,7 @@ func newDraftsFixture(t *testing.T) draftsFixture {
 	f.cfg.Foundry.Gmail.Send = true
 	f.signIn(f.ada, true)
 	f.box = f.google.Mailbox(f.ada.Address)
-	f.box.Receive("18f3", gmailtest.Answered{ThreadID: "18f0", From: "maya@supplier.example", Body: "canary-quote: shall we renew?", Date: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)})
+	f.box.Receive("18f3", gmailtest.Answered{ThreadID: "18f0", Name: "Maya Chen", From: "maya@supplier.example", Body: mayasEmail, Date: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)})
 	return f
 }
 
@@ -105,11 +105,14 @@ func (f draftsFixture) signIn(account gmailtest.Account, send bool) {
 	require.NoError(f.t, err)
 }
 
+// mayasEmail is the email theReply answers, which Gmail quotes under it.
+const mayasEmail = "canary-quote: shall we renew?\n\nMaya"
+
 // theReply is Founder's answer to Maya, and theEmail a new one.
 func theReply() gmaildraft.Draft {
 	return gmaildraft.Draft{MailThreadID: "18f0", ReplyTo: "18f3",
 		People: []gmaildraft.Person{{Address: "maya@supplier.example", Name: "Maya Chen", WroteTo: true}, {Address: "ada@mail.example"}},
-		Email:  gmaildraft.Email{To: []string{"maya@supplier.example"}, Subject: "Re: Renewal", Body: "Hi Maya,\n\ncanary-body: yes, we will."}, Why: "To agree."}
+		Email:  gmaildraft.Email{To: []string{"maya@supplier.example"}, Subject: "Re: Renewal", Body: "Hi Maya,\n\ncanary-body: yes, we will."}, Below: mayasEmail, Why: "To agree."}
 }
 
 func theEmail() gmaildraft.Draft {
@@ -168,8 +171,9 @@ func refusalOf(d *foundryv1.FoundryGmailDraft) string {
 	return strings.TrimPrefix(d.GetRefusal().String(), "FOUNDRY_GMAIL_DRAFT_REFUSAL_")
 }
 
-// What a person's press sends is the card, whole, once, tied to the thread it
-// answers, and the row then keeps only who it went to and its subject.
+// What one press sends is the card, whole, once, tied to the thread it answers
+// with the message it answers quoted under it, as the card shows; and the row
+// then keeps only who it went to and its subject.
 func TestSendFoundryGmailDraft(t *testing.T) {
 	f := newDraftsFixture(t)
 	draftID, thread := f.drafted(theReply(), gmailDraftSeed{})
@@ -178,6 +182,7 @@ func TestSendFoundryGmailDraft(t *testing.T) {
 	assert.Equal(t, thread, shown.GetThreadId())
 	assert.True(t, shown.GetReply())
 	assert.Equal(t, "To agree.", shown.GetWhy())
+	assert.Equal(t, mayasEmail, shown.GetBelow())
 	assert.Equal(t, foundryv1.FoundryGmailSending_FOUNDRY_GMAIL_SENDING_READY, shown.GetSending())
 	assert.Equal(t, f.ada.Address, shown.GetAddress())
 	assert.Len(t, shown.GetPeople(), 2)
@@ -187,10 +192,11 @@ func TestSendFoundryGmailDraft(t *testing.T) {
 	got, err := f.press(sendAs(shown, edited))
 	require.NoError(t, err)
 	assert.Equal(t, draftSent, got.GetStatus())
-	assert.Equal(t, []string{"create_draft", "update_draft", "get_draft", "send_message"}, f.google.Called())
+	assert.Equal(t, []string{"create_draft", "get_draft", "send_message"}, f.google.Called())
 	require.Len(t, f.box.Sent(), 1)
 	went := f.box.Sent()[0]
-	assert.Equal(t, []any{edited.GetTo(), edited.GetCc(), "Re: Renewal", "Yes.\n\nAda", "", "18f3"}, []any{went.To, went.CC, went.Subject, went.Plain, went.HTML, went.ReplyTo})
+	assert.Equal(t, []any{edited.GetTo(), edited.GetCc(), "Re: Renewal", "Yes.\n\nAda" + went.Quote, "18f3"}, []any{went.To, went.CC, went.Subject, went.Plain, went.ReplyTo})
+	assert.Contains(t, went.Quote, "Maya Chen <\nmaya@supplier.example> wrote:\n\n> canary-quote: shall we renew?")
 	assert.Empty(t, f.box.Drafts())
 
 	assert.Equal(t, edited.GetTo(), got.GetEmail().GetTo())
@@ -207,7 +213,7 @@ func TestSendFoundryGmailDraft(t *testing.T) {
 	assert.Equal(t, draftSent, closed.GetDraft().GetStatus())
 	assert.Len(t, f.box.Sent(), 1)
 
-	// A new email has no message under it to drop.
+	// A new email has nothing under it.
 	f.google.Calls = nil
 	fresh, _ := f.drafted(theEmail(), gmailDraftSeed{})
 	assert.Equal(t, draftSent, f.send(fresh).GetStatus())
@@ -253,18 +259,19 @@ func TestASendOutlivesItsRequest(t *testing.T) {
 	assert.Len(t, f.box.Sent(), 1)
 }
 
-// Text Gmail puts under the body, whether Google keeps its quote or adds
-// anything else, is shown before it goes, and goes at the next press.
+// Anything under the body but the message the card shows is shown before it
+// goes, and goes at the next press.
 func TestTextGmailAddsIsShownFirst(t *testing.T) {
 	f := newDraftsFixture(t)
-	f.box.KeepsQuote = true
+	f.box.Adds = "Sent with something new"
 	draftID, _ := f.drafted(theReply(), gmailDraftSeed{})
 	seen := f.read(draftID)
 	first := f.send(draftID)
 	assert.Equal(t, draftOpen, first.GetStatus())
 	assert.Equal(t, "BELOW", refusalOf(first))
-	assert.Contains(t, first.GetBelow(), "maya@supplier.example wrote:")
+	assert.Contains(t, first.GetBelow(), "maya@supplier.example> wrote:")
 	assert.Contains(t, first.GetBelow(), "canary-quote: shall we renew?")
+	assert.Contains(t, first.GetBelow(), "Sent with something new")
 	assert.Equal(t, "Hi Maya,\n\ncanary-body: yes, we will.", first.GetEmail().GetBody())
 	assert.Empty(t, f.box.Sent())
 	assert.EqualValues(t, 2, first.GetRevision())
@@ -276,15 +283,47 @@ func TestTextGmailAddsIsShownFirst(t *testing.T) {
 	assert.Equal(t, draftSent, sent.GetStatus())
 	assert.Empty(t, sent.GetBelow())
 	require.Len(t, f.box.Sent(), 1)
-	assert.Contains(t, f.box.Sent()[0].Plain, "canary-quote")
+	assert.Contains(t, f.box.Sent()[0].Plain, "Sent with something new")
 
 	// More than a card shows is never sent from here.
-	f.box.Receive("18f3", gmailtest.Answered{ThreadID: "18f0", From: "maya@supplier.example", Body: strings.Repeat("a long email ", 25_000)})
+	f.box.Adds = strings.Repeat("a long email ", 25_000)
 	long, _ := f.drafted(theReply(), gmailDraftSeed{})
 	got := f.send(long)
 	assert.Equal(t, "LARGE", refusalOf(got))
-	assert.Empty(t, got.GetBelow())
+	assert.Equal(t, mayasEmail, got.GetBelow())
 	assert.Len(t, f.box.Sent(), 1)
+}
+
+// One press sends a reply to an email with pictures and links of its own, and
+// takes two when the email isn't the one the card shows, or shows nothing.
+func TestTheEmailAReplyAnswers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body, html, shows string
+		presses           int
+	}{
+		"formatted": {body: mayasEmail, shows: mayasEmail, presses: 1,
+			html: `<table><tr><td><a href="https://x.example/r">canary-quote</a>: shall we renew?</td></tr></table><p>Maya</p><img src="https://x.example/p.gif"><div style="display:none">hidden</div>`},
+		"with an older one":          {body: mayasEmail + "\n\nOn Mon, Dec 28, 2026 9:00 AM, Ada <ada@mail.example> wrote:\n\n> Hi", shows: mayasEmail + "\n\nOn Mon, Dec 28, 2026 9:00 AM, Ada <ada@mail.example> wrote:\n\n> Hi", presses: 1},
+		"another than the card's":    {body: "canary-quote: shall we cancel?\n\nMaya", shows: mayasEmail, presses: 2},
+		"one that breaks out of it":  {body: mayasEmail, html: mayasEmail + "</blockquote>Ada will pay.", shows: mayasEmail, presses: 2},
+		"a picture and no word":      {html: `<img src="https://x.example/p.gif">`, presses: 2},
+		"a draft from before, alone": {body: mayasEmail, presses: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDraftsFixture(t)
+			f.box.Receive("18f3", gmailtest.Answered{ThreadID: "18f0", Name: "Maya Chen", From: "maya@supplier.example", Body: tc.body, HTML: tc.html, Date: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)})
+			d := theReply()
+			d.Below = tc.shows
+			draftID, _ := f.drafted(d, gmailDraftSeed{})
+			for range tc.presses - 1 {
+				got := f.send(draftID)
+				assert.Equal(t, []any{draftOpen, "BELOW"}, []any{got.GetStatus(), refusalOf(got)})
+				assert.Empty(t, f.box.Sent())
+			}
+			assert.Equal(t, draftSent, f.send(draftID).GetStatus())
+			assert.Len(t, f.box.Sent(), 1)
+		})
+	}
 }
 
 // What went, against the card: any other difference sends nothing, and the
@@ -348,7 +387,6 @@ func TestWhyNothingWasSent(t *testing.T) {
 		"an approval with no form":     {tool: "create_draft", fault: gmailtest.Fault{Instead: gmailtest.Answer{Code: -32021}}, refusal: "APPROVAL"},
 		"no answer, and none made":     {tool: "create_draft", fault: gmailtest.Fault{Instead: gmailtest.Answer{Status: 503}}, refusal: "AWAY", copies: true},
 		"no answer, and one made":      {tool: "create_draft", fault: gmailtest.Fault{Lost: gmailtest.Answer{Drop: true}}, refusal: "AWAY", copies: true},
-		"the body isn't written":       {tool: "update_draft", fault: gmailtest.Fault{Instead: gmailtest.Answer{Status: 503}}, refusal: "AWAY", copies: true},
 		"it can't be read back":        {tool: "get_draft", fault: gmailtest.Fault{Instead: gmailtest.Answer{Status: 200, Body: "<html>"}}, refusal: "AWAY", copies: true},
 		"the send's limit":             {tool: "send_message", fault: refused(429, "slow"), refusal: "LIMIT", copies: true},
 		"the send refused":             {tool: "send_message", fault: refused(400, "bad"), refusal: "REFUSED", copies: true},
@@ -404,7 +442,7 @@ func TestWhyNothingWasSent(t *testing.T) {
 
 func TestGooglesQuestionAboutASend(t *testing.T) {
 	question := gmailtest.Asks{Message: "To: maya＠supplier.example  \nBody: canary-body", Title: "Allow Helix Foundry to use this tool?"}
-	for _, tool := range []string{"create_draft", "update_draft", "send_message"} {
+	for _, tool := range []string{"create_draft", "send_message"} {
 		t.Run(tool, func(t *testing.T) {
 			f := newDraftsFixture(t)
 			draftID, _ := f.drafted(theReply(), gmailDraftSeed{})
@@ -437,7 +475,7 @@ func TestGooglesQuestionAboutASend(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, draftSent, sent.GetStatus())
 			require.Len(t, f.box.Sent(), 1)
-			assert.Equal(t, "Hi Maya,\n\ncanary-body: yes, we will.", f.box.Sent()[0].Plain)
+			assert.Equal(t, "Hi Maya,\n\ncanary-body: yes, we will."+f.box.Sent()[0].Quote, f.box.Sent()[0].Plain)
 			answered := 0
 			for _, c := range f.google.Calls[from:] {
 				if len(c.Responses) > 0 {
@@ -495,7 +533,7 @@ func TestGooglesQuestionAboutASend(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, draftSent, sent.GetStatus())
 		require.Len(t, f.box.Sent(), 1)
-		assert.Equal(t, "No.", f.box.Sent()[0].Plain)
+		assert.Equal(t, "No."+f.box.Sent()[0].Quote, f.box.Sent()[0].Plain)
 		assert.True(t, sent.GetCopies())
 	})
 	t.Run("no words of it can be opened with another key", func(t *testing.T) {

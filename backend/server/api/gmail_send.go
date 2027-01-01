@@ -200,17 +200,6 @@ func (g gmailSend) run(ctx context.Context) gmailSendEnd {
 			return gmailSendEnd{d: g.d, refusal: model.GmailRefusalAwayCopied}
 		}
 	}
-	// Google quotes the message a reply answers under it. The body alone,
-	// written again, drops that. An answered send_message has it behind it.
-	if g.d.Reply() && g.asked != gmail.ToolSendMessage {
-		question, err := drafts.SetBody(ctx, googleID, g.d.Body, g.answerTo(gmail.ToolUpdateDraft))
-		switch {
-		case question != nil:
-			return gmailSendEnd{d: g.d, call: gmail.ToolUpdateDraft, question: question}
-		case err != nil:
-			return g.refused(err)
-		}
-	}
 	// What would go, against what the card showed.
 	raw, err := drafts.Raw(ctx, googleID)
 	if err != nil {
@@ -220,11 +209,12 @@ func (g gmailSend) run(ctx context.Context) gmailSendEnd {
 	if err != nil {
 		return g.refused(err)
 	}
-	if added = gmaildraft.Clean(added); added != "" && !gmail.SameText(added, g.d.Below) {
-		if len(added) > gmaildraft.MaxBelow {
+	if !g.d.Shows(added) {
+		below := gmaildraft.Clean(added.Text)
+		if len(below) > gmaildraft.MaxBelow {
 			return gmailSendEnd{d: g.d, refusal: model.GmailRefusalLarge}
 		}
-		g.d.Below = added
+		g.d.Below = below
 		return gmailSendEnd{d: g.d, refusal: model.GmailRefusalBelow}
 	}
 	sent, question, err := drafts.Send(ctx, googleID, g.answerTo(gmail.ToolSendMessage))
