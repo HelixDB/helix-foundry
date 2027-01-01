@@ -228,6 +228,30 @@ func TestMerge(t *testing.T) {
 			t.Fatalf("batch = %v", batch)
 		}
 	})
+	// A change read hands over the same JSON a full read does, line breaks
+	// included: the row is one line to both, so reading it again is no change.
+	t.Run("reads a row whose JSON has line breaks as a full read wrote it", func(t *testing.T) {
+		row := []byte("{\"id\":1,\"doc\":{\n  \"x\": 1\n}}")
+		full, err := NewWriter(t.TempDir(), 10, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer full.Close()
+		if err := full.WriteJSON(row); err != nil {
+			t.Fatal(err)
+		}
+		stored := writerLines(t, full)
+		set := newSet(t)
+		_ = set.UpsertJSON(row)
+		_ = set.UpsertJSON([]byte("{\"id\":2,\"doc\":[\n]}"))
+		w, counts, batch := mergeInto(t, snapshotFile(t, stored...), set)
+		if counts != (Counts{Inserts: 1}) || len(batch) != 1 {
+			t.Fatalf("counts = %+v, batch = %q, want the second row alone", counts, batch)
+		}
+		if got, want := writerLines(t, w), []string{stored[0], `{"id":2,"doc":[ ]}`}; !slices.Equal(got, want) {
+			t.Fatalf("rows = %q, want %q", got, want)
+		}
+	})
 	// A replayed export carries rows older than the ones stored; they must not
 	// undo newer details, and an old delete must not remove a newer row.
 	t.Run("keeps a stored row newer than the change", func(t *testing.T) {

@@ -160,10 +160,10 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 	if _, err := conn.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
 		return nil, connectFailure(err)
 	}
+	// Closing the connection ends the read-only snapshot.
 	if _, err := conn.ExecContext(ctx, "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"); err != nil {
 		return nil, connectFailure(err)
 	}
-	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }() // ends the read-only snapshot
 	next := mysqlCursors{Version: mysqlCursorVersion, Tables: map[string]mysqlColumnCursor{}}
 	for _, t := range tables {
 		column := s.CursorColumns[t.Name]

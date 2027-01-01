@@ -542,7 +542,7 @@ func (c *ChangeSet) Upsert(row map[string]any) error {
 
 // UpsertJSON records a row the source already encoded as one JSON object.
 func (c *ChangeSet) UpsertJSON(row []byte) error {
-	return c.spool(spooled{Op: "upsert", Row: slices.Clone(row)})
+	return c.spool(spooled{Op: "upsert", Row: slices.Clone(oneLine(row))})
 }
 
 // Delete records that the row with these key values is gone.
@@ -580,7 +580,7 @@ func (c *ChangeSet) DeleteWhere(column string, value any) error {
 	return nil
 }
 
-// spool appends one change. The row is written verbatim: json.Marshal would
+// spool appends one change. The row is written as it is: json.Marshal would
 // compact a database's JSON and change the row's hash.
 func (c *ChangeSet) spool(op spooled) error {
 	var line []byte

@@ -206,6 +206,7 @@ func (k *sqlserverKind) Discover(ctx context.Context, src Source) (Discovery, er
 	// sync leaves it out quietly, so a connection that read it before
 	// drops it rather than failing every sync.
 	tables := newTableSet()
+	listed := map[string]bool{}
 	var unavailable []Unavailable
 	if err := sqlRows(ctx, conn, `SELECT t.name, (SELECT SUM(p.rows) FROM sys.partitions p
   WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)),
@@ -219,6 +220,7 @@ WHERE s.name = @schema AND t.is_ms_shipped = 0`, []any{schema}, func(r *sql.Rows
 		if err := r.Scan(&name, &estimate, &readable, &history); err != nil {
 			return err
 		}
+		listed[name] = true
 		switch {
 		case history && !slices.Contains(s.Tables, name) && s.CursorColumns[name] == "":
 			if !src.ForSync {
@@ -236,6 +238,19 @@ WHERE s.name = @schema AND t.is_ms_shipped = 0`, []any{schema}, func(r *sql.Rows
 		return nil
 	}); err != nil {
 		return Discovery{}, connectFailure(err)
+	}
+	// Never an empty source: a revoked grant or a renamed schema would read
+	// as every table gone.
+	if len(tables.byName) == 0 {
+		return Discovery{}, refused(nil, "schema %[1]s has no table the user may SELECT from; check its name and grant the user SELECT on it "+
+			"(GRANT SELECT ON SCHEMA::%[2]s TO %[3]s), then test again", s.Schema, sqlserverIdentifier(s.Schema), sqlserverIdentifier(s.User))
+	}
+	if len(s.Tables) == 0 { // a chosen table that isn't listed is refused below
+		denied, err := sqlserverDenied(ctx, conn, s.Schema, slices.DeleteFunc(slices.Clone(src.Stored), func(name string) bool { return listed[name] }))
+		if err != nil {
+			return Discovery{}, err
+		}
+		unavailable = append(unavailable, denied...)
 	}
 	// Reads name every column listed here, so these are SELECT *'s: no
 	// hidden column (a graph table's internal ids, which can't be named, a
@@ -351,6 +366,30 @@ WHERE ic.key_ordinal = 1 AND s.name = @schema`, []any{schema}, func(r *sql.Rows)
 		return fmt.Sprintf("CREATE INDEX helix_cursor_%s ON %s (%s)", column, sqlserverName(s.Schema, table), sqlserverIdentifier(column))
 	})
 	return d, nil
+}
+
+// sqlserverDenied is those of tables, which sys.tables doesn't list, that the
+// user may no longer SELECT from: it lists a user only what the user holds a
+// permission on, a dropped table or a revoked one alike. Reading one tells
+// them apart: SQL Server finds the table before it checks the permission, so
+// one it denies (229, or 230 on its columns) is there, and one that is gone
+// is an invalid name (208). A name that reads is a table no longer: a view.
+func sqlserverDenied(ctx context.Context, q queryer, schema string, tables []string) ([]Unavailable, error) {
+	var out []Unavailable
+	for _, name := range tables {
+		err := sqlRows(ctx, q, "SELECT TOP (0) 1 FROM "+sqlserverName(schema, name), nil, func(*sql.Rows) error { return nil })
+		var server mssql.Error
+		switch {
+		case err == nil:
+		case !errors.As(err, &server):
+			return nil, connectFailure(err)
+		case server.Number == 229 || server.Number == 230:
+			out = append(out, Unavailable{Name: name, Reason: "the user may no longer SELECT from it"})
+		case server.Number != 208:
+			return nil, connectFailure(err)
+		}
+	}
+	return out, nil
 }
 
 // Sync copies one table, at one snapshot where the database allows snapshot

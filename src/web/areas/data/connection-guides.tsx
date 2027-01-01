@@ -3376,8 +3376,15 @@ const providerGuides: Record<
         <External href="https://supabase.com/dashboard/project/_/sql/new">
           SQL Editor
         </External>
-        , make a read-only role:
-        <Code>{readOnlyUser(form)}</Code>
+        , make a read-only role. Supabase turns on row-level security, whose
+        policies hide rows from a role without a word, so the last line lets
+        this one read past them (
+        <External href="https://supabase.com/docs/guides/database/postgres/row-level-security#bypassing-row-level-security">
+          Supabase’s guide
+        </External>
+        ); Helix doesn’t sync a table whose rows may be hidden from it:
+        <Code>{`${readOnlyUser(form)}
+ALTER ROLE foundry_readonly WITH BYPASSRLS;`}</Code>
       </li>
       {form.cdc ? (
         <>

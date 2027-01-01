@@ -5782,12 +5782,17 @@ function discoverDatabase(
     return refused(
       "TLS verification failed; check the CA certificate and server name, then test again",
     );
-  const listed =
-    s.schema === DATABASE_DEFAULTS[kind][1]
-      ? databaseTables(s)
-          .map((t) => dbTable(t, kind))
-          .sort((a, b) => a.name.localeCompare(b.name))
-      : [];
+  // Only the default schema holds tables, and a schema without one is refused
+  // (connector/postgres.go, sqlserver.go): never read as an empty source.
+  if (s.schema !== DATABASE_DEFAULTS[kind][1])
+    return refused(
+      kind === "sqlserver"
+        ? `schema ${s.schema} has no table the user may SELECT from; check its name and grant the user SELECT on it (GRANT SELECT ON SCHEMA::[${s.schema}] TO [${s.user}]), then test again`
+        : `schema ${/^[a-z_][a-z0-9_]*$/.test(s.schema!) ? s.schema : `"${s.schema}"`} has no tables; check the schema's name, then test again`,
+    );
+  const listed = databaseTables(s)
+    .map((t) => dbTable(t, kind))
+    .sort((a, b) => a.name.localeCompare(b.name));
   // A SQL Server database whose name contains "partial" lets the login see
   // orders but not SELECT from it.
   const partial = kind === "sqlserver" && s.database!.includes("partial"),
@@ -6009,6 +6014,10 @@ function discoverOracle(
     tables = schemas.includes("SALES")
       ? snowflakeShop.map((t) => dbTable(t, "oracle"))
       : [];
+  if (!tables.length)
+    return refused(
+      `${s.user} can read no table Helix syncs; check the schemas' names, and grant the user SELECT on their tables, then test again`,
+    );
   for (const [table, column] of Object.entries(s.cursorColumns || {})) {
     const t = tables.find((x) => x.name === table),
       type = t?.columns?.find((c) => c.name === column)?.type;
