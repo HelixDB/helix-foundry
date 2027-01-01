@@ -50,6 +50,7 @@ A request goes proto → `server/api` → `store`; anything slow is a job row a 
 | `automation/` | Agents people build (automations in code): a spec, its schedule, which step runs next; `suggest` writes suggestions. |
 | `dashboard/` | A dashboard's spec and public snapshot. |
 | `workspace/ai/` | A workspace's model provider, the price catalog, and the resolver every model call asks; `detect` finds a local install's default. |
+| `workspace/allowance/` | How much AI a workspace's plan includes: the meter that admits and records every attempt that calls a model, and the words that say the AI is used up. |
 | `workspace/access/` | Who may call which method: source grants and role permissions. Every API call is checked here. |
 | `workspace/audit/` | The audit log's vocabulary. |
 | `slack/` | The Slack app: what Slack sends and gets; `slackbot` answers as Founder, `slackuser` is a member's own sign-in. |
@@ -227,6 +228,14 @@ A deployment that sells plans may include an amount of AI in each: `ai_allowance
 | `Ended` | what it last had, for work still running; none for a refused trial | that period's start | never |
 
 An install sells nothing and refuses `allowance_from`: its work is recorded and never limited.
+
+`allowance.Meter` (`workspace/allowance`) is the one way to the ledger:
+
+- **`Open`** admits an attempt while anything of the allowance is left, and it then finishes, so the last one may pass the allowance by what it goes on to spend. A `Partial` attempt is granted no more than is left. It answers `Admitted`, `UsedUp` once the allowance is spent, or `Held` while running work holds the rest, which is worth trying again in a few seconds. Every admission under an allowance holds the workspace's lock, so attempts in any number of processes never share the last of it.
+- **`Record` and `Close`** go by the ledger's row, so a worker that lost its lease can still say what it spent, and a cancelled run's `Close` is still written.
+- **`Status`** is the same sum without the lock: what a usage page shows, and what refuses a person before anything is queued.
+
+A plan is kept for a minute, which may only admit: a refusal reads it again first, so an upgrade counts at once in every process. A workspace whose plan can't be read goes on, recorded. Work that must not stop for money (`Run.Always`) is recorded and never refused. `UsedUp.Words` writes every refusal a person reads, by what the reader can do about it, and never says how much a plan includes.
 
 ## Subgraph drafting
 
