@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -97,6 +98,20 @@ func TestConnectorSchedules(t *testing.T) {
 		assert.Nil(t, stored.NextSyncAt)
 		require.NotNil(t, stored.SchedulePaused)
 		assert.Equal(t, "Stripe rejected this key", *stored.SchedulePaused)
+
+		// A reason keeps its every word, however long: a sync that couldn't
+		// store its own would never end.
+		long := strings.Repeat("naïve ", 400) + "fix this"
+		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("SC-s3"), ConnectorID: c.ID, WorkspaceID: workspaceID}))
+		claimed, err = db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
+		require.NoError(t, err)
+		require.NoError(t, db.FinishConnectorSync(ctx, claimed.ID, "w1", model.ConnectorSyncOutcome{
+			Status: model.ConnectorSyncFailed, Error: long, Schedule: &model.ConnectorScheduleOutcome{Paused: long},
+		}))
+		stored, err = db.GetConnector(ctx, workspaceID, c.ID)
+		require.NoError(t, err)
+		require.NotNil(t, stored.SchedulePaused)
+		assert.Equal(t, long, *stored.SchedulePaused)
 
 		// A new choice of interval resumes the schedule.
 		resume := time.Now().Add(time.Hour)
