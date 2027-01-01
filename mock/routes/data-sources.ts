@@ -7354,7 +7354,9 @@ function prepareS3(
   ];
   if (!raw.role === !raw.keys)
     return invalid("choose IAM role or access key access");
-  const base = { bucket, prefix, region, tables };
+  // Unset is a new connection's: an update's keeps the stored choice first.
+  const wholeRecords = raw.wholeRecords !== false,
+    base = { bucket, prefix, region, tables, wholeRecords };
   if (raw.role) {
     if (!s3Setup(workspaceId))
       return invalid(
@@ -14264,7 +14266,7 @@ export function discover(
   if ("googleAds" in s)
     return discoverGoogleAds(s.googleAds, src.secret, forSync);
   if ("microsoftAds" in s) {
-    // A refresh token containing "expired" is past its 90 days, and a client
+    // A refresh token containing "expired" is no longer accepted, and a client
     // secret containing "bad" is refused, as microsoft_ads.go says each.
     const grant = JSON.parse(src.secret);
     if (grant.client_secret.includes("bad"))
@@ -14277,7 +14279,7 @@ export function discover(
     if (grant.refresh_token.includes("expired"))
       return {
         ...refused(
-          "Microsoft no longer accepts the refresh token: one lasts about 90 days, less if it is revoked; get a new refresh token and enter it with the client secret and developer token",
+          "Microsoft no longer accepts the refresh token: it was revoked, or no sync has used it for about 90 days; get a new refresh token and enter it with the client secret and developer token",
         ),
         rejected: true,
       };
