@@ -89,6 +89,42 @@ func TestConnectorLifecycle(t *testing.T) {
 		assert.Equal(t, "k1", stored.SecretKeyID)
 	})
 
+	// A credential its provider renewed replaces the one it was renewed
+	// from, and nothing else: one a person entered meanwhile stays.
+	t.Run("renews only the credentials a sync read", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		workspaceID := id26("CONN-WS-R")
+		c := newConnector(workspaceID, "R")
+		require.NoError(t, db.CreateConnector(ctx, c))
+		before, err := db.GetConnector(ctx, workspaceID, c.ID)
+		require.NoError(t, err)
+		renew := func(workspaceID string, was, sealed []byte) bool {
+			renewed, err := db.RenewConnectorSecret(ctx, workspaceID, c.ID, was, sealed, "k2")
+			require.NoError(t, err)
+			return renewed
+		}
+
+		assert.False(t, renew(id26("CONN-WS-OTHER"), before.SecretCiphertext, []byte{7}), "another workspace's")
+		assert.True(t, renew(workspaceID, before.SecretCiphertext, []byte{0, 255, 7}))
+		want := *before
+		want.SecretCiphertext, want.SecretKeyID = []byte{0, 255, 7}, "k2"
+		stored, err := db.GetConnector(ctx, workspaceID, c.ID)
+		require.NoError(t, err)
+		assert.Equal(t, &want, stored, "the credential alone changes")
+
+		require.NoError(t, db.UpdateConnector(ctx, workspaceID, c.ID, model.ConnectorUpdate{
+			Config: json.RawMessage(`{}`), SecretCiphertext: []byte{9}, SecretKeyID: "k3", SecretHint: "new"}))
+		assert.False(t, renew(workspaceID, []byte{0, 255, 7}, []byte{8}), "a person entered another")
+		stored, err = db.GetConnector(ctx, workspaceID, c.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []byte{9}, stored.SecretCiphertext)
+		assert.Equal(t, "k3", stored.SecretKeyID)
+
+		require.NoError(t, db.DeleteConnector(ctx, workspaceID, c.ID))
+		assert.False(t, renew(workspaceID, []byte{9}, []byte{8}), "a deleted connector's")
+	})
+
 	// The tables a connector leaves out are stored apart from its config:
 	// an update without them keeps them, and an empty set clears them.
 	t.Run("keeps the tables it leaves out", func(t *testing.T) {
