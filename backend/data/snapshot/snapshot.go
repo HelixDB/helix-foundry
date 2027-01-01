@@ -223,9 +223,21 @@ func (w *Writer) Write(row map[string]any) error {
 }
 
 // WriteJSON appends a row the source already encoded as one JSON object.
-func (w *Writer) WriteJSON(row []byte) error { return w.append(row, newline) }
+func (w *Writer) WriteJSON(row []byte) error { return w.append(oneLine(row), newline) }
 
 var newline = []byte{'\n'}
+
+// oneLine is a row's JSON on one line, as a file of a row a line needs it. A
+// database gives back a document as it was typed (PostgreSQL's json), line
+// breaks included; JSON escapes those of a string, so one left raw is
+// whitespace between two tokens, and a space says the same. A row without one
+// is returned as it is, so its bytes and hash stand.
+func oneLine(row []byte) []byte {
+	if bytes.IndexByte(row, '\n') < 0 {
+		return row
+	}
+	return bytes.ReplaceAll(row, newline, []byte{' '})
+}
 
 func (w *Writer) append(line, end []byte) error {
 	if w.rows >= w.maxRows {
