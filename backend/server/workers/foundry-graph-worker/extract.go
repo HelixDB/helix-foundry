@@ -406,13 +406,12 @@ func (r *runner) budget(ctx context.Context, job *model.FoundryGraphJob, a *atte
 		monthLeft := monthCap.Left(monthSpent)
 		switch {
 		case jobLeft <= 0:
-			return 0, &failure{Budget: true, Message: fmt.Sprintf("the load spent its $%.2f cap", g.MaxJobUSD)}, nil
+			return 0, &failure{Budget: true, Message: "the load reached its spending cap"}, nil
 		case monthLeft <= 0 && job.RequestedByUserID == nil:
-			return 0, &failure{Budget: true, Message: fmt.Sprintf(
-				"the workspace spent the $%.2f of this month's $%.2f that work no one started may use; the rest is kept for loads people start",
-				float64(monthCap)/1e6, g.MonthlyUSD)}, nil
+			return 0, &failure{Budget: true, Message: "the workspace has spent the part of this month's budget for loads " +
+				"that work no one started may use; the rest is kept for loads people start"}, nil
 		case monthLeft <= 0:
-			return 0, &failure{Budget: true, Message: fmt.Sprintf("the workspace spent this month's $%.2f of loads", g.MonthlyUSD)}, nil
+			return 0, &failure{Budget: true, Message: "the workspace has spent this month's budget for loads"}, nil
 		}
 		want := min(jobLeft, monthLeft)
 		release, released := r.grants.take(job.WorkspaceID, want, monthLeft)

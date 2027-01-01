@@ -274,14 +274,14 @@ func TestAHelpersTurnRunsAsTheWorkersDo(t *testing.T) {
 }
 
 func TestFounderIsToldWhatItRunsAtOnce(t *testing.T) {
-	assert.Equal(t, "assistant-30", PromptVersion)
+	assert.Equal(t, "assistant-31", PromptVersion)
 	assert.True(t, strings.HasPrefix(systemPrompt, "You are Founder in Helix Foundry"))
 	assert.NotContains(t, systemPrompt, "Assistant", "it names itself Founder")
 	assert.Contains(t, systemPrompt, "You change nothing yourself, with one exception: a new dashboard the person asked for")
 	assert.Contains(t, systemPrompt, "A new dashboard the person asked for runs at once, without a card")
 	assert.Contains(t, systemPrompt, "Updating, pinning, publishing or deleting a dashboard stays a card")
 	assert.Contains(t, systemPrompt, "don't repeat, paraphrase or point back at it")
-	assert.Contains(t, systemPrompt, "it is the limit on questions about the data, not your own budget")
+	assert.Contains(t, systemPrompt, "when it says the workspace's AI is used up, say what it says can be done")
 	assert.Contains(t, systemPrompt, "never call it the Analyst's", "people never read the name Analyst")
 }
 
@@ -332,7 +332,7 @@ func TestFounderSearchesTheRestOfAnAnswerNotFound(t *testing.T) {
 // Founder's voice, as the voice eval (voice_eval_test.go) measures it: the
 // rules its checks count, so a change to them is a change of both.
 func TestFounderIsToldHowItSounds(t *testing.T) {
-	assert.Equal(t, "assistant-30", PromptVersion)
+	assert.Equal(t, "assistant-31", PromptVersion)
 	for _, rule := range []string{
 		"direct, dry, terse, never sycophantic",
 		"Most replies are one to three sentences",

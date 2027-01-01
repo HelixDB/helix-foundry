@@ -389,10 +389,10 @@ describe("loads", () => {
       budgetStopText(
         job({
           status: "budget_exhausted",
-          error: "the load spent its $20.00 cap",
+          error: "the load reached its spending cap",
         }),
       ),
-    ).toBe("The load spent its $20.00 cap.");
+    ).toBe("The load reached its spending cap.");
     // An API source's allowance names the source, whatever it read.
     expect(
       budgetStopText(
@@ -400,11 +400,11 @@ describe("loads", () => {
           status: "budget_exhausted",
           progress: { documentsDone: 12 },
           error:
-            "the API source Support notes spent its $5.00 of this month's extraction by work no one started; its newest pieces wait for next month or a load a person starts",
+            "the API source Support notes has used up this month's extraction by work no one started; its newest pieces wait for next month or a load a person starts",
         }),
       ),
     ).toBe(
-      "The API source Support notes spent its $5.00 of this month's extraction by work no one started; its newest pieces wait for next month or a load a person starts.",
+      "The API source Support notes has used up this month's extraction by work no one started; its newest pieces wait for next month or a load a person starts.",
     );
     // An error that starts with a file's name keeps it as written.
     expect(

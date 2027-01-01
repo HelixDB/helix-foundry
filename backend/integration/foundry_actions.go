@@ -172,7 +172,7 @@ type CompleteFoundryUploadOutput struct {
 // FoundryDocumentReadOutput is one ontology's take on an uploaded or moved document.
 type FoundryDocumentReadOutput struct {
 	OntologyID string `json:"ontology_id"`
-	Outcome    string `json:"outcome" jsonschema:"queued (an extract will read it), owed (the job running now reads it, or its end queues the extract that does), no_budget (the month's extraction budget is spent; the next load reads it), held (the current load already has it), skipped (the caller may not write that ontology's database) or reading (a PDF whose text is still being read: the load holds it and reads it once the read ends)."`
+	Outcome    string `json:"outcome" jsonschema:"queued (an extract will read it), owed (the job running now reads it, or its end queues the extract that does), no_budget (the AI for reading it is used up for now; the next load reads it), held (the current load already has it), skipped (the caller may not write that ontology's database) or reading (a PDF whose text is still being read: the load holds it and reads it once the read ends)."`
 }
 
 // FoundryDocumentReadsOutput is a moved document and what each ontology did with it.
@@ -297,7 +297,7 @@ func (s *Service) CompleteFoundryUpload(
 	if err != nil {
 		return CompleteFoundryUploadOutput{}, 0, FoundryError(err)
 	}
-	return CompleteFoundryUploadOutput{ContentTrust: contentTrustUntrusted, Document: FoundryDocument(response.GetDocument()),
+	return CompleteFoundryUploadOutput{ContentTrust: contentTrustUntrusted, Document: s.FoundryDocument(response.GetDocument()),
 		Reads: FoundryDocumentReads(response.GetReads())}, 1, nil
 }
 

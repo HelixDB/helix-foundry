@@ -686,10 +686,10 @@ func TestAFailedTurnFailsItsStep(t *testing.T) {
 	run := f.queue(weekly)
 	f.synced(t, run)
 	turn := f.db.endTurn(t, model.FoundryAgentTurnFailed)
-	why := "the workspace has spent this month's $20.00 of agents"
+	why := "the workspace has spent this month's budget for agents"
 	turn.Error = &why
 	f.task.advance(context.Background(), run)
-	assert.Equal(t, "The workspace has spent this month's $20.00 of agents.", *f.db.nodes[run.ID]["ask"].Error)
+	assert.Equal(t, "The workspace has spent this month's budget for agents.", *f.db.nodes[run.ID]["ask"].Error)
 	assert.Equal(t, model.FoundryAutomationRunFailed, f.db.finished[run.ID].Status)
 }
 

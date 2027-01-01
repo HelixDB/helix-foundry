@@ -334,7 +334,7 @@ func TestFoundryNotifyWorkerEmails(t *testing.T) {
 			},
 			subject: "Billing is ready to ask",
 			text: []string{
-				"Billing is loaded, though the load stopped at this month's budget, so some of its documents weren't read.",
+				"Billing is loaded, though the load stopped before it read all of its documents.",
 				"Ask it a question: " + ask, "See the load: " + overview,
 			},
 			links: []string{ask, overview},

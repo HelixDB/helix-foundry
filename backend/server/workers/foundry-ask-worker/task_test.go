@@ -1070,16 +1070,16 @@ func TestAnswer(t *testing.T) {
 		}
 	})
 
-	// A budget stop says which cap ended it, with the cap's value as the
+	// A budget stop says which cap ended it, with its steps or seconds as the
 	// request sent it; one that names none lists them all. A wall-time stop
 	// also says the model or the database may have been slow.
 	t.Run("words a budget stop by its limit", func(t *testing.T) {
 		for limit, want := range map[engine.AskLimit]string{
-			engine.AskLimitSpend:    "the question reached its spending limit of $0.50 before an answer; ask something narrower",
+			engine.AskLimitSpend:    "the question reached its spending limit before an answer; ask something narrower",
 			engine.AskLimitSteps:    "the question used its 20 steps before an answer; ask something narrower",
 			engine.AskLimitWallTime: "the question ran past its 240-second limit before an answer; the model or the database may have been slow, so ask again or ask something narrower",
 			engine.AskLimitContext:  "the question grew too long for the model's context window before an answer; ask something narrower",
-			engine.AskLimitUnnamed:  "the question reached its limit of $0.50, 20 steps or 240 seconds before an answer; ask something narrower",
+			engine.AskLimitUnnamed:  "the question reached its spending limit, or its limit of 20 steps or 240 seconds, before an answer; ask something narrower",
 		} {
 			h := newHarness(t)
 			result := budgetResultOf(limit)

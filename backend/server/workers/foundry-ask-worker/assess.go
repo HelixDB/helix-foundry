@@ -152,7 +152,7 @@ func (a *assessor) attempt(ctx context.Context, claimed *model.FoundryWorkflowAs
 	}
 	if !a.billing.AllowanceDecides(a.now()) && !a.cfg.MonthlyMicros().Allows(spent+a.cfg.MaxMicros()) {
 		return model.FoundryWorkflowAssessmentOutcome{Status: model.FoundryWorkflowAssessmentSkipped,
-			Error: fmt.Sprintf("this workspace's $%.2f of run assessments for the month is spent", a.cfg.MonthlyUSD)}
+			Error: "this workspace has spent this month's budget for run assessments"}
 	}
 	info, err := a.agent.Info(ctx)
 	if err != nil {

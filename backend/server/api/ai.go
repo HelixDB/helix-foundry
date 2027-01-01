@@ -61,14 +61,21 @@ func (s *Service) requireAI(ctx context.Context, workspaceID string) error {
 // another key than Helix's goes on, and so does everything until the
 // allowance decides and on an install (allowance.Meter.NewWork).
 func (s *Service) requireAllowance(ctx context.Context, workspaceID string) error {
-	stands, err := s.deps.Allowance.NewWork(ctx, &ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI, Plans: s.deps.AIPlans}, workspaceID)
-	switch {
-	case err != nil:
-		return status.Errorf(codes.Unavailable, "read how much AI the workspace has used: %v", err)
-	case stands == nil || stands.UsedUp == nil:
-		return nil
+	stands, err := s.newWork(ctx, workspaceID)
+	if err != nil || stands == nil || stands.UsedUp == nil {
+		return err
 	}
 	return s.allowanceUsed(ctx, workspaceID, *stands.UsedUp)
+}
+
+// newWork is how workspaceID stands for new model work
+// (allowance.Meter.NewWork): nil where nothing limits it.
+func (s *Service) newWork(ctx context.Context, workspaceID string) (*allowance.Status, error) {
+	stands, err := s.deps.Allowance.NewWork(ctx, &ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI, Plans: s.deps.AIPlans}, workspaceID)
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "read how much AI the workspace has used: %v", err)
+	}
+	return stands, nil
 }
 
 // allowanceUsed is the API's answer once workspaceID's AI is used up, in

@@ -2527,7 +2527,7 @@ function advance(j: StoredJob) {
             j,
             "budget_exhausted",
             due,
-            `the load spent its $${(LOAD_CAP_MICROS / 1e6).toFixed(2)} cap`,
+            "the load reached its spending cap",
           );
         break;
       }
@@ -2559,7 +2559,7 @@ function advance(j: StoredJob) {
             j,
             "budget_exhausted",
             due,
-            `the load spent its $${(LOAD_CAP_MICROS / 1e6).toFixed(2)} cap`,
+            "the load reached its spending cap",
           );
         return finish(j, "succeeded", due);
       }

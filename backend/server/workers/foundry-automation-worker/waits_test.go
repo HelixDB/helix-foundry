@@ -84,16 +84,16 @@ func TestFailedWorkFailsItsStepAndTheRun(t *testing.T) {
 	f.task.advance(ctx, run)
 	f.endSync("sync1", model.ConnectorSyncSucceeded, 0)
 	f.task.advance(ctx, run)
-	why := "the workspace has spent this month's $20.00 of loads"
+	why := "the workspace has spent this month's budget for loads"
 	f.db.loadJobs["load1"] = model.FoundryLoadJobs{Newest: []*model.FoundryGraphJob{{ID: "load1", Error: &why}}, Count: 1}
 	f.endLoad("load1", model.FoundryLoadFailed)
 	f.task.advance(ctx, run)
-	assert.Equal(t, "The load failed: The workspace has spent this month's $20.00 of loads.", *f.db.nodes[run.ID]["load"].Error)
+	assert.Equal(t, "The load failed: The workspace has spent this month's budget for loads.", *f.db.nodes[run.ID]["load"].Error)
 	assert.Equal(t, model.FoundryAutomationNodeBlocked, f.status(run.ID, "pub"))
 	assert.Empty(t, f.actions.published)
 	end := f.db.finished[run.ID]
 	assert.Equal(t, model.FoundryAutomationRunFailed, end.Status)
-	assert.Equal(t, `The action step "load" failed: The load failed: The workspace has spent this month's $20.00 of loads.`, end.Error)
+	assert.Equal(t, `The action step "load" failed: The load failed: The workspace has spent this month's budget for loads.`, end.Error)
 
 	// A load whose jobs say nothing, a sync, and work gone or deleted.
 	for name, c := range map[string]struct {

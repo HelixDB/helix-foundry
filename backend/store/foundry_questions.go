@@ -90,8 +90,7 @@ func (s *mysqlDB) CreateFoundryQuestion(ctx context.Context, q *model.FoundryQue
 		case held(!limits.CapMicros.Allows(settled+q.MaxUSDMicros)) && q.Grantee != nil:
 			return model.FoundryQuestionRefusal{Budget: true, Reason: "this workspace's questions are used up for the month"}
 		case held(!limits.CapMicros.Allows(settled + q.MaxUSDMicros)):
-			return model.FoundryQuestionRefusal{Budget: true,
-				Reason: fmt.Sprintf("the workspace has spent this month's $%.2f of questions", float64(limits.CapMicros)/1e6)}
+			return model.FoundryQuestionRefusal{Budget: true, Reason: "the workspace has spent this month's budget for questions"}
 		}
 		if q.Grantee != nil {
 			var ownHour, ownSettled int64
@@ -109,8 +108,7 @@ WHERE g.principal_kind=? AND g.principal_id=? AND q.workspace_id=?`,
 			case !limits.GranteePerHour.Allows(ownHour + 1):
 				return model.FoundryQuestionRefusal{Reason: fmt.Sprintf("you have asked %d questions in the last hour; try again later", ownHour)}
 			case held(!limits.GranteeCapMicros.Allows(ownSettled + q.MaxUSDMicros)):
-				return model.FoundryQuestionRefusal{Budget: true,
-					Reason: fmt.Sprintf("you have spent this month's $%.2f of questions", float64(limits.GranteeCapMicros)/1e6)}
+				return model.FoundryQuestionRefusal{Budget: true, Reason: "you have spent this month's budget for questions"}
 			}
 		}
 		_, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_questions
@@ -458,7 +456,7 @@ FROM foundry_questions WHERE workspace_id=? AND id<>? AND (status='running' OR c
 			switch {
 			case money && !l.CapMicros.Allows(settled+own):
 				return tx.endFoundryQuestion(ctx, q.ID, model.FoundryQuestionFailed,
-					fmt.Sprintf("the workspace has spent this month's $%.2f of questions", float64(l.CapMicros)/1e6))
+					"the workspace has spent this month's budget for questions")
 			case running >= l.Running || money:
 				why := "waiting: this month's question budget can't hold it until running questions settle"
 				switch {

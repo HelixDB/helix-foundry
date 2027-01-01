@@ -371,8 +371,9 @@ func (s *Service) documentRoutes(ctx context.Context, ontologyID, versionID stri
 // person started spent extracting it this UTC month, its allowance, and
 // whether its syncs are paused, as the syncer decides (syncer's pause): it
 // holds documents, and its allowance or its workspace's is spent
-// (foundrymodel.FoundryDocumentSetSpend.Left), or the month leaves work no person
-// started nothing (foundrymodel.FoundryGraphBudget.CapFor). What that work spent
+// (foundrymodel.FoundryDocumentSetSpend.Left), the month leaves work no person
+// started nothing (foundrymodel.FoundryGraphBudget.CapFor), or the workspace
+// has used the AI its plan includes (allowance.Meter.NewWork). What that work spent
 // is read for all such sets in one read, with one of the month's graph
 // spend, and not at all when none is among them.
 func (s *Service) foundryDocumentSetProtos(ctx context.Context, workspaceID string, sets []*foundrymodel.FoundryDocumentSet) ([]*foundryv1.FoundryDocumentSet, error) {
@@ -389,7 +390,8 @@ func (s *Service) foundryDocumentSetProtos(ctx context.Context, workspaceID stri
 		}
 	}
 	spend := map[string]foundrymodel.FoundryDocumentSetSpend{}
-	// monthSpent is whether the month leaves work no person started nothing.
+	// monthSpent is whether the month leaves work no person started nothing,
+	// or the workspace's AI is used up.
 	monthSpent := false
 	if len(allowed) > 0 {
 		var err error
@@ -401,7 +403,11 @@ func (s *Service) foundryDocumentSetProtos(ctx context.Context, workspaceID stri
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "read the month's graph spend: %v", err)
 		}
-		monthSpent = budget.CapFor(nil).Left(spent) <= 0
+		stands, err := s.newWork(ctx, workspaceID)
+		if err != nil {
+			return nil, err
+		}
+		monthSpent = budget.CapFor(nil).Left(spent) <= 0 || stands != nil && stands.UsedUp != nil
 	}
 	out := make([]*foundryv1.FoundryDocumentSet, len(sets))
 	for i, set := range sets {

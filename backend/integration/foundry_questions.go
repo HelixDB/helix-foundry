@@ -58,7 +58,7 @@ func (s *Service) AskFoundryQuestion(
 	if err != nil {
 		return FoundryQuestionOutput{}, 0, FoundryError(err)
 	}
-	out := FoundryQuestion(question)
+	out := s.FoundryQuestion(question)
 	out.view = s.questionView(input.WorkspaceID, input.OntologyID, question)
 	return out, 1, nil
 }
@@ -85,7 +85,7 @@ func (s *Service) GetFoundryQuestion(
 	if err != nil {
 		return FoundryQuestionOutput{}, 0, FoundryError(err)
 	}
-	out := FoundryQuestion(question)
+	out := s.FoundryQuestion(question)
 	out.view = s.questionView(input.WorkspaceID, input.OntologyID, question)
 	if !input.IncludeOutputs || len(out.view.Outputs) == 0 {
 		return out, 1, nil
@@ -220,20 +220,20 @@ func (s *Service) ListFoundryQuestions(
 		ContentTrust: contentTrustUntrusted, NextPage: response.GetNextPageToken(), Questions: make([]FoundryQuestionOutput, 0, len(response.GetQuestions())),
 	}
 	for _, q := range response.GetQuestions() {
-		question := FoundryQuestion(q)
+		question := s.FoundryQuestion(q)
 		question.ContentTrust, question.Result = "", nil
 		out.Questions = append(out.Questions, question)
 	}
 	if budget := response.GetBudget(); budget != nil {
 		out.Budget = &FoundryQuestionBudgetOutput{
-			Unmetered: budget.GetUnmetered(), MaxSteps: budget.GetMaxSteps(), MaxWallSecs: budget.GetMaxWallSecs(),
+			Unmetered: s.ShowsCosts && budget.GetUnmetered(), MaxSteps: budget.GetMaxSteps(), MaxWallSecs: budget.GetMaxWallSecs(),
 			ConcurrentLimit: budget.GetConcurrentLimit(), HourlyLimit: budget.GetHourlyLimit(),
 		}
 		if !budget.GetUnmetered() {
-			monthly, spent, reserved, question := budget.GetMonthlyUsdMicros(), budget.GetSpentUsdMicros(), budget.GetReservedUsdMicros(), budget.GetQuestionUsdMicros()
-			out.Budget.SpentUSDMicros, out.Budget.ReservedUSDMicros, out.Budget.QuestionUSDMicros = &spent, &reserved, &question
-			if monthly > 0 {
-				out.Budget.MonthlyUSDMicros = &monthly
+			out.Budget.SpentUSDMicros, out.Budget.ReservedUSDMicros = s.cost(budget.GetSpentUsdMicros()), s.cost(budget.GetReservedUsdMicros())
+			out.Budget.QuestionUSDMicros = s.cost(budget.GetQuestionUsdMicros())
+			if monthly := budget.GetMonthlyUsdMicros(); monthly > 0 {
+				out.Budget.MonthlyUSDMicros = s.cost(monthly)
 			}
 		}
 	}
@@ -256,22 +256,33 @@ func (s *Service) CancelFoundryQuestion(
 	if err != nil {
 		return FoundryQuestionOutput{}, 0, FoundryError(err)
 	}
-	return FoundryQuestion(response.GetQuestion()), 1, nil
+	return s.FoundryQuestion(response.GetQuestion()), 1, nil
 }
 
-func FoundryQuestion(q *foundryv1.FoundryQuestion) FoundryQuestionOutput {
+func (s *Service) FoundryQuestion(q *foundryv1.FoundryQuestion) FoundryQuestionOutput {
 	out := FoundryQuestionOutput{
 		ContentTrust: contentTrustUntrusted, ID: q.GetId(), ThreadID: q.GetThreadId(), LoadID: q.GetLoadId(), Question: q.GetQuestion(),
-		ValidAt: q.GetValidAt(), Scope: questionScope(q.GetScope()), Status: q.GetStatus(), Done: QuestionDone(q.GetStatus()), Error: q.GetError(), Attempts: q.GetAttempts(), USDMicros: q.GetUsdMicros(),
-		EarlierAttemptsUSDMicros: earlierAttemptsMicros(q),
-		CreatedAt:                protoTimestamp(q.GetCreatedAt()), FinishedAt: protoTimestamp(q.GetFinishedAt()),
+		ValidAt: q.GetValidAt(), Scope: questionScope(q.GetScope()), Status: q.GetStatus(), Done: QuestionDone(q.GetStatus()), Error: q.GetError(), Attempts: q.GetAttempts(), USDMicros: s.cost(q.GetUsdMicros()),
+		CreatedAt: protoTimestamp(q.GetCreatedAt()), FinishedAt: protoTimestamp(q.GetFinishedAt()),
+	}
+	if earlier := earlierAttemptsMicros(q); earlier > 0 {
+		out.EarlierAttemptsUSDMicros = s.cost(earlier)
 	}
 	if q.GetResultJson() != "" {
 		// A result's outputs are up to 512 KiB of rows for the website's visuals, so a question
 		// stays a few KB of tool output: get_question adds its visuals' outputs only when asked.
-		out.Result = UntrustedJSON(string(engine.WithoutOutputs(json.RawMessage(q.GetResultJson()))))
+		out.Result = s.withoutUsage(UntrustedJSON(string(engine.WithoutOutputs(json.RawMessage(q.GetResultJson())))))
 	}
 	return out
+}
+
+// withoutUsage leaves the tokens and dollars an engine result says it used (its top-level
+// usage) out of it, unless the host shows costs.
+func (s *Service) withoutUsage(result any) any {
+	if fields, ok := result.(map[string]any); ok && !s.ShowsCosts {
+		delete(fields, "usage")
+	}
+	return result
 }
 
 // earlierAttemptsMicros is what q's attempts before the one that gave its result were charged:

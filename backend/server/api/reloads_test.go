@@ -12,7 +12,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
@@ -339,8 +338,7 @@ func TestReloadFoundryLoadRefusals(t *testing.T) {
 		many[i] = fmt.Sprintf("s%d", i)
 	}
 	selection := foundrymodel.ErrFoundryReloadSubgraphs.Error()
-	defaults := config.Defaults()
-	spent := fmt.Sprintf("the workspace has spent this month's $%.2f of loads", float64(defaults.Foundry.Graph.MonthBudget(time.Now()).CapMicros)/1e6)
+	spent := "the workspace has spent this month's budget for loads"
 	for _, c := range []struct {
 		name    string
 		ctx     context.Context

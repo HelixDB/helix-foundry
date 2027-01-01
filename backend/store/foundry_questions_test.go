@@ -173,7 +173,7 @@ func TestFoundryQuestionCreate(t *testing.T) {
 		var refusal model.FoundryQuestionRefusal
 		require.ErrorAs(t, f.tryAsk(2, "", f.limits()), &refusal)
 		assert.True(t, refusal.Budget)
-		assert.Contains(t, refusal.Error(), "$1.00")
+		assert.Equal(t, "the workspace has spent this month's budget for questions", refusal.Error())
 		_, err = testDB.Exec(`UPDATE foundry_questions SET charged_at=? WHERE id=?`, f.limits().Since.Add(-time.Hour), id)
 		require.NoError(t, err)
 		require.NoError(t, f.tryAsk(2, "", f.limits()))
@@ -343,7 +343,7 @@ func TestFoundryQuestionClaim(t *testing.T) {
 		refused := f.get(t, f.id(2))
 		assert.Equal(t, model.FoundryQuestionFailed, refused.Status)
 		require.NotNil(t, refused.Error)
-		assert.Contains(t, *refused.Error, "spent this month's $1.00")
+		assert.Contains(t, *refused.Error, "spent this month's budget for questions")
 		assert.NotNil(t, refused.FinishedAt)
 		assert.Zero(t, refused.ReservedMicros)
 	})

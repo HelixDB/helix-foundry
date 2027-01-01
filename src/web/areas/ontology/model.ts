@@ -2046,8 +2046,8 @@ export const DOCUMENT_BYTES = 1_048_576;
  * read and what waits.
  *
  * @example
- * budgetStopText({ id: "j", status: "budget_exhausted", error: "the load spent its $20.00 cap" });
- * // "The load spent its $20.00 cap."
+ * budgetStopText({ id: "j", status: "budget_exhausted", error: "the load reached its spending cap" });
+ * // "The load reached its spending cap."
  */
 export function budgetStopText(j: GraphJob): string {
   if (j.error) return sentence(j.error);

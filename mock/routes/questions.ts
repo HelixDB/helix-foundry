@@ -188,12 +188,11 @@ const STEP_MS = 700,
  * backend/server/workers/foundry-ask-worker/run.go), at the mock's caps.
  */
 function budgetMessage(limit: AskLimit | undefined): string {
-  const { questionUsdMicros, maxSteps, maxWallSecs } = ASK_LIMITS,
-    usd = "$" + (questionUsdMicros / 1e6).toFixed(2),
+  const { maxSteps, maxWallSecs } = ASK_LIMITS,
     narrower = " before an answer; ask something narrower";
   switch (limit) {
     case "spend":
-      return `the question reached its spending limit of ${usd}${narrower}`;
+      return `the question reached its spending limit${narrower}`;
     case "steps":
       return `the question used its ${maxSteps} steps${narrower}`;
     case "wall_time":
@@ -201,7 +200,7 @@ function budgetMessage(limit: AskLimit | undefined): string {
     case "context":
       return `the question grew too long for the model's context window${narrower}`;
     case undefined:
-      return `the question reached its limit of ${usd}, ${maxSteps} steps or ${maxWallSecs} seconds${narrower}`;
+      return `the question reached its spending limit, or its limit of ${maxSteps} steps or ${maxWallSecs} seconds,${narrower}`;
   }
 }
 

@@ -1789,8 +1789,8 @@ func TestLoad(t *testing.T) {
 			status  model.FoundryGraphJobStatus
 			message string
 		}{
-			"the month spent": {monthSpent, nil, overBudget, model.FoundryGraphJobBudgetExhausted, "this month's $100.00"},
-			"the cap spent":   {capSpent, nil, overBudget, model.FoundryGraphJobBudgetExhausted, "the load spent its $20.00 cap"},
+			"the month spent": {monthSpent, nil, overBudget, model.FoundryGraphJobBudgetExhausted, "this month's budget for loads"},
+			"the cap spent":   {capSpent, nil, overBudget, model.FoundryGraphJobBudgetExhausted, "the load reached its spending cap"},
 			"every one replays": {monthSpent, []string{documentEvent("doc-d", `{"kind":"ingested"}`, noUsage)},
 				`{"status":"done","totals":` + totals + `}`, model.FoundryGraphJobSucceeded, ""},
 		} {
@@ -2290,7 +2290,7 @@ func TestLoadOutcomes(t *testing.T) {
 		"the month's share of work no one started spent": {func(h *harness) {
 			h.store.spent = 80_000_000
 			h.agent.extract = extractResult(`{"status":"budget_exhausted","totals":` + totals + `}`)
-		}, budget, "the $80.00 of this month's $100.00 that work no one started may use"},
+		}, budget, "the part of this month's budget for loads that work no one started may use"},
 		"a lost lease": {func(h *harness) {
 			h.store.recordErr = foundrystore.ErrNotFound
 		}, retried, "lease"},
@@ -3122,9 +3122,9 @@ func heldDocuments() float64 {
 // and its workspace's API sources $20 together (config.Foundry.SetAllowances).
 func TestSetAllowance(t *testing.T) {
 	const (
-		sourceSpent = `the API source "Support" spent its $5.00 of this month's extraction by work no one started; ` +
+		sourceSpent = `the API source "Support" has used up this month's extraction by work no one started; ` +
 			`its newest pieces wait for next month or a load a person starts`
-		workspaceSpent = `the workspace's API sources spent their $20.00 of this month's extraction by work no one started; ` +
+		workspaceSpent = `the workspace's API sources have used up this month's extraction by work no one started; ` +
 			`the newest pieces of "Support" wait for next month or a load a person starts`
 	)
 	refresh := func(h *harness, refreshes *string) *model.FoundryGraphJob {
@@ -3461,11 +3461,11 @@ func TestSetAllowance(t *testing.T) {
 			says                 string
 			held                 []string
 		}{
-			"the allowance":               {0, 0, []float64{0.3, 5}, `the API source "Support" spent its $5.00`, []string{"set-a"}},
+			"the allowance":               {0, 0, []float64{0.3, 5}, `the API source "Support" has used up this month`, []string{"set-a"}},
 			"the month":                   {79_800_000, 0, []float64{0.2}, reachedBudget, []string{"set-a", "set-b"}},
-			"the job's cap, spent before": {0, 20_000_000, []float64{0}, "the load spent its $20.00 cap", []string{"set-a", "set-b"}},
+			"the job's cap, spent before": {0, 20_000_000, []float64{0}, "the load reached its spending cap", []string{"set-a", "set-b"}},
 			"the month's share of work no one started, spent before": {80_000_000, 0, []float64{0},
-				"the $80.00 of this month's $100.00 that work no one started may use", []string{"set-a", "set-b"}},
+				"the part of this month's budget for loads that work no one started may use", []string{"set-a", "set-b"}},
 		} {
 			t.Run(name, func(t *testing.T) {
 				h := newHarness(t)

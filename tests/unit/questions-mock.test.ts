@@ -963,7 +963,7 @@ describe("mock questions", () => {
     };
     const narrower = " before an answer; ask something narrower";
     for (const [limit, error] of [
-      ["spend", `the question reached its spending limit of $0.50${narrower}`],
+      ["spend", `the question reached its spending limit${narrower}`],
       ["steps", `the question used its 20 steps${narrower}`],
       [
         "wall_time",
@@ -994,7 +994,7 @@ describe("mock questions", () => {
     });
     expect(parseAskResult(old.resultJson)).not.toHaveProperty("limit");
     expect(old.error).toBe(
-      "the question reached its limit of $0.50, 20 steps or 240 seconds before an answer; ask something narrower",
+      "the question reached its spending limit, or its limit of 20 steps or 240 seconds, before an answer; ask something narrower",
     );
   });
 

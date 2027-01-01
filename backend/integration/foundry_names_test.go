@@ -13,7 +13,7 @@ import (
 // name that met it, and how many entities a carried name linked (4.22.0).
 func TestFoundryDocumentNames(t *testing.T) {
 	id, reason := "dec-1", "two_rows"
-	out := FoundryDocument(&foundryv1.FoundryDocument{Id: "doc-1", Extraction: &foundryv1.FoundryDocumentExtraction{
+	out := (&Service{}).FoundryDocument(&foundryv1.FoundryDocument{Id: "doc-1", Extraction: &foundryv1.FoundryDocumentExtraction{
 		Status: "extracted", ResolvedCarried: 3,
 		Names: []*foundryv1.FoundryDocumentName{
 			{Decision: "resolve", Type: "Customer", NormName: "acme", DecisionId: &id, Outcome: "written"},
@@ -26,14 +26,14 @@ func TestFoundryDocumentNames(t *testing.T) {
 		{Decision: "alias", Type: "Customer", NormName: "helio", Outcome: "refused", Reason: "two_rows"},
 	}, out.Extraction.Names)
 	// None said, none listed.
-	assert.Nil(t, FoundryDocument(&foundryv1.FoundryDocument{Id: "doc-2", Extraction: &foundryv1.FoundryDocumentExtraction{Status: "extracted"}}).Extraction.Names)
+	assert.Nil(t, (&Service{}).FoundryDocument(&foundryv1.FoundryDocument{Id: "doc-2", Extraction: &foundryv1.FoundryDocumentExtraction{Status: "extracted"}}).Extraction.Names)
 }
 
 // A document's extraction says where its values went beside those written:
 // held back for a person, opening a conflict, left out for room, and the
 // entities it created. None of them, none said.
 func TestFoundryDocumentValueCounts(t *testing.T) {
-	out := FoundryDocument(&foundryv1.FoundryDocument{Id: "doc-1", Extraction: &foundryv1.FoundryDocumentExtraction{
+	out := (&Service{}).FoundryDocument(&foundryv1.FoundryDocument{Id: "doc-1", Extraction: &foundryv1.FoundryDocumentExtraction{
 		Status: "extracted", Attributes: 1, AttributeReviews: 2, PropConflicts: 1, Created: 3, AttributesOverEntries: 4,
 	}})
 	x := out.Extraction
@@ -50,7 +50,7 @@ func TestFoundryDocumentValueCounts(t *testing.T) {
 		assert.Equal(t, want, said[field], field)
 	}
 
-	raw, err = json.Marshal(FoundryDocument(&foundryv1.FoundryDocument{Id: "doc-2", Extraction: &foundryv1.FoundryDocumentExtraction{Status: "extracted"}}).Extraction)
+	raw, err = json.Marshal((&Service{}).FoundryDocument(&foundryv1.FoundryDocument{Id: "doc-2", Extraction: &foundryv1.FoundryDocumentExtraction{Status: "extracted"}}).Extraction)
 	assert.NoError(t, err)
 	said = nil
 	assert.NoError(t, json.Unmarshal(raw, &said))

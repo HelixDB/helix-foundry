@@ -121,7 +121,7 @@ func (s *Service) loadBudgetLeft(ctx context.Context, workspaceID string) error 
 		return status.Errorf(codes.Internal, "sum graph spend: %v", err)
 	}
 	if budget.CapMicros.Left(spent) <= 0 {
-		return status.Errorf(codes.FailedPrecondition, "the workspace has spent this month's $%.2f of loads", float64(budget.CapMicros)/1e6)
+		return status.Error(codes.FailedPrecondition, "the workspace has spent this month's budget for loads")
 	}
 	return nil
 }

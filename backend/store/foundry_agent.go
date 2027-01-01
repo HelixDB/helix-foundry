@@ -228,7 +228,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 				Detail: fmt.Sprintf("you have sent %d messages in the last hour; try again later", lastHour)}
 		case maxMicros > 0 && !limits.CapMicros.Allows(settled+maxMicros):
 			return model.FoundryAgentRefusal{Reason: model.FoundryAgentBudget,
-				Detail: fmt.Sprintf("the workspace has spent this month's $%.2f of Founder", float64(limits.CapMicros)/1e6)}
+				Detail: "the workspace has spent this month's budget for Founder"}
 		}
 		if t.LeavesHelper {
 			// The thread is locked and idle (busyFoundryAgentThread): no helper

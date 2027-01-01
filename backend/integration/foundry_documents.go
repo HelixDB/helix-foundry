@@ -52,7 +52,7 @@ func (s *Service) ListFoundryDocuments(
 		ContentTrust: contentTrustUntrusted, NextPage: response.GetNextPageToken(), Documents: make([]FoundryDocumentOutput, 0, len(response.GetDocuments())),
 	}
 	for _, doc := range response.GetDocuments() {
-		out.Documents = append(out.Documents, FoundryDocument(doc))
+		out.Documents = append(out.Documents, s.FoundryDocument(doc))
 	}
 	return out, len(out.Documents), nil
 }
@@ -86,7 +86,7 @@ func (s *Service) GetFoundryDocumentText(
 		return GetFoundryDocumentTextOutput{}, 0, FoundryError(err)
 	}
 	return GetFoundryDocumentTextOutput{
-		ContentTrust: contentTrustUntrusted, Document: FoundryDocument(doc.GetDocument()), Text: content.GetText(),
+		ContentTrust: contentTrustUntrusted, Document: s.FoundryDocument(doc.GetDocument()), Text: content.GetText(),
 	}, 1, nil
 }
 
@@ -175,7 +175,7 @@ func extractionErrorMessage(x *foundryv1.FoundryExtractionError, doc *foundryv1.
 	return why + " The next load tries again."
 }
 
-func FoundryDocument(doc *foundryv1.FoundryDocument) FoundryDocumentOutput {
+func (s *Service) FoundryDocument(doc *foundryv1.FoundryDocument) FoundryDocumentOutput {
 	out := FoundryDocumentOutput{
 		ID: doc.GetId(), Name: doc.GetName(), MediaType: doc.GetMediaType(), SizeBytes: doc.GetSizeBytes(), SHA256: doc.GetSha256(),
 		Status: doc.GetStatus(), SetID: doc.GetSetId(), CreatedAt: protoTimestamp(doc.GetCreatedAt()),
@@ -196,7 +196,7 @@ func FoundryDocument(doc *foundryv1.FoundryDocument) FoundryDocumentOutput {
 			Status: x.GetStatus(), DuplicateOf: x.GetDuplicateOf(), ErrorCode: x.GetError().GetCode(),
 			ErrorMessage: extractionErrorMessage(x.GetError(), doc), Retryable: x.GetError().GetRetryable(),
 			Sections: x.GetSections(), Entities: x.GetEntities(), Facts: x.GetFacts(), Values: x.GetAttributes(), Reviews: x.GetReviews(),
-			USDMicros: x.GetUsdMicros(), FinishedAt: protoTimestamp(x.GetFinishedAt()), Carried: x.GetResolvedCarried(),
+			USDMicros: s.cost(x.GetUsdMicros()), FinishedAt: protoTimestamp(x.GetFinishedAt()), Carried: x.GetResolvedCarried(),
 			ValuesHeldBack: x.GetAttributeReviews(), ValueConflicts: x.GetPropConflicts(), ValuesLeftOut: x.GetAttributesOverEntries(), EntitiesCreated: x.GetCreated(),
 		}
 		for _, n := range x.GetNames() {

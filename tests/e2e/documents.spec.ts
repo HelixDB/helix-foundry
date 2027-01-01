@@ -694,7 +694,9 @@ test("shows a live load on the overview and stops at the spending cap", async ({
     timeout: 20_000,
   });
   // The job's own words for the cap it reached.
-  await expect(page.getByText("The load spent its $20.00 cap.")).toBeVisible();
+  await expect(
+    page.getByText("The load reached its spending cap."),
+  ).toBeVisible();
 });
 
 test("shows a plain member the documents without uploads", async ({ page }) => {

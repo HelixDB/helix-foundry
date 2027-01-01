@@ -2682,12 +2682,12 @@ describe("questions and threads", () => {
       questionView(
         q({
           status: "failed",
-          error: "the workspace has spent this month's $30.00 of questions",
+          error: "the workspace has spent this month's budget for questions",
         }),
       ),
     ).toEqual({
       kind: "failed",
-      error: "The workspace has spent this month's $30.00 of questions.",
+      error: "The workspace has spent this month's budget for questions.",
     });
     expect(questionView(q({ status: "failed" }))).toEqual({
       kind: "failed",

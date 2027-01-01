@@ -767,7 +767,7 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 		a.outcome.Status = model.FoundryQuestionCannotAnswer
 	case engine.AskBudgetExhausted:
 		_, free := resolved.Settings.Models.Ask.Price.(ai.PriceFree)
-		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, budgetMessage(result.Limit, q.MaxUSDMicros, r.cfg.Foundry.Ask, free)
+		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, budgetMessage(result.Limit, r.cfg.Foundry.Ask, free)
 	default:
 		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, failureMessage(ctx, resolved, result.Failure)
 		a.mismatch = result.Failure == engine.AskLoadMismatch
@@ -776,16 +776,15 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 }
 
 // budgetMessage words, for the user, the cap that ended a budget_exhausted
-// question: its spend (maxUSDMicros, the question's own), its steps or its
-// wall time (cfg's, as the request sent them), or the model's context
-// window. A result that names none (AskLimitUnnamed) lists every cap. Wall
-// time may be the model's or the database's latency rather than the
-// question's size, so it says so.
-func budgetMessage(limit engine.AskLimit, maxUSDMicros int64, cfg config.AskConfig, free bool) string {
+// question: its spend (never the amount), its steps or its wall time (cfg's,
+// as the request sent them), or the model's context window. A result that
+// names none (AskLimitUnnamed) lists every cap. Wall time may be the model's
+// or the database's latency rather than the question's size, so it says so.
+func budgetMessage(limit engine.AskLimit, cfg config.AskConfig, free bool) string {
 	const narrower = " before an answer; ask something narrower"
 	switch limit {
 	case engine.AskLimitSpend:
-		return fmt.Sprintf("the question reached its spending limit of $%.2f", float64(maxUSDMicros)/1e6) + narrower
+		return "the question reached its spending limit" + narrower
 	case engine.AskLimitSteps:
 		return fmt.Sprintf("the question used its %d steps", cfg.MaxSteps) + narrower
 	case engine.AskLimitWallTime:
@@ -795,12 +794,11 @@ func budgetMessage(limit engine.AskLimit, maxUSDMicros int64, cfg config.AskConf
 		return "the question grew too long for the model's context window" + narrower
 	default:
 		// A result from before the engine named its cap: the caps that apply, a
-		// dollar cap only on a priced model.
+		// spending limit only on a priced model.
 		if free {
 			return fmt.Sprintf("the question reached its limit of %d steps or %d seconds, or the model's context window,", cfg.MaxSteps, cfg.MaxWallSecs) + narrower
 		}
-		return fmt.Sprintf("the question reached its limit of $%.2f, %d steps or %d seconds",
-			float64(maxUSDMicros)/1e6, cfg.MaxSteps, cfg.MaxWallSecs) + narrower
+		return fmt.Sprintf("the question reached its spending limit, or its limit of %d steps or %d seconds,", cfg.MaxSteps, cfg.MaxWallSecs) + narrower
 	}
 }
 

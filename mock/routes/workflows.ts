@@ -221,8 +221,7 @@ function settle(r: StoredRun) {
   if (knobs.assessOutcome === "skip") {
     Object.assign(a, {
       status: "skipped",
-      error:
-        "this workspace's $20.00 of run assessments for the month is spent",
+      error: "this workspace has spent this month's budget for run assessments",
       finishedAt,
     });
     return;

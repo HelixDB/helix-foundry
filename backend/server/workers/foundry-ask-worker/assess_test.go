@@ -282,7 +282,7 @@ func TestAssessorSkipsPastTheMonthsBudget(t *testing.T) {
 	newAssessor(t, store, agent).tick(context.Background())
 	require.Len(t, store.outcomes, 1)
 	assert.Equal(t, model.FoundryWorkflowAssessmentSkipped, store.outcomes[0].Status)
-	assert.Contains(t, store.outcomes[0].Error, "$20.00")
+	assert.Equal(t, "this workspace has spent this month's budget for run assessments", store.outcomes[0].Error)
 	assert.Empty(t, agent.request.RequestID, "the agent isn't called")
 }
 

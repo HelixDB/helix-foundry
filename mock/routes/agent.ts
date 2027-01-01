@@ -1077,7 +1077,7 @@ function loadOutput(ontologyId: string, loadId: string) {
         origin: l.origin,
         created_at: l.createdAt,
         ...(l.finishedAt && { finished_at: l.finishedAt }),
-        usd_micros: 0,
+        ...(LOCAL_TOKEN && { usd_micros: 0 }),
       }
     : null;
 }
@@ -2952,7 +2952,8 @@ const QUESTION_LIVE = ["queued", "running"];
 /**
  * A question as helix_foundry_ask and helix_foundry_get_question give it
  * (integration.FoundryQuestionOutput): its result's queries without their
- * outputs, as lists give it, and the scope it was sent. It has no
+ * outputs, as lists give it, and the scope it was sent. What it cost is an
+ * install's to say (Service.ShowsCosts). It has no
  * earlier_attempts_usd_micros, which the backend leaves out when no earlier
  * attempt was charged: the mock never tries a question twice.
  */
@@ -2974,11 +2975,14 @@ function questionOutput(q: FoundryQuestion) {
     status,
     done: !QUESTION_LIVE.includes(status),
     ...(q.resultJson && {
-      result: JSON.parse(listed(q.resultJson)) as unknown,
+      result: {
+        ...(JSON.parse(listed(q.resultJson)) as object),
+        ...(!LOCAL_TOKEN && { usage: undefined }),
+      },
     }),
     ...(q.error && { error: q.error }),
     attempts: q.attempts ?? 0,
-    usd_micros: Number(q.usdMicros || 0),
+    ...(LOCAL_TOKEN && { usd_micros: Number(q.usdMicros || 0) }),
     created_at: q.createdAt || "",
     ...(q.finishedAt && { finished_at: q.finishedAt }),
   };
@@ -4919,7 +4923,7 @@ function output(a: StoredAction, body: any) {
         id: r.id,
         workflow_id: r.automationId,
         status: r.status,
-        usd_micros: 0,
+        ...(LOCAL_TOKEN && { usd_micros: 0 }),
         created_at: r.createdAt,
       };
     }

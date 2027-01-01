@@ -1613,7 +1613,8 @@ func (b *questionsBackend) ListFoundryQuestions(context.Context, *foundryv1.List
 // list_questions' budget leaves the month's money out and says unmetered, carrying the counts
 // and the steps and time a question may take, and a question charged nothing says 0 in its
 // usd_micros, which stays in the contract. A metered budget says its money as before. The tools that ask, list
-// and cancel name no dollar amount and qualify every charge by a priced model.
+// and cancel name no dollar amount and qualify every charge by a priced model. All of it on a
+// host that shows costs.
 func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 	limits := func(unmetered bool) *foundryv1.FoundryQuestionBudget {
 		return &foundryv1.FoundryQuestionBudget{
@@ -1626,7 +1627,7 @@ func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 		{Id: "question-1", Status: "failed", Attempts: 2, Error: "the question stopped before an answer; Helix will retry (gave up after 2 attempts)"},
 		{Id: "question-2", Status: "queued", Error: "waiting: 2 of the workspace's questions are running, the most at once"},
 	}}
-	listed := called(t, &Service{Foundry: free}, toolFoundryListQuestions, args)
+	listed := called(t, &Service{Foundry: free, ShowsCosts: true}, toolFoundryListQuestions, args)
 	assert.Equal(t, map[string]any{
 		"unmetered": true, "max_steps": 20.0, "max_wall_secs": 299.0, "concurrent_limit": 2.0, "hourly_limit": 30.0,
 	}, listed["budget"])
@@ -1636,21 +1637,21 @@ func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 	}
 	assert.Equal(t, "waiting: 2 of the workspace's questions are running, the most at once", listed["questions"].([]any)[1].(map[string]any)["error"])
 
-	priced := called(t, &Service{Foundry: &questionsBackend{budget: limits(false)}}, toolFoundryListQuestions, args)
+	priced := called(t, &Service{Foundry: &questionsBackend{budget: limits(false)}, ShowsCosts: true}, toolFoundryListQuestions, args)
 	assert.Equal(t, map[string]any{
 		"monthly_usd_micros": 30_000_000.0, "spent_usd_micros": 1_250_000.0, "reserved_usd_micros": 500_000.0, "question_usd_micros": 500_000.0,
 		"max_steps": 20.0, "max_wall_secs": 299.0, "concurrent_limit": 2.0, "hourly_limit": 30.0,
 	}, priced["budget"], "a priced model's budget says its money, and a month spent nothing says 0")
 	nothingYet := limits(false)
 	nothingYet.SpentUsdMicros, nothingYet.ReservedUsdMicros = 0, 0
-	fresh := called(t, &Service{Foundry: &questionsBackend{budget: nothingYet}}, toolFoundryListQuestions, args)["budget"].(map[string]any)
+	fresh := called(t, &Service{Foundry: &questionsBackend{budget: nothingYet}, ShowsCosts: true}, toolFoundryListQuestions, args)["budget"].(map[string]any)
 	assert.Equal(t, 0.0, fresh["spent_usd_micros"], "a priced month that spent nothing says so")
 
 	// An install has no monthly budget and no hourly limit: neither is said, as 0 would read as
 	// none allowed.
 	install := &foundryv1.FoundryQuestionBudget{QuestionUsdMicros: 2_000_000, MaxSteps: 40, MaxWallSecs: 299, ConcurrentLimit: 4, Unmetered: true}
 	assert.Equal(t, map[string]any{"unmetered": true, "max_steps": 40.0, "max_wall_secs": 299.0, "concurrent_limit": 4.0},
-		called(t, &Service{Foundry: &questionsBackend{budget: install}}, toolFoundryListQuestions, args)["budget"])
+		called(t, &Service{Foundry: &questionsBackend{budget: install}, ShowsCosts: true}, toolFoundryListQuestions, args)["budget"])
 
 	// A grantee only the workspace's month binds is told its own spend, and no month: 0 would read
 	// as none allowed.
@@ -1659,10 +1660,10 @@ func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 	assert.Equal(t, map[string]any{
 		"spent_usd_micros": 1_250_000.0, "reserved_usd_micros": 500_000.0, "question_usd_micros": 500_000.0,
 		"max_steps": 20.0, "max_wall_secs": 299.0, "concurrent_limit": 2.0, "hourly_limit": 30.0,
-	}, called(t, &Service{Foundry: &questionsBackend{budget: granted}}, toolFoundryListQuestions, args)["budget"])
+	}, called(t, &Service{Foundry: &questionsBackend{budget: granted}, ShowsCosts: true}, toolFoundryListQuestions, args)["budget"])
 
 	// The output schema says which fields go when unmetered, and the descriptions carry no dollars.
-	tools, err := connect(t, &Service{}, everyTool()).ListTools(context.Background(), nil)
+	tools, err := connect(t, &Service{ShowsCosts: true}, everyTool()).ListTools(context.Background(), nil)
 	require.NoError(t, err)
 	seen := 0
 	for _, tool := range tools.Tools {
@@ -1723,8 +1724,7 @@ func TestQuestionSaysWhatEarlierAttemptsWereCharged(t *testing.T) {
 		"a result that isn't an object": {
 			&foundryv1.FoundryQuestion{Status: "answered", Attempts: 2, UsdMicros: 1_218_903, ResultJson: `"opaque"`}, 0},
 	} {
-		out := FoundryQuestion(tc.question)
-		assert.Equal(t, tc.want, out.EarlierAttemptsUSDMicros, name)
+		out := (&Service{ShowsCosts: true}).FoundryQuestion(tc.question)
 		var fields map[string]any
 		require.NoError(t, json.Unmarshal([]byte(mustJSON(t, out)), &fields), name)
 		if tc.want == 0 {
@@ -1741,7 +1741,7 @@ func TestQuestionSaysWhatEarlierAttemptsWereCharged(t *testing.T) {
 		{Id: "question-1", Status: "answered", Attempts: 2, UsdMicros: 1_218_903, ResultJson: result("answered", `,"usage":{"usd":0.218903}`)},
 		{Id: "question-2", Status: "answered", Attempts: 1, UsdMicros: 218_903, ResultJson: result("answered", `,"usage":{"usd":0.218903}`)},
 	}}
-	listed := called(t, &Service{Foundry: backend}, toolFoundryListQuestions, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1"})
+	listed := called(t, &Service{Foundry: backend, ShowsCosts: true}, toolFoundryListQuestions, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1"})
 	questions := listed["questions"].([]any)
 	require.Len(t, questions, 2)
 	first, second := questions[0].(map[string]any), questions[1].(map[string]any)
@@ -1750,7 +1750,7 @@ func TestQuestionSaysWhatEarlierAttemptsWereCharged(t *testing.T) {
 	assert.NotContains(t, second, "earlier_attempts_usd_micros")
 
 	// The tools say the rule: what is counted, what is charged, and what the new field is.
-	tools, err := connect(t, &Service{}, everyTool()).ListTools(context.Background(), nil)
+	tools, err := connect(t, &Service{ShowsCosts: true}, everyTool()).ListTools(context.Background(), nil)
 	require.NoError(t, err)
 	seen := 0
 	for _, tool := range tools.Tools {

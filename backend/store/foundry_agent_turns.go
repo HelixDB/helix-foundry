@@ -211,7 +211,7 @@ FROM foundry_agent_turns WHERE workspace_id=? AND id<>? AND (status='running' OR
 			switch {
 			case !l.CapMicros.Allows(settled + own):
 				return tx.endFoundryAgentTurn(ctx, t, model.FoundryAgentTurnFailed,
-					fmt.Sprintf("the workspace has spent this month's $%.2f of %s", float64(l.CapMicros)/1e6, pool))
+					"the workspace has spent this month's budget for "+pool)
 			case running >= l.Running || !l.CapMicros.Allows(settled+reserved+own):
 				_, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_turns
 SET status='queued', lease_owner=NULL, lease_until=NULL, usd_micros=?, reserved_micros=0,
