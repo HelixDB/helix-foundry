@@ -402,7 +402,7 @@ describe("holdCopy", () => {
       }),
     )!;
     expect(copy.text).toBe(
-      "Reached the $2.00 ceiling. A run may pass it by up to one step.",
+      "It has used more AI than this plan was expected to. Continue to draft the rest.",
     );
     expect(copy.actions).toEqual([
       {
@@ -417,10 +417,10 @@ describe("holdCopy", () => {
     ).toEqual([
       { kind: "raise", minUsdMicros: 1, suggestedUsdMicros: 3_000_000 },
     ]);
-    // Nothing known at all still suggests something above nothing.
+    // Once plans include AI the WFE says no amount, and raises it itself.
     expect(holdCopy(holding("ceiling", { steps: undefined }))!).toMatchObject({
-      text: "Reached the $0 ceiling. A run may pass it by up to one step.",
-      actions: [{ kind: "raise", minUsdMicros: 1, suggestedUsdMicros: 1 }],
+      text: "It has used more AI than this plan was expected to. Continue to draft the rest.",
+      actions: [{ kind: "continue" }],
     });
   });
 
@@ -497,6 +497,25 @@ describe("holdCopy", () => {
     });
   });
 
+  // The run goes on by itself once there is more, so there is nothing to
+  // press.
+  it("says the workspace has used its AI, and offers nothing", () => {
+    expect(
+      holdCopy(
+        holding("allowance", {
+          holdEntry: 1,
+          holdDetail: "It resets on 1 March.",
+        }),
+      ),
+    ).toMatchObject({
+      kind: "allowance",
+      text: "It resets on 1 March.",
+      actions: [],
+    });
+    expect(holdCopy(holding("allowance", { holdEntry: 1 }))?.text).toBe(
+      "This workspace has used its AI for this period.",
+    );
+  });
   it("says a paused plan is paused, and offers Continue", () => {
     expect(holdCopy(holding("paused", { holdEntry: 1 }))).toMatchObject({
       kind: "paused",
@@ -511,7 +530,7 @@ describe("holdCopy", () => {
       ["apply", "continue", "raise", "retry", "review", "skip"].sort(),
     );
     expect(HOLD_ACTION_WORDS.apply).toBe("Add and redraft");
-    expect(HOLD_ACTION_WORDS.raise).toBe("Raise and continue");
+    expect(HOLD_ACTION_WORDS.raise).toBe("Continue");
   });
 });
 
@@ -546,7 +565,7 @@ describe("estimateLine", () => {
     expect(estimateLine(null)).toBeNull();
   });
 
-  it("says the cost, the time, the size and where the rates came from", () => {
+  it("says the time, the size and where the rates came from", () => {
     expect(
       estimateLine({
         usdMicros: "3750000",
@@ -556,7 +575,7 @@ describe("estimateLine", () => {
         measured: false,
       }),
     ).toBe(
-      "About $3.75 and 11 minutes for 2 subgraphs of 15 sources, at default rates until this workspace has 3 drafts to measure.",
+      "About 11 minutes for 2 subgraphs of 15 sources, at default rates until this workspace has 3 drafts to measure.",
     );
     expect(
       estimateLine({
@@ -567,10 +586,10 @@ describe("estimateLine", () => {
         measured: true,
       }),
     ).toBe(
-      "About $0.25 and under a minute for 1 subgraph of 1 source, at this workspace’s rates from its last 12 subgraph drafts.",
+      "Takes under a minute for 1 subgraph of 1 source, at this workspace’s rates from its last 12 subgraph drafts.",
     );
     expect(estimateLine({ usdMicros: "0", secs: "7200", measured: true })).toBe(
-      "About $0 and 2 hours for 0 subgraphs of 0 sources, at this workspace’s rates from its last 0 subgraph drafts.",
+      "About 2 hours for 0 subgraphs of 0 sources, at this workspace’s rates from its last 0 subgraph drafts.",
     );
     // Whole drafts' rates, their spend scaled, until 3 subgraph drafts.
     expect(
@@ -582,15 +601,15 @@ describe("estimateLine", () => {
         measured: false,
       }),
     ).toBe(
-      "About $0.95 and 2 minutes for 1 subgraph of 2 sources, at this workspace’s rates from its last 3 drafts, with spend scaled up for drafting one subgraph at a time until 3 subgraph drafts measure it.",
+      "About 2 minutes for 1 subgraph of 2 sources, at this workspace’s rates from its last 3 drafts.",
     );
     expect(
       estimateLine({ usdMicros: "250000", samples: 2, measured: false }),
     ).toBe(
-      "About $0.25 and under a minute for 0 subgraphs of 0 sources, at default rates until this workspace has 3 drafts to measure.",
+      "Takes under a minute for 0 subgraphs of 0 sources, at default rates until this workspace has 3 drafts to measure.",
     );
     expect(estimateLine({})).toBe(
-      "About $0 and under a minute for 0 subgraphs of 0 sources, at default rates until this workspace has 3 drafts to measure.",
+      "Takes under a minute for 0 subgraphs of 0 sources, at default rates until this workspace has 3 drafts to measure.",
     );
   });
 });

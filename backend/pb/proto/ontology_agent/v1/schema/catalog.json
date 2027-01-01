@@ -1,7 +1,7 @@
 {
   "models": [
     {
-      "as_of": "2026-10-06",
+      "as_of": "2027-01-01",
       "cache_points": false,
       "cache_read": 200,
       "cache_write_1h": 8000,
@@ -16,7 +16,7 @@
       "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
     },
     {
-      "as_of": "2026-10-06",
+      "as_of": "2027-01-01",
       "cache_points": false,
       "cache_read": 500,
       "cache_write_1h": 10000,
@@ -31,7 +31,7 @@
       "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
     },
     {
-      "as_of": "2026-10-06",
+      "as_of": "2027-01-01",
       "cache_points": false,
       "cache_read": 500,
       "cache_write_1h": 10000,
@@ -46,9 +46,9 @@
       "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
     },
     {
-      "as_of": "2026-10-06",
+      "as_of": "2027-01-01",
       "cache_points": false,
-      "cache_read": 200,
+      "cache_read": 100,
       "cache_write_1h": 4000,
       "cache_write_5m": 2500,
       "context": 1000000,
@@ -61,7 +61,7 @@
       "source_url": "https://platform.claude.com/docs/en/about-claude/pricing"
     },
     {
-      "as_of": "2026-10-06",
+      "as_of": "2027-01-01",
       "cache_points": false,
       "cache_read": 10,
       "cache_write_1h": 200,

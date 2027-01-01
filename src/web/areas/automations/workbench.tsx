@@ -60,7 +60,7 @@ import {
   type Target,
   type ToolStep,
 } from "./run-view";
-import { StepOutcome } from "./runs";
+import { RunNotice, StepOutcome } from "./runs";
 import { Wires } from "./wires";
 
 // The Workbench: a Founder step of a run open in the inspector, as cards
@@ -287,6 +287,7 @@ export function Workbench({
               })}
           </ol>
         )}
+        {step && state === "waiting" && <RunNotice run={run} />}
         <StepOutcome node={node} step={step} run={run} />
       </section>
       {targets.length > 0 && (

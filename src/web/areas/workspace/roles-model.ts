@@ -79,7 +79,7 @@ export const AREAS: readonly {
   {
     key: "usage",
     label: "Usage & Observability",
-    covers: "Use cases, spend and activity",
+    covers: "Use cases, AI usage and activity",
     proto: "FOUNDRY_AREA_USAGE",
   },
   {

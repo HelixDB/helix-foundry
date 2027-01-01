@@ -26,8 +26,10 @@ import (
 	"github.com/helixdb/helix-foundry/backend/server/api"
 	"github.com/helixdb/helix-foundry/backend/server/endpoint"
 	"github.com/helixdb/helix-foundry/backend/store"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai/detect"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // front is the install's front end: one gRPC server with the directory and
@@ -149,7 +151,8 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 			_ = f.Stop(ctx)
 			return nil, err
 		}
-		titles := &foundryagent.Titler{DB: st, AI: resolver, Models: llm.NewFor, Catalog: catalog, Monthly: fcfg.Foundry.Agent.MonthlyMicros(), Now: time.Now}
+		titles := &foundryagent.Titler{DB: st, AI: resolver, Models: llm.NewFor, Catalog: catalog, Meter: allowance.NewMeter(fcfg.Billing, st, resolver.Plans),
+			Monthly: func(now time.Time) model.Cap { return fcfg.FoundryAt(now).Agent.MonthlyMicros() }, Now: time.Now}
 		turns = &foundryagent.Hosts{DB: st, Sessions: sessions, Keys: keys, Databases: dbs, Cfg: fcfg.Foundry.Agent, Now: time.Now, Titles: titles}
 		f.turns = turns
 	}

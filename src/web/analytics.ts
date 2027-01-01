@@ -27,6 +27,7 @@ import type {
   QuestionStatus,
 } from "../shared/wfe";
 import { PAUSED_QUERIES } from "../shared/wfe";
+import type { AskedWork } from "./areas/workspace/usage";
 import { cannotAnswerKind } from "../shared/foundry-ask";
 import { LOCAL } from "../shared/deployment";
 import type { WizardStepId } from "./areas/ontology/model";
@@ -689,8 +690,12 @@ export type AnalyticsEvents = {
   connector_requested: undefined;
 
   // Where the app stood in the way: a Pro-only feature (its gate's label,
-  // which names the feature, never data), or a page that crashed.
+  // which names the feature, never data), AI work refused because the
+  // workspace has used what its plan includes (the kind of work asked for,
+  // never how much), the banner that says so, or a page that crashed.
   pro_gate_shown: { feature: string };
+  ai_allowance_refused: { work: AskedWork };
+  ai_allowance_banner_shown: undefined;
 
   // Settings › Security's audit log (areas/workspace/audit.tsx): an export downloaded,
   // by its format. Never its filters.

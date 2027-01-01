@@ -2473,7 +2473,7 @@ describe("questions and threads", () => {
     // step, so it never says the whole cap was spent.
     expect(budgetStop("spend", budget)).toEqual({
       headline: "Stopped at its spending limit",
-      text: "What was left of the $0.75 a question may spend couldn’t pay for another step before it could answer. Ask something narrower.",
+      text: "What was left of what a question may spend couldn’t pay for another step before it could answer. Ask something narrower.",
     });
     expect(budgetStop("steps", budget)).toEqual({
       headline: "Stopped at its step limit",
@@ -2491,7 +2491,7 @@ describe("questions and threads", () => {
     });
     expect(budgetStop(undefined, budget)).toEqual({
       headline: "Stopped at its limit",
-      text: "It used what a question may ($0.75, 12 steps or 3 minutes) before it could answer. Ask something narrower.",
+      text: "It used what a question may (12 steps or 3 minutes) before it could answer. Ask something narrower.",
     });
     // Without a budget no cap's value is known, so none is said: which cap
     // it was still is.
@@ -2504,12 +2504,8 @@ describe("questions and threads", () => {
       headline: "Stopped at its time limit",
       text: "It stopped before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
     });
-    // An install's: no month binds it, but a question's own cap may stop it.
     // A wall time that isn't whole minutes is said in seconds, one step or
     // minute in the singular.
-    expect(budgetStop("spend", { ...budget, unmetered: true }).text).toContain(
-      "the $0.75 a question may spend",
-    );
     expect(budgetStop("wall_time", { maxWallSecs: 90 }).text).toContain(
       "the 90 seconds a question may take",
     );
@@ -2686,12 +2682,12 @@ describe("questions and threads", () => {
       questionView(
         q({
           status: "failed",
-          error: "the workspace has spent this month's $30.00 of questions",
+          error: "the workspace has spent this month's budget for questions",
         }),
       ),
     ).toEqual({
       kind: "failed",
-      error: "The workspace has spent this month's $30.00 of questions.",
+      error: "The workspace has spent this month's budget for questions.",
     });
     expect(questionView(q({ status: "failed" }))).toEqual({
       kind: "failed",

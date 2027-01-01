@@ -223,7 +223,7 @@ func (r *Resolver) Draft(ctx context.Context, workspaceID string, providers []st
 		return engine.Draft{}, Failure(ctx, ResolveFailure(err), err)
 	}
 	return engine.Draft{
-		Models: resolved.Turn(), Key: resolved.Key,
+		Models: resolved.Turn(), Key: resolved.Key, Payer: resolved.Source.Payer(),
 		Rates: r.Deployment.Catalog.Rates(resolved.Settings.Provider.Kind(), resolved.Settings.Models.Draft),
 		Failure: func(ctx context.Context, f engine.ModelFailure) error {
 			return Failure(ctx, DraftFailure(resolved, f), fmt.Errorf("the draft's model failed: %s", f))

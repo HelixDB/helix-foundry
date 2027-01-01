@@ -311,7 +311,7 @@ describe("eventSourcePrompt", () => {
     ],
     [
       "a few hundred a month",
-      "- Extraction suits a few hundred pieces a month, not a steady stream. The graph keeps the newest 500, and each costs about 1 cent for each ontology that reads it, up to $5 a month for the source; past that, new pieces wait for next month.",
+      "- Extraction suits a few hundred pieces a month, not a steady stream. The graph keeps the newest 500, and reading each one, for each ontology that reads it, uses the AI of the workspace’s plan.",
     ],
   ])("says which mode fits: %s", (_, line) => {
     expect(text).toContain(line);
@@ -321,7 +321,7 @@ describe("eventSourcePrompt", () => {
     expect(text.indexOf("## Which mode fits")).toBeGreaterThan(
       text.indexOf("## On errors"),
     );
-    expect(text.endsWith("next month.\n")).toBe(true);
+    expect(text.endsWith("workspace’s plan.\n")).toBe(true);
   });
 
   it("says what to do when the MCP refuses the token", () => {

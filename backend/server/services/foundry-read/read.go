@@ -18,6 +18,7 @@ import (
 	agentv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 const (
@@ -66,7 +67,9 @@ type reader struct {
 	cfg   *config.Config
 	agent agent
 	// ai resolves the model and key each title runs on.
-	ai    resolver
+	ai resolver
+	// meter records what each title spends.
+	meter *allowance.Meter
 	proxy *graphproxy.ReadProxy
 	limit *workspaceLimit
 	// slotWait is readSlotWait.

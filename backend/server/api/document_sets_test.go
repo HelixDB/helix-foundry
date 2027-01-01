@@ -666,6 +666,22 @@ func TestFoundryDocumentSetAllowances(t *testing.T) {
 			}
 		})
 	}
+	// Once the workspace's AI is used up, a set that holds documents is paused
+	// whatever it or the month spent, and one that holds none takes its first.
+	for documents, paused := range map[int]bool{0: false, 3: true} {
+		t.Run(fmt.Sprintf("says whether a set of %d is paused once the workspace's AI is used up", documents), func(t *testing.T) {
+			s, store := serve(t, pieces("set-replies", "ev-1"))
+			for i := range documents {
+				store.documents = append(store.documents, &foundrymodel.FoundryDocument{ID: fmt.Sprint("piece-", i), WorkspaceID: "ws-1", SetID: "set-replies",
+					Status: foundrymodel.FoundryDocumentUploaded})
+			}
+			store.spend = nil
+			s.deps.Allowance = usedMeter()
+			if c := list(t, s)[1].GetConnector(); c.GetPaused() != paused {
+				t.Fatalf("connector = %v, want paused %v", c, paused)
+			}
+		})
+	}
 	t.Run("fails when the spend can't be read", func(t *testing.T) {
 		s, store := serve(t, pieces("set-replies", "ev-1"))
 		store.err = errors.New("connection reset")

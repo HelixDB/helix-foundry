@@ -304,7 +304,8 @@ func ontologyGenerationTurns(workspaces Workspaces, lane model.OntologyGeneratio
 // worker was killed, or the store refused what it ended with), so the claim
 // says so as the row's error (model.OntologyGenerationLapsed): an attempt
 // always leaves a word. One taken from the queue has no error while it runs
-// (claimLease).
+// (claimLease). The lost attempt is charged what it had spent
+// (chargeOntologyGeneration).
 func (s *mysqlDB) ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration, lane model.OntologyGenerationLane, maxRunning int) (
 	*model.OntologyGeneration, error) {
 	return ontologyGenerationTurns(s.workspaces, lane).claim(ctx, s, workerID, lease, maxRunning, func(tx *sql.Tx, gen *model.OntologyGeneration, now, leaseUntil time.Time) error {
@@ -313,6 +314,9 @@ func (s *mysqlDB) ClaimOntologyGeneration(ctx context.Context, workerID string, 
 			if _, err := tx.ExecContext(ctx, `UPDATE foundry_ontology_generations SET error=? WHERE id=?`,
 				model.OntologyGenerationLapsed, gen.ID); err != nil {
 				return fmt.Errorf("record the lapsed ontology generation attempt: %w", err)
+			}
+			if err := (&mysqlDB{db: tx, workspaces: s.workspaces}).chargeOntologyGeneration(ctx, gen.ID); err != nil {
+				return err
 			}
 			lapsed := model.OntologyGenerationLapsed
 			gen.Error = &lapsed
@@ -324,6 +328,18 @@ func (s *mysqlDB) ClaimOntologyGeneration(ctx context.Context, workerID string, 
 		}
 		return nil
 	})
+}
+
+// chargeOntologyGeneration ends the attempt at generation id that its worker
+// will not, and charges the generation what the attempt had spent by its last
+// report: no less than every attempt's together. The caller holds its row.
+func (s *mysqlDB) chargeOntologyGeneration(ctx context.Context, id string) error {
+	spent, err := s.closeFoundryAISpendOf(ctx, id)
+	if err != nil {
+		return fmt.Errorf("charge ontology generation %s: %w", id, err)
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE foundry_ontology_generations SET spent_usd_micros=GREATEST(spent_usd_micros, ?) WHERE id=?`, spent, id)
+	return err
 }
 
 // RenewOntologyGenerationLease extends the lease; ErrNotFound means workerID lost it.
@@ -758,15 +774,21 @@ WHERE id=? AND ontology_id=? AND status='needs_input' AND draft_rev=?`, string(e
 // CancelOntologyGeneration ends a live generation (queued, running or
 // waiting for answers) as cancelled, storing no draft and dropping its
 // session state, so its ontology may generate again. A worker running it
-// loses its lease at its next renewal and stores nothing. Its error goes:
+// loses its lease at its next renewal and stores nothing, and the generation
+// is charged what that attempt had spent. Its error goes:
 // while it was live that said why its last attempt ended and that Helix
 // would run it again, which a cancelled one never is. ErrNotFound means
 // it is not live: it ended, or there is no such generation of the ontology.
 func (s *mysqlDB) CancelOntologyGeneration(ctx context.Context, ontologyID, id string) error {
-	return execOrNotFound(ctx, s.db, `UPDATE foundry_ontology_generations
+	return s.withTx(ctx, func(tx *mysqlDB) error {
+		if err := execOrNotFound(ctx, tx.db, `UPDATE foundry_ontology_generations
 SET status='cancelled', error=NULL, active_key=NULL, turn_state=NULL, progress=JSON_REMOVE(progress, '$.resume'), lease_owner=NULL, lease_until=NULL,
     finished_at=NOW(6)
-WHERE id=? AND ontology_id=? AND active_key=1`, id, ontologyID)
+WHERE id=? AND ontology_id=? AND active_key=1`, id, ontologyID); err != nil {
+			return err
+		}
+		return tx.chargeOntologyGeneration(ctx, id)
+	})
 }
 
 // ListOntologyGenerationsAskedBefore returns at most limit generations that

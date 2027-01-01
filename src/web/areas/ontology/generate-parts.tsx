@@ -54,7 +54,7 @@ import {
 import { EventSourceTextField } from "../data/event-source-page";
 import { EventSourceSend, useEventSends } from "../data/event-source-send";
 import {
-  EVENT_SET_DEFAULTS,
+  EVENT_SET_DOCUMENTS,
   KINDS,
   connectorBadge,
   eventSourceLine,
@@ -67,7 +67,6 @@ import {
   piecesSet,
   setFolders,
   setHolding,
-  setSpend,
 } from "../data/model";
 import { needsSignIn } from "../data/sign-ins";
 import { useDataUpload } from "../data/upload";
@@ -816,7 +815,7 @@ export function EventSourcePicker({
 // One API source: its choice, where its pieces are (eventSourceLine), how
 // it is read (`mode`, a Segmented choice saying what each costs and keeps)
 // and, read by extraction, its text field, chosen in place by owners and
-// admins, with its pieces as documents and this month's spend; and its send
+// admins, with its pieces as documents; and its send
 // panel behind Send pieces. While it waits for pieces it polls its sends
 // (useEventSends) and the connectors.
 function EventSourceRow({
@@ -844,17 +843,11 @@ function EventSourceRow({
     [choosing, setChoosing] = useState(false);
   const readiness = eventSourceReadiness(c, mode, sets),
     own = piecesSet(sets, c.id),
-    spend = setSpend(own?.connector),
+    paused = !!own?.connector?.paused,
     { textField } = eventsConfig(c),
     label = connectorLabel(c.kind),
     name = c.name || label;
-  // The set's own numbers, else foundry.events' defaults.
-  const kept = own?.connector?.maxDocuments || EVENT_SET_DEFAULTS.maxDocuments,
-    usd =
-      Number(
-        own?.connector?.maxMonthSystemUsdMicros ||
-          EVENT_SET_DEFAULTS.maxMonthUsdMicros,
-      ) / 1e6;
+  const kept = own?.connector?.maxDocuments || EVENT_SET_DOCUMENTS;
   return (
     <li className={cx("on-connector", readiness !== "ready" && "is-off")}>
       <div className="on-connector-row">
@@ -906,7 +899,7 @@ function EventSourceRow({
         <p className="on-muted">
           {mode === STRUCTURED
             ? "Fields map to types and properties. Every record is kept, and arrives when the ontology refreshes."
-            : `Foundry’s agent reads each record’s text as it arrives. The graph keeps the newest ${formatNumber(kept)}. About 1 cent a record for each ontology that reads it, up to ${Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`} a month for this source; past that, new records wait for next month.`}
+            : `Foundry’s agent reads each record’s text as it arrives, which uses your plan’s AI. The graph keeps the newest ${formatNumber(kept)}.`}
         </p>
         {mode === EXTRACTION &&
           (readiness === "text-field" ? (
@@ -935,11 +928,8 @@ function EventSourceRow({
               {[
                 own?.documents
                   ? `${setHolding(own)} records as documents`
-                  : spend?.level !== "paused" &&
-                    "its records become documents at its next sync",
-                spend?.level === "paused"
-                  ? `${spend.text}: new records wait until ${spend.until}`
-                  : spend?.level === "warn" && spend.text,
+                  : !paused && "its records become documents at its next sync",
+                paused && "paused: its AI is used up, so new records wait",
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -959,8 +949,7 @@ function EventSourceRow({
  * (setSourcesText): the sets people made, then each connection's own (a
  * Granola connection's Notes), grouped under it with how many documents
  * each holds, all text, and one choice for all of them. Reading a
- * connection's set into an ontology draws on the month's budget like any
- * set, but it may hold a thousand documents. An API source's own set is
+ * connection's set into an ontology uses the workspace's AI like any set, but it may hold a thousand documents. An API source's own set is
  * never listed (pickerSets): EventSourcePicker reads it, as the source by
  * extraction, which takes one of the MAX_GENERATION_SETS, so at most
  * setRoom(chosenEvents) can be chosen here. `chosen` is null until the sets
@@ -1194,7 +1183,7 @@ export function SetPicker({
                           kind && connectorLabel(kind),
                           SELF_HOSTED
                             ? "its syncs write these sets"
-                            : "its syncs write these sets; extraction draws on the month’s budget",
+                            : "its syncs write these sets; extracting them uses the workspace’s AI",
                         ]
                           .filter(Boolean)
                           .join(" · ")}

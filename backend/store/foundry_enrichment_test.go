@@ -1215,6 +1215,12 @@ func TestAdvanceFoundryEnrichmentPurge(t *testing.T) {
 	purgeLoad := func(tag string) *model.FoundryGraphJob {
 		return &model.FoundryGraphJob{ID: id26("FJ-" + tag)}
 	}
+	withdraws := func(t *testing.T, f foundryFixture, loadID string) bool {
+		t.Helper()
+		ok, err := f.db.FoundryLoadWithdraws(context.Background(), f.ontology.ID, loadID)
+		require.NoError(t, err)
+		return ok
+	}
 
 	// The purge's clean load waits for a live job, is queued once none is,
 	// is retried daily up to three times, and ends the purge once current.
@@ -1254,6 +1260,11 @@ func TestAdvanceFoundryEnrichmentPurge(t *testing.T) {
 		assert.Equal(t, id26("FJ-PU1-clean"), clean.ID)
 		assert.Equal(t, id26("FV-PU1-1"), clean.VersionID, "the current load's version again")
 		assert.Nil(t, clean.RequestedByUserID)
+		assert.True(t, withdraws(t, f, clean.LoadID))
+		assert.False(t, withdraws(t, f, dirty.LoadID), "the load it replaces")
+		other, err := f.db.FoundryLoadWithdraws(ctx, id26("FO-other"), clean.LoadID)
+		require.NoError(t, err)
+		assert.False(t, other, "another ontology's")
 
 		// The clean load applies nothing and becomes current.
 		job, err := f.db.ClaimFoundryGraphJob(ctx, "graph", time.Minute, 100)
@@ -1270,6 +1281,7 @@ func TestAdvanceFoundryEnrichmentPurge(t *testing.T) {
 		step, err = f.db.AdvanceFoundryEnrichmentPurge(ctx, f.ontology.ID, purgeLoad("PU1-again"), id26("FN-PU1"), 24*time.Hour, 3)
 		require.NoError(t, err)
 		assert.Equal(t, model.FoundryEnrichmentPurgeDone, step)
+		assert.False(t, withdraws(t, f, clean.LoadID), "a later extract of it takes nothing back")
 		assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, dirty.LoadID), "the load that applied purged profiles goes")
 		deleting := f.liveJob(t)
 		require.NotNil(t, deleting)

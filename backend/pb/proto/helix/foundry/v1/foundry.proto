@@ -1768,6 +1768,14 @@ message FoundryUsageResponse {
   FoundryUsage usage = 1;
   // The fixed limits every workspace here has.
   FoundryLimits limits = 2;
+  // Where the workspace stands with the AI its plan includes. Unset where
+  // there is nothing to say: on an install, before the day allowances decide
+  // (billing.autumn.foundry.allowance_from), and for a workspace whose plan
+  // ended before it had any. Unset too while ai_unread.
+  FoundryAIAllowance ai = 3;
+  // The workspace's plan can't be read now, so neither can ai, and nothing
+  // is stopped by it meanwhile.
+  bool ai_unread = 4;
 }
 
 // ListFoundryAuditEventsRequest filters a workspace's audit log; every

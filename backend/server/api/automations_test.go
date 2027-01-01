@@ -20,6 +20,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
@@ -300,12 +301,17 @@ const weeklyAutomation = `{"v":1,"nodes":[` +
 	`{"id":"mail","kind":"notify","config":{"message":"This week"},"position":{"x":600,"y":0}}],` +
 	`"edges":[{"from":"start","to":"sync"},{"from":"sync","to":"ask"},{"from":"ask","to":"mail"}]}`
 
+// GetActiveFoundryAIConfig is none: workspaces run on Helix's key.
+func (s *automationStore) GetActiveFoundryAIConfig(context.Context, string) (*foundrymodel.FoundryAIConfig, error) {
+	return nil, foundrystore.ErrNotFound
+}
+
 func automationService(t *testing.T) (*Service, *automationStore) {
 	t.Helper()
 	cfg := config.Defaults()
 	cfg.Foundry.Automations.Enabled = true
 	store := newAutomationStore()
-	return &Service{deps: &runtimeDeps{Cfg: &cfg, DB: store,
+	return &Service{deps: &runtimeDeps{Cfg: &cfg, DB: store, AI: hostedAI(t), Allowance: (&allowancetest.Ledger{}).Meter(),
 		People: dashboardPeople{"user-ada": ports.RoleMember, "user-admin": ports.RoleAdmin, "user-alan": ports.RoleMember}}}, store
 }
 
@@ -555,6 +561,47 @@ func TestUpdatePauseResumeDeleteAutomation(t *testing.T) {
 	require.NoError(t, err)
 	_, err = s.GetFoundryAutomation(site("user-ada"), &foundryv1.GetFoundryAutomationRequest{WorkspaceId: "ws-1", Id: a.GetId()})
 	require.Equal(t, codes.NotFound, status.Code(err))
+}
+
+// A run waiting for the workspace's AI says so to everyone who reads it, as
+// the workspace's banner does; what else went wrong is its owner's and the
+// managers' to read.
+func TestAWaitingRunSaysWhyToEveryone(t *testing.T) {
+	a := &foundrymodel.FoundryAutomation{OwnerUserID: "user-ada"}
+	used := "This workspace has used its AI for this period, so questions, Founder, loads, drafts and agents have stopped. It resets on 14 January."
+	for name, c := range map[string]struct {
+		status foundrymodel.FoundryAutomationRunStatus
+		error  string
+		member string
+	}{
+		"waits for AI":     {foundrymodel.FoundryAutomationRunQueued, used, used},
+		"a retry":          {foundrymodel.FoundryAutomationRunQueued, "the store was busy", ""},
+		"ended on it once": {foundrymodel.FoundryAutomationRunFailed, used, ""},
+	} {
+		run := &foundrymodel.FoundryAutomationRun{Status: c.status, Error: &c.error}
+		require.Equal(t, c.member, automationRunToProto(run, a, automationCaller{userID: "user-alan"}, nil).GetError(), name)
+		require.Equal(t, c.error, automationRunToProto(run, a, automationCaller{userID: "user-ada"}, nil).GetError(), name)
+	}
+}
+
+// Run now of an agent with an Assistant step is refused once the workspace
+// has used its AI, with nothing queued: the run would only wait. One that
+// only syncs runs.
+func TestRunNowNeedsAIForAnAssistantStep(t *testing.T) {
+	s, store := automationService(t)
+	ledger := &allowancetest.Ledger{}
+	ledger.Use(allowancetest.Allowance)
+	s.deps.Allowance = ledger.Meter()
+	asks := createAutomation(t, s, site("user-ada"), weeklyAutomation)
+	_, err := s.RunFoundryAutomation(site("user-ada"), &foundryv1.RunFoundryAutomationRequest{WorkspaceId: "ws-1", Id: asks.GetId(), ClientToken: "click-1"})
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Equal(t, "FOUNDRY_AI_ALLOWANCE_USED", reasonOf(err))
+	require.Nil(t, store.nowRun)
+
+	syncs := createAutomation(t, s, site("user-ada"), `{"v":1,"nodes":[{"id":"start","kind":"trigger","config":{"kind":"manual"},"position":{"x":0,"y":0}},`+
+		`{"id":"sync","kind":"action","config":{"operation":"sync_connector","connector_id":"con-1"},"position":{"x":200,"y":0}}],"edges":[{"from":"start","to":"sync"}]}`)
+	_, err = s.RunFoundryAutomation(site("user-ada"), &foundryv1.RunFoundryAutomationRequest{WorkspaceId: "ws-1", Id: syncs.GetId(), ClientToken: "click-2"})
+	require.NoError(t, err)
 }
 
 func TestRunAutomationNowAndItsRuns(t *testing.T) {

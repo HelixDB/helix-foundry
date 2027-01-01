@@ -30,7 +30,7 @@ import type {
   GraphJob,
   OntologyVersion,
 } from "../../../shared/wfe";
-import { LOCAL } from "../../../shared/deployment";
+import { LOCAL, SHOWS_COST } from "../../../shared/deployment";
 import { ApiError, QUERIES_PAUSED, errorText, sentence } from "../../api";
 import {
   Button,
@@ -82,6 +82,12 @@ import { startingOf } from "../explore/reads";
 import { DatabasePaused } from "../explore/starting";
 import { useTenantReads } from "../explore/tenant-reads";
 import { SettingsLinked } from "../workspace/ai-gate";
+import {
+  AllowanceRefusal,
+  AllowanceStopped,
+  isAllowanceUsed,
+} from "../workspace/allowance";
+import { stoppedByAllowance } from "../workspace/usage";
 import { usePlanEnded } from "../workspace/plan-ended";
 import {
   enrichmentLoadText,
@@ -91,7 +97,7 @@ import { AskStart } from "./ask-start";
 import { versionFormat } from "./format";
 import {
   DOCUMENT_BYTES,
-  LOAD_LIMITS,
+  MAX_UPLOADED_DOCUMENTS,
   continueText,
   budgetStopText,
   enrichmentOutcome,
@@ -298,7 +304,7 @@ export function LoadButton({
   );
   const [open, setOpen] = useState(opened),
     [pending, setPending] = useState(false),
-    [error, setError] = useState(""),
+    [error, setError] = useState<unknown>(null),
     // One per dialog: a retry after an unclear answer is the same load.
     [token, setToken] = useState(() => (opened ? crypto.randomUUID() : "")),
     // Written beside the current load, which keeps serving until a person
@@ -324,7 +330,7 @@ export function LoadButton({
     if (!reload) return;
     setToken(crypto.randomUUID());
     setSent(false);
-    setError("");
+    setError(null);
     setMode("reload");
     setTicked(reload.subgraph);
     setOpenings((n) => n + 1);
@@ -391,12 +397,12 @@ export function LoadButton({
     setMode(m === "reload" ? "reload" : "load");
     setToken(crypto.randomUUID());
     setSent(false);
-    setError("");
+    setError(null);
   };
   const startReload = async () => {
     if (!current) return;
     setPending(true);
-    setError("");
+    setError(null);
     // A move makes another version the load's: who reads it through grants
     // may read less, or a subgraph grant more, as a load of it would.
     if (
@@ -422,14 +428,14 @@ export function LoadButton({
           : `Reloading ${plan.selected.length === 1 ? plan.selected[0] : plural(plan.selected.length, "subgraph")}`,
       );
     } catch (e) {
-      setError(errorText(e));
+      setError(e);
     } finally {
       setPending(false);
     }
   };
   const start = async () => {
     setPending(true);
-    setError("");
+    setError(null);
     if (
       !(await access.check(
         { loadVersion: { ontologyId: o, versionId: version.id } },
@@ -448,11 +454,12 @@ export function LoadButton({
       setOpen(false);
       navigate(paths.load(o, load.id));
     } catch (e) {
-      setError(errorText(e));
+      setError(e);
     } finally {
       setPending(false);
     }
   };
+  const refused = isAllowanceUsed(error) && <AllowanceRefusal error={error} />;
   return (
     <>
       {live ? (
@@ -472,7 +479,7 @@ export function LoadButton({
           onClick={() => {
             setToken(crypto.randomUUID());
             setSent(false);
-            setError("");
+            setError(null);
             setMode("load");
             setTicked(undefined);
             setOpenings((n) => n + 1);
@@ -548,11 +555,12 @@ export function LoadButton({
                 it ends.
               </p>
             )}
-            {error && (
-              <p role="alert" className="hf-form-error">
-                <Ticked text={error} />
-              </p>
-            )}
+            {refused ||
+              (!!error && (
+                <p role="alert" className="hf-form-error">
+                  <Ticked text={errorText(error)} />
+                </p>
+              ))}
           </div>
         </Dialog>
       )}
@@ -627,11 +635,9 @@ export function LoadButton({
               </span>
             </li>
             <li>
-              <strong>Spending</strong>
+              <strong>{SHOWS_COST ? "Spending" : "AI"}</strong>
               <span>
-                {LOAD_LIMITS ? (
-                  `Reading documents costs at most $${LOAD_LIMITS.jobUsd} for this load and $${LOAD_LIMITS.monthUsd} a month for the workspace.`
-                ) : (
+                {SHOWS_COST ? (
                   <>
                     Reading documents runs on your install’s AI model. Foundry
                     sets no monthly limit; one load stops at the cap in your
@@ -642,18 +648,19 @@ export function LoadButton({
                         (<code>FOUNDRY_LOAD_MAX_USD</code>)
                       </>
                     )}
-                    .
+                    . A load that reaches the cap stops, and the documents it
+                    didn’t reach wait for the next one.
                   </>
-                )}{" "}
-                A load that reaches the cap stops, and the documents it didn’t
-                reach wait for the next one.
+                ) : (
+                  "Reading documents uses your plan’s AI. A load that reaches what one may use stops, and the documents it didn’t reach wait for the next one."
+                )}
               </span>
             </li>
             <li>
               <strong>Limits</strong>
               <span>
-                {LOAD_LIMITS
-                  ? `Up to ${formatNumber(LOAD_LIMITS.documents)} uploaded documents`
+                {MAX_UPLOADED_DOCUMENTS
+                  ? `Up to ${formatNumber(MAX_UPLOADED_DOCUMENTS)} uploaded documents`
                   : "Any number of uploaded documents"}
                 {kept
                   ? ` and the newest ${formatNumber(kept)} of each connection’s set, of ${formatBytes(DOCUMENT_BYTES)} each.`
@@ -704,11 +711,12 @@ export function LoadButton({
               the file is put back.
             </p>
           )}
-          {error && (
-            <p role="alert" className="hf-form-error">
-              {error}
-            </p>
-          )}
+          {refused ||
+            (!!error && (
+              <p role="alert" className="hf-form-error">
+                {errorText(error)}
+              </p>
+            ))}
         </Dialog>
       )}
       {access.dialog}
@@ -1255,7 +1263,13 @@ function jobsText(
               : isLiveJob(shown)
                 ? `${kindLabel(shown)}: ${phaseLabel(shown).toLowerCase()}${p.documentsTotal ? ` ${p.documentsDone || 0}/${p.documentsTotal}` : ""}`
                 : `${kindLabel(shown)}: ${jobBadge(shown).label.toLowerCase()}`;
-  return `${step} · ${plural(total.count, "job")} · ${formatUsd(total.usdMicros)}`;
+  return [
+    step,
+    plural(total.count, "job"),
+    SHOWS_COST && formatUsd(total.usdMicros),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** Kept, or on its way out: what retention says of a load. */
@@ -2199,7 +2213,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
             {l.current && <StatusBadge status="healthy" label="Current" />}
             <RelativeTime value={j.createdAt || ""} prefix="Requested " />
             {jobDuration(j, now) && <span>Took {jobDuration(j, now)}</span>}
-            <span>{formatUsd(j.usdMicros)} spent</span>
+            {SHOWS_COST && <span>{formatUsd(j.usdMicros)} spent</span>}
           </>
         }
         actions={
@@ -2434,8 +2448,14 @@ export function LoadPage({ loadId }: { loadId: string }) {
           <Callout
             icon={CircleGauge}
             tone="muted"
-            title="It stopped at the spending cap"
-            text={budgetStopText(j)}
+            title="It stopped before reading every document"
+            text={
+              stoppedByAllowance(j.error) ? (
+                <AllowanceStopped text={budgetStopText(j)} resumes />
+              ) : (
+                budgetStopText(j)
+              )
+            }
             action={<ContinueButton load={l} />}
           />
         )}
@@ -2584,10 +2604,14 @@ export function LoadPage({ loadId }: { loadId: string }) {
                     },
                   ]
                 : []),
-              {
-                label: "Spent reading documents",
-                value: formatUsd(j.usdMicros),
-              },
+              ...(SHOWS_COST
+                ? [
+                    {
+                      label: "Spent reading documents",
+                      value: formatUsd(j.usdMicros),
+                    },
+                  ]
+                : []),
               ...(l.enrichment
                 ? [
                     {
@@ -2651,14 +2675,18 @@ export function LoadPage({ loadId }: { loadId: string }) {
                 sortValue: (x) => x.progress?.documentsDone || 0,
                 render: (x) => x.progress?.documentsDone || 0,
               },
-              {
-                key: "usdMicros",
-                label: "Cost",
-                width: 90,
-                type: "number",
-                sortValue: (x) => Number(x.usdMicros || 0),
-                render: (x) => formatUsd(x.usdMicros),
-              },
+              ...(SHOWS_COST
+                ? [
+                    {
+                      key: "usdMicros",
+                      label: "Cost",
+                      width: 90,
+                      type: "number" as const,
+                      sortValue: (x: GraphJob) => Number(x.usdMicros || 0),
+                      render: (x: GraphJob) => formatUsd(x.usdMicros),
+                    },
+                  ]
+                : []),
               {
                 key: "error",
                 label: "Result",

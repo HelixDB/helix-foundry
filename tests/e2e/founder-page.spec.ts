@@ -442,22 +442,6 @@ test("asks about an entity from its page, in a new chat that names it", async ({
   ).toBeVisible({ timeout: 20_000 });
 });
 
-test("says why the Analyst refused a question, in Founder's words", async ({
-  page,
-}) => {
-  await fast();
-  await mock.configure({ askSpentUsdMicros: 29_600_000 });
-  await signIn(page);
-  await uploadAndLoadContract(page);
-  await page.goto("/ask/ont_acme_contracts");
-  await send(page, "Which customers signed it?");
-  await expect(
-    logOf(page).getByText(
-      "This workspace has used the month's budget for questions of the data: that limit is on questions, not on me. It starts again next month.",
-    ),
-  ).toBeVisible({ timeout: 20_000 });
-});
-
 /** Founder's threads the list answers with, for layout. */
 async function listThreads(page: Page, threads: FoundryAgentThread[]) {
   await page.route(

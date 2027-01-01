@@ -348,12 +348,9 @@ type FoundryAgentTurn struct {
 	NextAttemptAt  time.Time
 	MaxUSDMicros   int64
 	ReservedMicros int64
-	// Spend is what the month was charged for the turn, LostMicros included.
+	// Spend is what its ended attempts spent, which its cap bounds and the
+	// month is charged.
 	Spend FoundryGraphJobSpend
-	// LostMicros is what Spend holds of reservations whose attempt died
-	// unsettled: charged to the month, but no part of the turn's own spend,
-	// which its cap bounds.
-	LostMicros int64
 	// Steps is how many model calls its attempts made.
 	Steps      int
 	LastSeq    int

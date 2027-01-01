@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,37 +25,116 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
-// send is one Extract of documents into the job's load, spending at most
-// maxUSD, under requestID, its result kept in the job's report as call. It
-// runs on the models and key the workspace's AI setting resolves to just
-// before the call, of one of providers, the ones the agent calls.
-// Each artifact the agent sends is saved before its document commits, and
-// each document's end is recorded as it comes, with what became of each
-// release decision sent with it. Exhausted means the run
-// ended budget_exhausted, what it did not finish waiting; a done run must
-// have ended every document it was sent. Any other end is the attempt's
-// failure, and a request past the agent's message limit, or with more
-// decisions than an Extract takes, fails for good before it is sent
-// (failure.TooLarge).
+// send extracts documents into the job's load, spending at most maxUSD, under
+// requestID, its result kept in the job's report as call. It is one Extract,
+// as a document one cuts short pays for its finished calls again in the next.
+// Only one granted less than maxUSD, as the workspace had less of its AI free,
+// is followed by another when it runs out: of the documents it didn't end,
+// numbered after it, in case there is more by then.
+//
+// Exhausted means the run ended with maxUSD spent, what it did not finish
+// waiting. Any other end is the attempt's failure: one short of documents for
+// the workspace's AI (used up, or what was left of it ended none) is a
+// failure.Allowance.
 func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def engine.Definition, binding graphproxy.Binding,
 	target engine.HelixTarget, ontologyVersion model.LoadLabel, requestID, call string, documents []engine.ExtractDocument, remove []string,
 	maxUSD float64, providers []string, a *attempt) (exhausted bool, err error) {
+	left, id, name := int64(math.Round(maxUSD*1e6)), requestID, call
+	for n := 2; ; n++ {
+		ran, err := r.sendOnce(ctx, job, def, binding, target, ontologyVersion, id, name, documents, remove, left, providers, a)
+		if err != nil || !ran.exhausted {
+			return false, err
+		}
+		if len(ran.rest) == 0 || ran.granted == left || ran.spent >= left {
+			return true, nil
+		}
+		if len(ran.rest) == len(documents) {
+			return false, &failure{Budget: true, Allowance: true, Message: allowance.TooLittleWords}
+		}
+		left -= ran.spent
+		// They are sent again, and were counted.
+		a.progress.DocumentsTotal -= len(ran.rest)
+		waiting := map[string]bool{}
+		for _, d := range ran.rest {
+			waiting[d.DocID] = true
+		}
+		documents = ran.rest
+		remove = slices.DeleteFunc(slices.Clone(remove), func(doc string) bool { return !waiting[doc] })
+		id, name = fmt.Sprintf("%s:more%d", requestID, n), fmt.Sprintf("%s:more%d", call, n)
+	}
+}
+
+// extractEnd is how an Extract that ended well did.
+type extractEnd struct {
+	// exhausted means it ran out of what it was granted, in millionths of a
+	// dollar, and rest are the documents it didn't end.
+	exhausted bool
+	granted   int64
+	rest      []engine.ExtractDocument
+	// spent is what its model calls cost, those for a document it didn't end
+	// included.
+	spent int64
+}
+
+// sendOnce is one Extract of documents, which may spend left millionths of a
+// dollar, or as many of them as the workspace's AI has free. It runs on the
+// models and key the workspace's AI setting resolves to just before the call,
+// of one of providers, the ones the agent calls.
+//
+// What its calls cost is recorded as the agent says it (the ledger,
+// allowance.Meter), so an Extract cut short has recorded it too. With nothing
+// left to spend it opens nothing there. With the workspace's AI used up it
+// goes with nothing to spend, as what replays costs nothing, and ends the job
+// in the allowance's words if that wasn't all; while running work holds the
+// rest of it, the attempt is given back.
+// Each artifact the agent sends is saved before its document commits, and
+// each document's end is recorded as it comes, with what became of each
+// release decision sent with it. A done run must
+// have ended every document it was sent. A request past the agent's message limit, or with more
+// decisions than an Extract takes, fails for good before it is sent
+// (failure.TooLarge).
+func (r *runner) sendOnce(ctx context.Context, job *model.FoundryGraphJob, def engine.Definition, binding graphproxy.Binding,
+	target engine.HelixTarget, ontologyVersion model.LoadLabel, requestID, call string, documents []engine.ExtractDocument, remove []string,
+	left int64, providers []string, a *attempt) (ran extractEnd, err error) {
 	decisions, err := r.decisions(ctx, job, def.OntologyTOML, documents, a)
 	if err != nil {
-		return false, err
+		return ran, err
 	}
 	resolved, err := r.ai.ResolveServed(ctx, job.WorkspaceID, providers)
 	if err != nil {
 		c := ai.ResolveFailure(err).Logged(ctx, err)
-		return false, &failure{Message: c.Message, Permanent: c.Permanent, Err: err}
+		return ran, &failure{Message: c.Message, Permanent: c.Permanent, Err: err}
+	}
+	// spend is where the Extract records what it costs, nil with nothing to
+	// spend; usedUp is why, when the workspace's AI is used up.
+	var spend *allowance.Spend
+	var usedUp *failure
+	if left > 0 {
+		opened, err := r.meter.Open(ctx, allowance.Run{
+			WorkspaceID: job.WorkspaceID, SubjectID: job.ID, Work: model.AIWorkLoad, Payer: resolved.Source.Payer(), HoldMicros: left,
+			Partial: true, Always: a.withdraws,
+		})
+		if err != nil {
+			return ran, retry("could not read the workspace's AI allowance; Helix will retry", err)
+		}
+		switch opened := opened.(type) {
+		case allowance.Held:
+			return ran, &failure{Message: allowance.HeldWords, Busy: true}
+		case allowance.UsedUp:
+			usedUp = &failure{Budget: true, Allowance: true, Message: opened.Words(allowance.ReaderMember)}
+		case allowance.Admitted:
+			spend, ran.granted = opened.Spend, opened.GrantMicros
+			defer func() { spend.Close(ctx, ran.spent) }()
+		}
 	}
 	body, err := json.Marshal(engine.ExtractRequest{
 		RequestID: requestID, Database: binding.TenantID, Load: job.LoadID, OntologyTOML: def.OntologyTOML, OntologyVersion: ontologyVersion,
 		MappingsTOML: def.MappingsTOML, Helix: target, Documents: documents, Decisions: decisions,
 		Limits: engine.ExtractLimits{
-			MaxUSD: maxUSD, DocumentsInFlight: uint64(r.cfg.Foundry.Graph.DocumentsInFlight),
+			MaxUSD: float64(ran.granted) / 1e6, DocumentsInFlight: uint64(r.cfg.Foundry.Graph.DocumentsInFlight),
 			MaxTextBytes: uint64(r.cfg.Foundry.Documents.MaxBytes),
 		},
 		Models:     resolved.Extract(),
@@ -62,19 +142,20 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def engin
 		AskedApart: a.askedApart,
 	})
 	if err != nil {
-		return false, fmt.Errorf("encode extract request: %w", err)
+		return ran, fmt.Errorf("encode extract request: %w", err)
 	}
 	if len(body) > r.maxRequestBytes {
 		// gRPC would refuse it as a full agent, and every retry would too.
-		return false, &failure{Message: "this version reads more documents than one load can send", Permanent: true, TooLarge: true, Bytes: true,
+		return ran, &failure{Message: "this version reads more documents than one load can send", Permanent: true, TooLarge: true, Bytes: true,
 			Err: fmt.Errorf("the extract request is %d bytes; the agent takes %d", len(body), r.maxRequestBytes)}
 	}
 	// The job's total counts the documents of the Extracts it sends: one too
 	// large to send, which a resend splits, counts none.
 	a.progress.DocumentsTotal += len(documents)
 	if err := r.update(ctx, job, model.FoundryGraphJobDocuments, a); err != nil {
-		return false, err
+		return ran, err
 	}
+	// sent are the documents that haven't ended yet.
 	sent := map[string]bool{}
 	for _, d := range documents {
 		sent[d.DocID] = true
@@ -101,6 +182,14 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def engin
 	raw, err := r.agent.Extract(ctx, body, resolved.Key, func(e json.RawMessage) error {
 		streamed = true
 		switch name, _ := engine.EventName(e); name {
+		case "spent":
+			usage, err := engine.DecodeExtractSpentEvent(e)
+			if err != nil || spend == nil {
+				log.From(ctx).Error("graph job: what an Extract spent wasn't recorded", "job", job.ID, "event", string(e), "err", err)
+				return nil
+			}
+			ran.spent = usage.USDMicros
+			spend.Record(ctx, ran.spent)
 		case "artifact":
 			r.saveArtifact(ctx, job, e, sent, artifacts)
 		case "filled":
@@ -132,55 +221,64 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def engin
 		return nil
 	})
 	if err != nil {
-		return false, callFailure("extract the documents", err, streamed)
+		return ran, callFailure("extract the documents", err, streamed)
 	}
 	a.results[call] = raw
 	result, err := engine.DecodeExtractResult(raw)
 	if err != nil {
-		return false, permanent("the ontology agent returned a result Helix can't read", err)
+		return ran, permanent("the ontology agent returned a result Helix can't read", err)
 	}
 	switch result.Status {
 	case engine.ExtractDone:
 		// Done took out every document of remove, those the load didn't hold included.
 		for _, docID := range remove {
 			if err := r.recordRemoval(ctx, job, docID, removing); err != nil {
-				return false, err
+				return ran, err
 			}
 		}
 		// Done means every document ended; one that didn't would be sent, and merged, forever.
 		if ended := a.progress.DocumentsDone - done; ended < len(documents) {
-			return false, retry("the ontology agent left documents unfinished; Helix will retry",
+			return ran, retry("the ontology agent left documents unfinished; Helix will retry",
 				fmt.Errorf("%d of %d documents ended", ended, len(documents)))
 		}
-		return false, nil
+		return ran, nil
 	case engine.ExtractBudgetExhausted:
-		return true, nil
+		if usedUp != nil {
+			return ran, usedUp
+		}
+		ran.exhausted = true
+		for _, d := range documents {
+			if sent[d.DocID] {
+				ran.rest = append(ran.rest, d)
+			}
+		}
+		return ran, nil
 	case engine.ExtractLoadMismatch:
-		return false, r.mismatch(ctx, job, result.StoredVersion, "")
+		return ran, r.mismatch(ctx, job, result.StoredVersion, "")
 	case engine.ExtractLoadUnknown:
-		return false, permanent("the database does not hold this load, or it is being deleted; make another load current or start a new one", nil)
+		return ran, permanent("the database does not hold this load, or it is being deleted; make another load current or start a new one", nil)
 	case engine.ExtractIndexesPending:
-		return false, &failure{Uncounted: true, Message: "the database is still indexing its data; Helix will retry",
+		return ran, &failure{Uncounted: true, Message: "the database is still indexing its data; Helix will retry",
 			Err: fmt.Errorf("index on %s still building", result.Label)}
 	case engine.ExtractCancelled:
-		return false, retry("the load was stopped; Helix will retry", nil)
+		return ran, retry("the load was stopped; Helix will retry", nil)
 	case engine.ExtractOutcomeUnknown:
 		if err := conflictFailure(result.Error); err != nil {
-			return false, err
+			return ran, err
 		}
 		if err := hostFailure(result.Error); err != nil {
-			return false, err
+			return ran, err
 		}
-		return false, retry("a document's write may not have landed; Helix will retry once the database settles",
+		return ran, retry("a document's write may not have landed; Helix will retry once the database settles",
 			fmt.Errorf("document %s: %s", result.DocID, result.Error))
 	default:
 		if err := conflictFailure(result.Error); err != nil {
-			return false, err
+			return ran, err
 		}
 		if err := hostFailure(result.Error); err != nil {
-			return false, err
+			return ran, err
 		}
-		return false, retry("the database refused a write; Helix will retry", errors.New(result.Error))
+		return ran, retry("the database refused a write; Helix will retry", errors.New(result.Error))
 	}
 }
 
@@ -486,7 +584,7 @@ func (r *runner) saveArtifact(ctx context.Context, job *model.FoundryGraphJob, e
 	saved[artifact.DocID] = key
 }
 
-// recordDocument stores how a document ended, with what it spent, which
+// recordDocument stores how a document of sent, which it then leaves, ended, with what it spent, which
 // the attempt counts, and ends the read again a remap owed it
 // (attempt.remaps), whatever its outcome. A document whose model call failed keeps the code
 // model; when the failure is the workspace's own provider's that every
@@ -512,6 +610,7 @@ func (r *runner) recordDocument(ctx context.Context, job *model.FoundryGraphJob,
 		log.From(ctx).Warn("graph job: ignored a document it did not send", "job", job.ID, "document", event.DocID)
 		return nil
 	}
+	delete(sent, event.DocID)
 	if o := a.fills[event.DocID]; o != nil {
 		return r.recordFill(ctx, job, event, o, resolved, a)
 	}

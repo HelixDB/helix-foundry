@@ -846,6 +846,36 @@ type DocumentUsage struct {
 	} `json:"phases"`
 }
 
+// ExtractUsage is what an Extract has spent so far, both its models' calls and
+// every document's together.
+type ExtractUsage struct {
+	USDMicros    int64
+	InputTokens  int64
+	OutputTokens int64
+}
+
+// DecodeExtractSpentEvent reads a spent event, which follows each model call
+// an Extract makes (contract 4.52.0): each replaces the one before, and the
+// last is what an Extract cost whose result has no totals, or that ended with
+// none. One that doesn't say what was spent is refused.
+func DecodeExtractSpentEvent(data []byte) (ExtractUsage, error) {
+	var raw struct {
+		Usage *struct {
+			USDMicros    *int64 `json:"usd_micros"`
+			InputTokens  *int64 `json:"input_tokens"`
+			OutputTokens *int64 `json:"output_tokens"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return ExtractUsage{}, fmt.Errorf("read spent event: %w", err)
+	}
+	u := raw.Usage
+	if u == nil || u.USDMicros == nil || u.InputTokens == nil || u.OutputTokens == nil || *u.USDMicros < 0 || *u.InputTokens < 0 || *u.OutputTokens < 0 {
+		return ExtractUsage{}, errors.New("a spent event says no spend")
+	}
+	return ExtractUsage{USDMicros: *u.USDMicros, InputTokens: *u.InputTokens, OutputTokens: *u.OutputTokens}, nil
+}
+
 // PhaseUsage is a document's calls of one phase.
 type PhaseUsage struct {
 	Calls    uint64 `json:"calls"`

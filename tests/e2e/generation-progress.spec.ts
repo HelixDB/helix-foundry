@@ -14,7 +14,7 @@ import {
 
 // A draft's page (src/web/areas/ontology/generations.tsx) follows what its
 // agent says it is doing (progress.ts): its step, its stage in the feed,
-// and its steps, spend, time and tables read against their caps. One that
+// and its steps, time and tables read against their caps. One that
 // stopped early says why and what it hadn't checked, and offers owners and
 // admins to continue it from its draft, once, or to generate again.
 
@@ -36,7 +36,7 @@ test("follows the agent's progress, then continues a draft that stopped early", 
     has: page.getByRole("heading", { level: 3, name: "The agent" }),
   });
   await expect(agent).toContainText("of 200", { timeout: 15_000 });
-  await expect(agent).toContainText("of $10.00");
+  await expect(agent).not.toContainText("$");
   await expect(agent).toContainText("of 40 min");
   await expect(
     page.getByRole("progressbar", { name: /^Progress of/ }),
@@ -70,7 +70,7 @@ test("follows the agent's progress, then continues a draft that stopped early", 
   // Queued, it has no caps yet (the store knows none): its counts show
   // alone, never "of 0", until a worker reports them.
   await expect(agent).toContainText("Steps");
-  await expect(agent).not.toContainText(/of (0|\$0\.00)\b/);
+  await expect(agent).not.toContainText(/of 0\b/);
   await expect(agent).toContainText("of 200", { timeout: 15_000 });
   await expect(page.getByText("Succeeded", { exact: true })).toBeVisible({
     timeout: 20_000,

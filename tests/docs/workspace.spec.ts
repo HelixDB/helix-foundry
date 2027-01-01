@@ -80,16 +80,14 @@ test("workspace: sign in, choose a workspace, find your way", async ({
   await expect(page.getByRole("menuitemradio", { name: "Acme" })).toBeChecked();
   await shot(page, "start-here", "account-menu");
   await page.keyboard.press("Escape");
-  // This month's usage, in Settings: prod's caps, and what the load and the
-  // questions spent.
+  // How much of the plan's AI is used, in Settings.
+  await mock.configure({ aiUsedPermille: 620 });
   await page.goto("/settings/usage");
-  await expect(page.locator(".wk-usage-cap-value").first()).toContainText(
-    "of $50.00",
-  );
+  await expect(page.getByText("62% used", { exact: true })).toBeVisible();
   await shot(page, "workspace", "usage", page.locator(".wk-settings"));
-  // The monthly caps and the fixed limits beside them.
+  // The fixed limits beside it.
   await page.goto("/settings/limits");
-  await expect(page.locator(".wk-settings")).toContainText("$50.00");
+  await expect(page.locator(".wk-settings")).toContainText("2,000");
   await shot(page, "workspace", "limits", page.locator(".wk-settings"));
   await page.goto("/");
   await page.keyboard.press("ControlOrMeta+k");

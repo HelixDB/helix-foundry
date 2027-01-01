@@ -157,7 +157,7 @@ func newTask(t *testing.T, q *queue, b *bucket) *Task {
 	return &Task{
 		cfg: config.DocumentWorkerConfig{PollInterval: time.Millisecond, Lease: 30 * time.Millisecond, Timeout: time.Minute,
 			RetryBackoff: time.Minute, MaxPages: 150},
-		queue: q, store: b, tempDir: dir, deepTimeout: time.Minute, now: func() time.Time { return time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC) }, graph: config.GraphConfig{MaxJobUSD: 20, MonthlyUSD: 100},
+		queue: q, store: b, tempDir: dir, deepTimeout: time.Minute, now: func() time.Time { return time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC) }, graphBudget: config.GraphConfig{MaxJobUSD: 20, MonthlyUSD: 100}.MonthBudget,
 		readers: map[model.FoundryReadKind]read.Reader{
 			model.FoundryReadTable: &read.Tables{Store: b, TempDir: dir, Limits: read.DocumentLimits},
 			model.FoundryReadPDF:   &read.PDFs{Store: b, PDFium: pdfium, Limits: read.PDFLimits{MaxPages: 150, MaxTextBytes: 1 << 20}},

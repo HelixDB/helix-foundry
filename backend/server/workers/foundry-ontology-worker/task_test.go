@@ -25,6 +25,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // queue hands out its generations in order and records what each attempt
@@ -177,10 +178,13 @@ func newTask(q *queue, g generatorFunc) *Task {
 	cfg := config.OntologyConfig{Lease: 30 * time.Millisecond, Timeout: time.Minute, MaxAttempts: 3, AnswerDays: 7, MaxQuestionRounds: 3, Concurrency: 1}
 	return &Task{
 		cfg: cfg, lanes: lanes(cfg),
-		graph: config.GraphConfig{MonthlyUSD: 100, MaxJobUSD: 20},
+		graphBudget: config.GraphConfig{MonthlyUSD: 100, MaxJobUSD: 20}.MonthBudget, allowance: unlimited,
 		queue: q, generator: g, plans: noPlans{}, workerID: "worker-1", now: func() time.Time { return now },
 	}
 }
+
+// unlimited is a workspace nothing limits the AI of.
+func unlimited(context.Context, string) (*allowance.Status, error) { return nil, nil }
 
 func newQueue(gens ...*model.OntologyGeneration) *queue {
 	return &queue{pending: gens, outcomes: map[string]model.OntologyGenerationOutcome{}}

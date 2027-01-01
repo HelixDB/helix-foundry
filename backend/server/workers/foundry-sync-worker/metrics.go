@@ -33,6 +33,10 @@ var (
 		Name: "helix_foundry_rereads_queued_total",
 		Help: "Re-reads of current loads' documents the model left unread (a provider's quota or account, or a busy one) queued.",
 	})
+	allowanceWakes = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "helix_foundry_allowance_wakes_total",
+		Help: "Loads a workspace's AI allowance had stopped that went on by themselves once there was more.",
+	})
 	refreshesQueued = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "helix_foundry_refreshes_queued_total",
 		Help: "Refresh loads queued because a table an ontology's current load reads changed.",

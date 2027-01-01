@@ -496,3 +496,16 @@ type failingConfigs struct{}
 func (failingConfigs) GetActiveFoundryAIConfig(context.Context, string) (*model.FoundryAIConfig, error) {
 	return nil, errors.New("connection reset")
 }
+
+// Only work on Helix's key is paid for by Helix, its extra providers included,
+// which are the default's too.
+func TestPayer(t *testing.T) {
+	for source, want := range map[Source]model.AIPayer{
+		SourceHelix: model.AIPayerHelix, SourceWorkspace: model.AIPayerWorkspace,
+		SourceInstall: model.AIPayerInstall, SourceFound: model.AIPayerInstall,
+	} {
+		if got := source.Payer(); got != want {
+			t.Errorf("source %d is paid by %q, want %q", source, got, want)
+		}
+	}
+}

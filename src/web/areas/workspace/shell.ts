@@ -1,8 +1,10 @@
 import { lazy } from "react";
 import { Settings } from "lucide-react";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import type { AreaShell } from "../../shell/types";
 import { workspacePaths } from "./paths";
 import { SETTINGS_GROUPS } from "./settings-pages";
+import { saysAiUsed, usageQuery } from "./usage";
 
 // Workspace owns the Settings section: its panel beside the sidebar lists
 // Settings' pages in their groups (settings-pages.ts says which a build and
@@ -28,16 +30,27 @@ export const workspaceShell: AreaShell = {
       id: "settings",
       label: "Settings",
       icon: Settings,
-      load: async () =>
-        SETTINGS_GROUPS.flatMap((g) =>
-          g.pages.map((p) => ({
-            id: "settings:" + (p.tab ?? "general"),
-            title: p.label,
-            subtitle: `Settings › ${g.label}`,
-            description: p.terms,
-            href: workspacePaths.settings(p.tab),
-          })),
-        ),
+      load: async (workspaceId) => {
+        // No Usage while it has nothing to say (saysAiUsed).
+        const usage =
+          !SELF_HOSTED &&
+          saysAiUsed(
+            await usageQuery(workspaceId)
+              .queryFn()
+              .catch(() => undefined),
+          );
+        return SETTINGS_GROUPS.flatMap((g) =>
+          g.pages
+            .filter((p) => p.tab !== "usage" || usage)
+            .map((p) => ({
+              id: "settings:" + (p.tab ?? "general"),
+              title: p.label,
+              subtitle: `Settings › ${g.label}`,
+              description: p.terms,
+              href: workspacePaths.settings(p.tab),
+            })),
+        );
+      },
     },
   ],
 };

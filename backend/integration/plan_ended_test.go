@@ -34,6 +34,23 @@ func planEnded() error {
 	return st.Err()
 }
 
+// A refusal because the workspace has used its AI has a stable code of its
+// own, which tells an agent that nothing was done and the same call may pass
+// later; HTTP answers 412 with it.
+func TestAIAllowanceUsedKeepsItsCode(t *testing.T) {
+	const words = "This workspace has used its AI for this period."
+	st, err := status.New(codes.FailedPrecondition, words).WithDetails(&errdetails.ErrorInfo{Reason: "FOUNDRY_AI_ALLOWANCE_USED"})
+	require.NoError(t, err)
+	code, message, ok := ToolErrorDetails(FoundryError(st.Err()))
+	require.True(t, ok)
+	assert.Equal(t, AIAllowanceUsed, code)
+	assert.Equal(t, words, message)
+	w := httptest.NewRecorder()
+	WriteHTTPError(w, FoundryError(st.Err()), "request-1")
+	assert.Equal(t, http.StatusPreconditionFailed, w.Code)
+	assert.JSONEq(t, `{"error":{"code":"foundry_ai_allowance_used","message":"`+words+`","request_id":"request-1"}}`, w.Body.String())
+}
+
 // An agent refused because the workspace's plan ended reads one stable code,
 // the backend's sentence and the page where an owner adds a card, however it
 // is refused; a host with no site gives the sentence alone, and HTTP answers

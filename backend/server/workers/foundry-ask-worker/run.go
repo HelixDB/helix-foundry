@@ -26,6 +26,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // flushEvery is how often a running question's new events are stored.
@@ -77,7 +78,8 @@ type resolver interface {
 // failure is why an attempt did not end with the agent's result, worded for
 // the user. Permanent fails the question; anything else is retried, and an
 // Uncounted one (the agent too busy) gives its attempt back when the agent
-// hadn't begun (attempt.began): one that began is counted, as it is charged.
+// hadn't begun (attempt.began): one that began is counted, as it may have
+// spent.
 // An Internal one (the agent's own error, gRPC INTERNAL) is retried within
 // engine.InternalAttempts attempts.
 type failure struct {
@@ -104,13 +106,16 @@ func permanent(message string, err error) error {
 }
 
 // attempt is what one attempt leaves: its outcome when the agent sent a
-// result, and what it spent either way.
+// result, and what it spent either way, as its result or else the agent's
+// last spent event said.
 type attempt struct {
 	outcome model.FoundryQuestionOutcome
-	// began says the agent sent an event or a result: the attempt is charged
-	// (on a priced model, its cap until a result says what it spent), its
-	// events are stored, and it is counted however it ended. One that never
-	// began is charged nothing.
+	// spend is its row of the ledger, which each spent event is reported to;
+	// nil until it is admitted.
+	spend *allowance.Spend
+	// began says the agent sent an event or a result: the attempt's events
+	// are stored, and it is counted however it ended. One that never began
+	// spent nothing.
 	began bool
 	// mismatch means the agent's result said the graph holds the load under
 	// another version than the request named (AskLoadMismatch).
@@ -129,6 +134,8 @@ type runner struct {
 	agent  agent
 	// ai resolves, every attempt, the model and key the question runs on.
 	ai resolver
+	// meter admits each attempt as it is about to ask.
+	meter *allowance.Meter
 	// proxy is the pod's read-only proxy: each attempt registers its binding
 	// on it for the attempt's life.
 	proxy    *graphproxy.ReadProxy
@@ -145,7 +152,7 @@ type runner struct {
 //     the question. Resolve the workspace's AI setting: the model and key the
 //     question runs on, of a provider the agent calls. A model priced free
 //     (ai.PriceFree) spends nothing, so the attempt gives back the cap the
-//     claim reserved: a lease it loses, or a cancel, charges nothing.
+//     claim reserved.
 //  2. Read the load, which must still be ready or partial, its version's
 //     Definition, the generation's goal and tables, and the thread's history;
 //     take the question's focus as the entity it names, and where it reads
@@ -155,10 +162,12 @@ type runner struct {
 //     read-only proxy until run returns; with foundry.graph.load_rate_limit
 //     set, lift the database's limit for the question first, without waiting
 //     for the gateway's sync.
-//  4. Ask, the key in the call's metadata, storing the events every
-//     flushEvery as they come, and the rest once the call ends, before the
-//     question is settled. The started event names the model asked, which
-//     is logged.
+//  4. Once the workspace's AI allowance admits it, ask, the key in the
+//     call's metadata, storing the events every flushEvery as they come, and
+//     the rest once the call ends, before the question is settled. What it
+//     has spent is reported to the ledger as the agent says it, so an attempt
+//     that is cancelled or dies is charged that. The started event names the
+//     model asked, which is logged.
 //
 // Its error is a *failure, or another error to retry on.
 func (r *runner) run(ctx context.Context, q *model.FoundryQuestion, lost func()) (*attempt, error) {
@@ -183,7 +192,7 @@ func (r *runner) run(ctx context.Context, q *model.FoundryQuestion, lost func())
 			lost()
 			return a, retry("the question's lease was lost", err)
 		case err != nil:
-			// The settle releases it too; only a lease lost first would charge it.
+			// The settle releases it too.
 			log.From(ctx).Warn("foundry-ask-worker: release a free question's reservation failed", "question", q.ID, "err", err)
 		}
 	}
@@ -242,6 +251,28 @@ func (r *runner) run(ctx context.Context, q *model.FoundryQuestion, lost func())
 	if err != nil {
 		return a, permanent("the question could not be sent to the agent", err)
 	}
+	work := model.AIWorkQuestion
+	if q.Origin == model.FoundryQuestionOriginAutomation {
+		work = model.AIWorkAgentQuestion
+	}
+	opened, err := r.meter.Open(ctx, allowance.Run{WorkspaceID: q.WorkspaceID, SubjectID: q.ID, Work: work,
+		Payer: resolved.Source.Payer(), HoldMicros: q.MaxUSDMicros})
+	if err != nil {
+		return a, retry("could not read the workspace's AI allowance; Helix will retry", err)
+	}
+	switch opened := opened.(type) {
+	case allowance.UsedUp:
+		reader := allowance.ReaderMember
+		if held.grants != nil {
+			reader = allowance.ReaderRestricted
+		}
+		return a, permanent(opened.Words(reader), nil)
+	case allowance.Held:
+		return a, &failure{Message: allowance.HeldWords, Uncounted: true}
+	case allowance.Admitted:
+		a.spend = opened.Spend
+	}
+	defer func() { a.spend.Close(ctx, a.outcome.Spend.USDMicros) }()
 	if err := r.ask(ctx, q, body, resolved, lost, a); err != nil {
 		return a, err
 	}
@@ -394,7 +425,7 @@ func (r *runner) request(ctx context.Context, q *model.FoundryQuestion, held hel
 		OntologyTOML: def.OntologyTOML, MappingsTOML: def.MappingsTOML, DraftJSON: rawText(def.Draft, "{}"),
 		QuestionsJSON: rawText(def.Questions, "[]"), Catalog: []engine.CatalogEntry{}, Question: q.Question,
 		History: []engine.AskTurn{}, AskedAt: q.CreatedAt.UTC().Format(time.RFC3339),
-		// The cap is the question's own, reserved and charged by it: config may have moved since it was asked.
+		// The cap is the question's own, reserved by it: config may have moved since it was asked.
 		Limits: engine.AskLimits{
 			MaxUSD: float64(q.MaxUSDMicros) / 1e6, MaxSteps: uint32(cfg.MaxSteps), MaxWallSecs: uint64(cfg.MaxWallSecs),
 			MaxReads: uint32(cfg.MaxReads),
@@ -654,9 +685,19 @@ func (r *runner) catalog(ctx context.Context, workspaceID string, tables []model
 
 // ask calls the agent on resolved's key and records what it sends: the
 // events, stored every flushEvery and, once the call ends, the rest, before
-// the result settles the question; then the result as a's outcome, a failed
-// model call worded as resolved's provider's copy (ai.AskFailure).
+// the result settles the question; what it has spent, as the agent says it;
+// then the result as a's outcome, a failed model call worded as resolved's
+// provider's copy (ai.AskFailure). Its spend adds to what a's outcome holds of
+// a call before it.
 func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []byte, resolved ai.Resolved, lost func(), a *attempt) error {
+	before := a.outcome.Spend
+	spent := func(u engine.Usage) model.FoundryGraphJobSpend {
+		return model.FoundryGraphJobSpend{
+			USDMicros:    before.USDMicros + int64(math.Round(u.USD*1e6)),
+			InputTokens:  before.InputTokens + int64(u.Input+u.CacheRead+u.CacheWrite),
+			OutputTokens: before.OutputTokens + int64(u.Output),
+		}
+	}
 	events := &eventBuffer{}
 	flushing := make(chan struct{})
 	flushCtx, stopFlushing := context.WithCancel(ctx)
@@ -681,24 +722,22 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 		if err != nil {
 			return err
 		}
-		if started, ok := event.(engine.AskStartedEvent); ok {
+		a.began = true
+		switch event := event.(type) {
+		case engine.AskStartedEvent:
 			log.From(ctx).Info("foundry-ask-worker: asking", "question", q.ID, "attempt", q.Attempts,
-				"model", started.Model.Name, "provider", started.Model.Provider)
+				"model", event.Model.Name, "provider", event.Model.Provider)
+		case engine.AskSpentEvent:
+			// Helix's books, not a step of the question's.
+			a.outcome.Spend = spent(event.Usage)
+			a.spend.Record(ctx, a.outcome.Spend.USDMicros)
+			return nil
 		}
 		events.add(e)
 		return nil
 	})
 	stopFlushing()
 	<-flushing
-	// Until a result says what it spent, an attempt that started on a priced
-	// model is charged its cap; one on a model priced free spent nothing.
-	_, free := resolved.Settings.Models.Ask.Price.(ai.PriceFree)
-	if events.started() {
-		a.began = true
-		if !free {
-			a.outcome.Spend.USDMicros = q.MaxUSDMicros
-		}
-	}
 	flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancel()
 	if err := r.flush(flushCtx, q, events); errors.Is(err, foundrystore.ErrNotFound) {
@@ -719,21 +758,16 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 		// scope without trust and shows no route for one it can't read.
 		log.From(ctx).Warn("foundry-ask-worker: the agent's scope could not be read", "question", q.ID, "err", result.ScopeErr)
 	}
-	u := result.Usage
 	a.began = true
-	a.outcome = model.FoundryQuestionOutcome{
-		Result: raw,
-		Spend: model.FoundryGraphJobSpend{
-			USDMicros: int64(math.Round(u.USD * 1e6)), InputTokens: int64(u.Input + u.CacheRead + u.CacheWrite), OutputTokens: int64(u.Output),
-		},
-	}
+	a.outcome = model.FoundryQuestionOutcome{Result: raw, Spend: spent(result.Usage)}
 	switch result.Status {
 	case engine.AskAnswered:
 		a.outcome.Status = model.FoundryQuestionAnswered
 	case engine.AskCannotAnswer:
 		a.outcome.Status = model.FoundryQuestionCannotAnswer
 	case engine.AskBudgetExhausted:
-		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, budgetMessage(result.Limit, q.MaxUSDMicros, r.cfg.Foundry.Ask, free)
+		_, free := resolved.Settings.Models.Ask.Price.(ai.PriceFree)
+		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, budgetMessage(result.Limit, r.cfg.Foundry.Ask, free)
 	default:
 		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, failureMessage(ctx, resolved, result.Failure)
 		a.mismatch = result.Failure == engine.AskLoadMismatch
@@ -742,16 +776,15 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 }
 
 // budgetMessage words, for the user, the cap that ended a budget_exhausted
-// question: its spend (maxUSDMicros, the question's own), its steps or its
-// wall time (cfg's, as the request sent them), or the model's context
-// window. A result that names none (AskLimitUnnamed) lists every cap. Wall
-// time may be the model's or the database's latency rather than the
-// question's size, so it says so.
-func budgetMessage(limit engine.AskLimit, maxUSDMicros int64, cfg config.AskConfig, free bool) string {
+// question: its spend (never the amount), its steps or its wall time (cfg's,
+// as the request sent them), or the model's context window. A result that
+// names none (AskLimitUnnamed) lists every cap. Wall time may be the model's
+// or the database's latency rather than the question's size, so it says so.
+func budgetMessage(limit engine.AskLimit, cfg config.AskConfig, free bool) string {
 	const narrower = " before an answer; ask something narrower"
 	switch limit {
 	case engine.AskLimitSpend:
-		return fmt.Sprintf("the question reached its spending limit of $%.2f", float64(maxUSDMicros)/1e6) + narrower
+		return "the question reached its spending limit" + narrower
 	case engine.AskLimitSteps:
 		return fmt.Sprintf("the question used its %d steps", cfg.MaxSteps) + narrower
 	case engine.AskLimitWallTime:
@@ -761,12 +794,11 @@ func budgetMessage(limit engine.AskLimit, maxUSDMicros int64, cfg config.AskConf
 		return "the question grew too long for the model's context window" + narrower
 	default:
 		// A result from before the engine named its cap: the caps that apply, a
-		// dollar cap only on a priced model.
+		// spending limit only on a priced model.
 		if free {
 			return fmt.Sprintf("the question reached its limit of %d steps or %d seconds, or the model's context window,", cfg.MaxSteps, cfg.MaxWallSecs) + narrower
 		}
-		return fmt.Sprintf("the question reached its limit of $%.2f, %d steps or %d seconds",
-			float64(maxUSDMicros)/1e6, cfg.MaxSteps, cfg.MaxWallSecs) + narrower
+		return fmt.Sprintf("the question reached its spending limit, or its limit of %d steps or %d seconds,", cfg.MaxSteps, cfg.MaxWallSecs) + narrower
 	}
 }
 
@@ -823,16 +855,8 @@ func (r *runner) askMoved(ctx context.Context, q *model.FoundryQuestion, held he
 	if err != nil {
 		return permanent("the question could not be sent to the agent", err)
 	}
-	// Until the second result says what it spent, the question's cap covers
-	// both: the second is asked within what the first left of it.
 	a.outcome, a.mismatch = model.FoundryQuestionOutcome{Spend: first}, false
-	err = r.ask(ctx, q, body, resolved, lost, a)
-	if len(a.outcome.Result) > 0 {
-		a.outcome.Spend.USDMicros += first.USDMicros
-		a.outcome.Spend.InputTokens += first.InputTokens
-		a.outcome.Spend.OutputTokens += first.OutputTokens
-	}
-	return err
+	return r.ask(ctx, q, body, resolved, lost, a)
 }
 
 // failureMessage words, for the user, why a question failed: a model call's
@@ -878,20 +902,12 @@ func askFailure(ctx context.Context, err error) error {
 type eventBuffer struct {
 	mu      sync.Mutex
 	pending []json.RawMessage
-	any     bool
 }
 
 func (b *eventBuffer) add(e json.RawMessage) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.pending, b.any = append(b.pending, e), true
-}
-
-// started reports whether the agent sent any event.
-func (b *eventBuffer) started() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.any
+	b.pending = append(b.pending, e)
 }
 
 // take removes the pending events; giveBack returns ones that failed to

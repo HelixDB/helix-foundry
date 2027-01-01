@@ -25,6 +25,7 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
+import { SHOWS_COST } from "../../../shared/deployment";
 import type { FoundryDocument } from "../../../shared/wfe";
 import { ApiError, errorText } from "../../api";
 import { paths } from "../../paths";
@@ -1218,10 +1219,15 @@ export function DocumentPage({ documentId }: { documentId: string }) {
                         },
                       ]
                     : []),
-                  {
-                    label: "Cost to read",
-                    value: d.extraction && formatUsd(d.extraction.usdMicros),
-                  },
+                  ...(SHOWS_COST
+                    ? [
+                        {
+                          label: "Cost to read",
+                          value:
+                            d.extraction && formatUsd(d.extraction.usdMicros),
+                        },
+                      ]
+                    : []),
                   { label: "Model", value: run?.model, mono: true },
                   { label: "Checked by", value: run?.verifier, mono: true },
                   {

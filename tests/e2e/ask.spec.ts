@@ -634,7 +634,7 @@ test("says which cap stopped a question, and every cap when its result names non
   const old = await ask(page, "Which contracts renew next quarter?");
   await expect(
     old.getByText(
-      "It used what a question may ($0.50, 20 steps or 4 minutes) before it could answer. Ask something narrower.",
+      "It used what a question may (20 steps or 4 minutes, or the model’s context window) before it could answer. Ask something narrower.",
     ),
   ).toBeVisible({ timeout: 10_000 });
   await expect(

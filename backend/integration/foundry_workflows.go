@@ -117,15 +117,15 @@ type FoundryWorkflowRunOutput struct {
 
 // FoundryWorkflowAssessmentOutput is a run's assessment by the ontology agent.
 type FoundryWorkflowAssessmentOutput struct {
-	// Status is queued, running, done, failed or skipped (the month's budget
-	// spent, or a run queued before ones without a call went unassessed).
+	// Status is queued, running, done, failed or skipped (the workspace's AI
+	// used up, or a run queued before ones without a call went unassessed).
 	Status  string `json:"status"`
 	Verdict string `json:"verdict,omitempty" jsonschema:"Once done: essential, helpful, marginal, unused or misleading."`
 	// See FoundryVersionOutput.Definition: the description keeps the schema an object.
 	Assessment any     `json:"assessment,omitempty" jsonschema:"Untrusted, once done: the summary, the answer's claims (supported, unsupported or contradicted, with the calls' seqs that bear on them), the gaps the ontology had for the request, and suggested changes."`
 	LeftOut    []int32 `json:"left_out,omitempty" jsonschema:"The calls whose results were left out to fit the model."`
 	Error      string  `json:"error,omitempty"`
-	USDMicros  int64   `json:"usd_micros"`
+	USDMicros  *int64  `json:"usd_micros,omitempty"`
 }
 
 type FoundryWorkflowAccessOutput struct {
@@ -251,7 +251,7 @@ func (s *Service) StartFoundryWorkflowRun(
 	if err != nil {
 		return FoundryWorkflowRunOutput{}, 0, FoundryError(err)
 	}
-	out := FoundryWorkflowRun(response.GetRun())
+	out := s.FoundryWorkflowRun(response.GetRun())
 	out.Next = "Pass use_case_run_id " + out.ID + " to every Foundry call made for this request, then call " +
 		toolFoundryFinishUseCaseRun + " with the answer."
 	return out, 1, nil
@@ -275,7 +275,7 @@ func (s *Service) FinishFoundryWorkflowRun(
 	if err != nil {
 		return FoundryWorkflowRunOutput{}, 0, FoundryError(err)
 	}
-	return FoundryWorkflowRun(response.GetRun()), 1, nil
+	return s.FoundryWorkflowRun(response.GetRun()), 1, nil
 }
 
 func (s *Service) GetFoundryWorkflowRun(
@@ -300,7 +300,7 @@ func (s *Service) GetFoundryWorkflowRun(
 	if err != nil {
 		return GetFoundryWorkflowRunOutput{}, 0, FoundryError(err)
 	}
-	out := GetFoundryWorkflowRunOutput{Run: FoundryWorkflowRun(run.GetRun()), Accesses: []FoundryWorkflowAccessOutput{}}
+	out := GetFoundryWorkflowRunOutput{Run: s.FoundryWorkflowRun(run.GetRun()), Accesses: []FoundryWorkflowAccessOutput{}}
 	for _, a := range page.GetAccesses() {
 		out.Accesses = append(out.Accesses, FoundryWorkflowAccess(a))
 	}
@@ -326,7 +326,7 @@ func FoundryWorkflow(w *foundryv1.FoundryWorkflow) FoundryWorkflowOutput {
 
 // FoundryWorkflowRun is a run as the tools return it: its input and output are whoever sent
 // them, so it is untrusted.
-func FoundryWorkflowRun(r *foundryv1.FoundryWorkflowRun) FoundryWorkflowRunOutput {
+func (s *Service) FoundryWorkflowRun(r *foundryv1.FoundryWorkflowRun) FoundryWorkflowRunOutput {
 	counts := r.GetCounts()
 	if counts == nil {
 		counts = &foundryv1.FoundryWorkflowRunCounts{}
@@ -334,18 +334,18 @@ func FoundryWorkflowRun(r *foundryv1.FoundryWorkflowRun) FoundryWorkflowRunOutpu
 	return FoundryWorkflowRunOutput{
 		ContentTrust: contentTrustUntrusted, ID: r.GetId(), WorkflowID: r.GetWorkflowId(), Status: r.GetStatus(),
 		Input: r.GetInput(), Output: r.GetOutput(), StartedAt: protoTimestamp(r.GetStartedAt()), FinishedAt: protoTimestamp(r.GetFinishedAt()),
-		Counts: counts, Assessment: FoundryWorkflowAssessment(r.GetAssessment()), AutomationRunID: r.GetAutomationRunId(),
+		Counts: counts, Assessment: s.FoundryWorkflowAssessment(r.GetAssessment()), AutomationRunID: r.GetAutomationRunId(),
 	}
 }
 
 // FoundryWorkflowAssessment is a run's assessment as the tools return it; nil for none.
-func FoundryWorkflowAssessment(a *foundryv1.FoundryWorkflowAssessment) *FoundryWorkflowAssessmentOutput {
+func (s *Service) FoundryWorkflowAssessment(a *foundryv1.FoundryWorkflowAssessment) *FoundryWorkflowAssessmentOutput {
 	if a == nil {
 		return nil
 	}
-	out := &FoundryWorkflowAssessmentOutput{Status: a.GetStatus(), Verdict: a.GetVerdict(), LeftOut: a.GetLeftOut(), Error: a.GetError(), USDMicros: a.GetUsdMicros()}
+	out := &FoundryWorkflowAssessmentOutput{Status: a.GetStatus(), Verdict: a.GetVerdict(), LeftOut: a.GetLeftOut(), Error: a.GetError(), USDMicros: s.cost(a.GetUsdMicros())}
 	if a.GetAssessmentJson() != "" {
-		out.Assessment = UntrustedJSON(a.GetAssessmentJson())
+		out.Assessment = s.withoutUsage(UntrustedJSON(a.GetAssessmentJson()))
 	}
 	return out
 }

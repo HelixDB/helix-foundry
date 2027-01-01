@@ -759,6 +759,29 @@ func TestEnrichmentApplied(t *testing.T) {
 	}
 }
 
+// What an Extract has spent so far (contract 4.52.0), as the schema says it;
+// one that leaves any of it out, or counts below nothing, is refused.
+func TestDecodeExtractSpentEvent(t *testing.T) {
+	ok := `{"event":"spent","usage":{"usd_micros":1250,"input_tokens":10000,"output_tokens":500}}`
+	if err := contracttest.Validate(t, contracttest.Schema(t, "extract_event.json"), []byte(ok)); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := DecodeExtractSpentEvent([]byte(ok)); err != nil || u != (ExtractUsage{USDMicros: 1250, InputTokens: 10_000, OutputTokens: 500}) {
+		t.Fatalf("%+v %v", u, err)
+	}
+	for name, bad := range map[string]string{
+		"no usage":          `{"event":"spent"}`,
+		"no dollars":        `{"event":"spent","usage":{"input_tokens":1,"output_tokens":1}}`,
+		"no tokens":         `{"event":"spent","usage":{"usd_micros":1}}`,
+		"less than nothing": `{"event":"spent","usage":{"usd_micros":-1,"input_tokens":1,"output_tokens":1}}`,
+		"not json":          `{`,
+	} {
+		if _, err := DecodeExtractSpentEvent([]byte(bad)); err == nil {
+			t.Fatalf("%s: read", name)
+		}
+	}
+}
+
 // A fill's word on a document (contract 4.33.0), as the schema says it; one
 // with no document, an outcome it doesn't know, a refusal with no reason or
 // a count below nothing is refused.

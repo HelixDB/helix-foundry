@@ -48,6 +48,7 @@ import {
   Scissors,
   Undo2,
 } from "lucide-react";
+import { SHOWS_COST } from "../../../shared/deployment";
 import type {
   AutomationNode,
   AutomationSpec,
@@ -263,7 +264,7 @@ function FounderModel() {
 }
 
 /**
- * A step's cost and how long it took, or has taken while it runs, and a
+ * A step's cost (an install's) and how long it took, or has taken while it runs, and a
  * Founder step's tool calls, to whoever may see its output.
  */
 function StepFoot({
@@ -280,7 +281,7 @@ function StepFoot({
       start === undefined
         ? undefined
         : Math.max(0, (end ?? (live ? now : start)) - start),
-    usd = runUsd(step.usdMicros) > 0,
+    usd = SHOWS_COST && runUsd(step.usdMicros) > 0,
     usage = stepUsage(step);
   if (!usd && took === undefined && !usage) return null;
   return (

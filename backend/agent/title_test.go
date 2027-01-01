@@ -18,6 +18,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 func ExampleCleanTitle() {
@@ -82,6 +83,7 @@ type titleDB struct {
 	spent   int64
 	charged int64
 	readErr error
+	ledger  allowancetest.Ledger
 }
 
 func (d *titleDB) FoundryAgentThreadToTitle(_ context.Context, ws, turnID string) (*model.FoundryAgentThread, error) {
@@ -171,7 +173,7 @@ func newTitler(db *titleDB, m llm.Model, resolveErr error) (*Titler, *[]ai.Role)
 			*roles = append(*roles, role)
 			return llm.Binding{Model: m, Pricer: llm.Pricer{Input: 1000, Output: 2000}}, nil
 		},
-		Monthly: 1_000_000, Now: time.Now,
+		Meter: db.ledger.Meter(), Monthly: func(time.Time) model.Cap { return 1_000_000 }, Now: time.Now,
 	}, roles
 }
 
@@ -261,7 +263,8 @@ func TestTitlerLeavesRoomForThinking(t *testing.T) {
 			}
 			system, user := TitlePrompt(turn.Input)
 			prompt := int64((len(system)+len(user)+len(titleToolSchema))/3 + 1)
-			w.Monthly = monthly(titleCalls * bound.Pricer.Micros(llm.Usage{In: prompt, Out: int64(room)}))
+			budget := monthly(titleCalls * bound.Pricer.Micros(llm.Usage{In: prompt, Out: int64(room)}))
+			w.Monthly = func(time.Time) model.Cap { return budget }
 			return m, w.Write(context.Background(), turn)
 		}
 		m, wrote := write(func(worst int64) model.Cap { return model.Cap(worst) })

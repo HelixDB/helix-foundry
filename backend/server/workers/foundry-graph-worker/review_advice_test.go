@@ -22,8 +22,10 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ontology/reviewadvice"
 	"github.com/helixdb/helix-foundry/backend/ontology/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/pkg/helixgateway"
+	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // adviceMem is the advisor's store: one claim of the harness's load, its
@@ -290,11 +292,12 @@ var helixClaude = ai.Resolved{Source: ai.SourceHelix, Settings: ai.Settings{Prov
 	Models: ai.Roles{Verify: ai.Model{Name: "claude-sonnet-5-5"}}}}
 
 type adviceTest struct {
-	a     *advisor
-	mem   *adviceMem
-	graph *adviceGraph
-	model *adviceScript
-	roles []ai.Role
+	a      *advisor
+	ledger *allowancetest.Ledger
+	mem    *adviceMem
+	graph  *adviceGraph
+	model  *adviceScript
+	roles  []ai.Role
 }
 
 // newAdvisor advises the harness's load hosted on Helix's Claude for a
@@ -303,6 +306,7 @@ func newAdvisor(t *testing.T, cards ...testCard) *adviceTest {
 	t.Helper()
 	h := newHarness(t)
 	at := &adviceTest{
+		ledger: h.ledger,
 		mem: &adviceMem{memStore: h.store, rows: map[reviewcards.ID]model.FoundryReviewAdviceRow{},
 			claim: &model.FoundryReviewAdviceClaim{LoadID: "load-1", WorkspaceID: "ws-1", OntologyID: "ont-1", OwedAt: time.Now()}},
 		graph: &adviceGraph{reviews: map[string]map[string]any{}},
@@ -312,7 +316,8 @@ func newAdvisor(t *testing.T, cards ...testCard) *adviceTest {
 		at.add(i, c)
 	}
 	at.a = &advisor{
-		db: at.mem, dbs: h.store, gateway: at.graph, ai: adviceResolver{resolved: helixClaude}, plans: advicePlans{sold: true},
+		db: at.mem, dbs: h.store, gateway: at.graph, ai: adviceResolver{resolved: helixClaude}, meter: at.ledger.Meter(),
+		plans: advicePlans{sold: true},
 		models: func(_ ai.Resolved, _ *ai.Catalog, role ai.Role) (llm.Binding, error) {
 			at.roles = append(at.roles, role)
 			return llm.Binding{Model: at.model, Pricer: llm.Pricer{Input: 1000, Output: 2000}}, nil
@@ -645,6 +650,18 @@ func TestAdvisorChargesWhatItSpent(t *testing.T) {
 	at.a.tick(context.Background())
 	assert.EqualValues(t, 2000, at.mem.charged)
 	assert.Empty(t, at.mem.finished, "a lost lease ends nothing")
+	recorded := func(at *adviceTest) {
+		t.Helper()
+		runs := at.ledger.Runs()
+		require.Len(t, runs, 1)
+		assert.Equal(t, model.AIWorkReviewAdvice, runs[0].Work)
+		assert.Equal(t, model.AIPayerHelix, runs[0].Payer)
+		assert.Equal(t, "load-1", runs[0].SubjectID)
+		assert.Positive(t, runs[0].AskMicros)
+		assert.EqualValues(t, 2000, runs[0].Spent())
+		assert.True(t, runs[0].Closed)
+	}
+	recorded(at)
 
 	at = newAdvisor(t, tied("n1", 2))
 	at.mem.storeErr = errors.New("deadlock")
@@ -659,9 +676,33 @@ func TestAdvisorChargesWhatItSpent(t *testing.T) {
 	}}
 	at.a.tick(ctx)
 	assert.EqualValues(t, 2000, at.mem.charged)
+	recorded(at)
 	assert.Empty(t, at.mem.rows, "the batch is asked again by the next claim")
 	assert.Empty(t, at.mem.finished)
 	assert.Empty(t, at.mem.backoffs)
+}
+
+// With the workspace's AI used up the cards wait an hour, held by running
+// work or with the ledger away a moment, and no model is called.
+func TestAdvisorWaitsForTheAllowance(t *testing.T) {
+	at := newAdvisor(t, tied("n1", 2))
+	at.ledger.Refuse(foundrystore.ErrAIUsedUp)
+	at.a.tick(context.Background())
+	assert.Empty(t, at.model.requests)
+	assert.Equal(t, []model.FoundryReviewAdviceStop{model.FoundryReviewAdviceBudget}, at.mem.finished)
+	assert.Equal(t, []time.Duration{adviceRecheck}, at.mem.recheck)
+
+	for name, refuse := range map[string]func(*allowancetest.Ledger){
+		"held":            func(l *allowancetest.Ledger) { l.Refuse(foundrystore.ErrAIHeld) },
+		"the ledger away": func(l *allowancetest.Ledger) { l.Fail(errors.New("database away")) },
+	} {
+		at = newAdvisor(t, tied("n1", 2))
+		refuse(at.ledger)
+		at.a.tick(context.Background())
+		assert.Empty(t, at.model.requests, name)
+		assert.Empty(t, at.mem.finished, name)
+		assert.Equal(t, []model.FoundryReviewAdviceFailure{model.FoundryReviewAdviceReadFailed}, at.mem.backoffs, name)
+	}
 }
 
 // On an OpenAI-compatible server with a long call timeout, the lease is

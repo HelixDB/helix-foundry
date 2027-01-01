@@ -152,12 +152,15 @@ func (g GraphConfig) GraphRetryFloor() time.Duration {
 // extracting the documents of the sets that kind owns: on each set, and on
 // all of a workspace's sets of the kind together. Every event source's kind
 // (model.TakesPieces) has the API sources' allowance, and the store counts
-// their sets together as one kind's. A kind it leaves out has no allowance;
-// its sets draw on the graph's budget alone (GraphConfig.MonthBudget).
+// their sets together as one kind's. Without monthly budgets
+// (Foundry.WithoutMonthlyBudgets) the amounts are no cap, and the kinds stay:
+// their sets are still read and held apart. A kind it leaves out has no
+// allowance; its sets draw on the graph's budget alone
+// (GraphConfig.MonthBudget).
 func (f Foundry) SetAllowances() map[string]model.FoundrySetAllowance {
 	sources := model.FoundrySetAllowance{
-		SetMicros:       int64(math.Round(f.Events.MaxSystemUSDPerSourceMonth * 1e6)),
-		WorkspaceMicros: int64(math.Round(f.Events.MaxSystemUSDPerWorkspaceMonth * 1e6)),
+		SetMicros:       capMicros(f.Events.MaxSystemUSDPerSourceMonth),
+		WorkspaceMicros: capMicros(f.Events.MaxSystemUSDPerWorkspaceMonth),
 	}
 	out := map[string]model.FoundrySetAllowance{}
 	for _, kind := range model.PieceKinds() {

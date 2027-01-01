@@ -5,7 +5,11 @@ import {
   type CsrfTokenResponse,
 } from "../shared/csrf-contract";
 import { LOCAL, SELF_HOSTED } from "../shared/deployment";
-import { FOUNDRY_PLAN_ENDED, PAUSED_QUERIES } from "../shared/wfe";
+import {
+  FOUNDRY_AI_ALLOWANCE_USED,
+  FOUNDRY_PLAN_ENDED,
+  PAUSED_QUERIES,
+} from "../shared/wfe";
 import { signInPath } from "../shared/return-path";
 import { SESSION_EXPIRES_HEADER } from "../shared/session-contract";
 import { signedOut, type Refusal } from "./analytics";
@@ -46,16 +50,25 @@ export const refusedFor = (e: unknown, reason: string): boolean =>
       (d as { reason?: unknown }).reason === reason,
   );
 
-// Who hears of an action refused because the workspace's plan has ended: the
-// shell, which says so once, whichever page asked (PlanRefused).
-const planEndedListeners = new Set<(message: string) => void>();
+// Who hears of an action refused because of where the workspace stands, and
+// not for what was asked: the shell, which says so once, whichever page asked
+// (PlanRefused), or follows it (AllowanceBanner).
+const refusalListeners = {
+  [FOUNDRY_PLAN_ENDED]: new Set<(message: string, path: string) => void>(),
+  [FOUNDRY_AI_ALLOWANCE_USED]: new Set<
+    (message: string, path: string) => void
+  >(),
+};
 /**
- * Calls `heard` with the WFE's words each time it refuses an action because
- * the workspace's plan has ended, until the function it returns is called.
+ * Calls `heard` with the WFE's words and the path asked each time it refuses
+ * an action for `reason`, until the function it returns is called.
  */
-export function onPlanEnded(heard: (message: string) => void) {
-  planEndedListeners.add(heard);
-  return () => void planEndedListeners.delete(heard);
+export function onRefused(
+  reason: keyof typeof refusalListeners,
+  heard: (message: string, path: string) => void,
+) {
+  refusalListeners[reason].add(heard);
+  return () => void refusalListeners[reason].delete(heard);
 }
 
 /**
@@ -238,8 +251,13 @@ export async function api<T = any>(
       data?.code,
       Array.isArray(data?.details) ? data.details : undefined,
     );
-    if (refusedFor(refusal, FOUNDRY_PLAN_ENDED))
-      for (const heard of planEndedListeners) heard(refusal.message);
+    for (const reason of [
+      FOUNDRY_PLAN_ENDED,
+      FOUNDRY_AI_ALLOWANCE_USED,
+    ] as const)
+      if (refusedFor(refusal, reason))
+        for (const heard of refusalListeners[reason])
+          heard(refusal.message, path);
     throw refusal;
   }
   return data as T;
@@ -309,7 +327,7 @@ const UNREACHED =
  * TypeError and the like), says to try again; any other is the message as a
  * sentence (the WFE's and the site's own say what happened). An action
  * refused because the plan has ended says only why here, its first sentence:
- * the shell says the rest and what to do (onPlanEnded). Nothing, as when a
+ * the shell says the rest and what to do (onRefused). Nothing, as when a
  * query hasn't failed, is "".
  *
  * @example

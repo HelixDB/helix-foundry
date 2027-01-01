@@ -1140,6 +1140,16 @@ WHERE ontology_id=?`, job.ID, ontologyID)
 	return step, err
 }
 
+// FoundryLoadWithdraws reports whether the ontology's purge queued loadID
+// last (AdvanceFoundryEnrichmentPurge): the load that takes withdrawn People
+// enrichment out of its graph, and that becomes current even when partial.
+func (s *mysqlDB) FoundryLoadWithdraws(ctx context.Context, ontologyID, loadID string) (bool, error) {
+	var withdraws bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM foundry_enrichment_purges WHERE ontology_id=? AND last_load_id=? AND done_at IS NULL)`,
+		ontologyID, loadID).Scan(&withdraws)
+	return withdraws, err
+}
+
 func stopName(end model.FoundryEnrichmentEnd) any {
 	if why := end.StoppedBy(); why != nil {
 		return string(*why)

@@ -150,7 +150,7 @@ func (s *Service) GetFoundryLoad(
 	for _, job := range load.GetJobs() {
 		out.Jobs = append(out.Jobs, FoundryJobOutput{
 			ID: job.GetId(), Kind: job.GetKind(), Status: job.GetStatus(), Phase: job.GetPhase(), Progress: FoundryJobProgress(job.GetProgress()),
-			Error: job.GetError(), USDMicros: job.GetUsdMicros(), CreatedAt: protoTimestamp(job.GetCreatedAt()),
+			Error: job.GetError(), USDMicros: s.cost(job.GetUsdMicros()), CreatedAt: protoTimestamp(job.GetCreatedAt()),
 			StartedAt: protoTimestamp(job.GetStartedAt()), FinishedAt: protoTimestamp(job.GetFinishedAt()), Subgraphs: job.GetSubgraphs(),
 			LastProgressAt: protoTimestamp(job.GetLastProgressAt()),
 		})
@@ -353,10 +353,11 @@ func (s *Service) foundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 	if out.Format == "agent_bundle" {
 		out.draftStatus, _ = definition["status"].(string)
 		if usage, ok := definition["usage"].(map[string]any); ok {
-			if usd, ok := usage["usd"].(float64); ok && usd != 0 {
+			if usd, ok := usage["usd"].(float64); ok && usd != 0 && s.ShowsCosts {
 				out.draftUSD = &usd
 			}
 		}
+		s.withoutUsage(definition)
 		view, _ := definition["draft"].(map[string]any)
 		draft, _ := view["draft"].(map[string]any)
 		delete(definition, "draft")
@@ -407,7 +408,7 @@ func (s *Service) FoundryLoad(workspaceID, ontologyID string, load *foundryv1.Fo
 	out := FoundryLoadOutput{
 		ID: load.GetId(), URL: s.FoundryLink(workspaceID, "ontology", ontologyID, "loads", load.GetId()), VersionID: load.GetVersionId(), Version: load.GetVersion(), Status: load.GetStatus(), Current: load.GetCurrent(),
 		Origin: load.GetOrigin(), CreatedAt: protoTimestamp(load.GetCreatedAt()), FinishedAt: protoTimestamp(load.GetFinishedAt()),
-		USDMicros: load.GetUsdMicros(), IngestViolations: load.IngestViolations, Unread: foundryLoadUnread(load.GetUnread()),
+		USDMicros: s.cost(load.GetUsdMicros()), IngestViolations: load.IngestViolations, Unread: foundryLoadUnread(load.GetUnread()),
 		Continuable: load.GetContinuable(),
 	}
 	if load.GetCurrent() {
@@ -499,7 +500,7 @@ func (s *Service) FoundryGeneration(workspaceID, ontologyID string, gen *foundry
 			ParentVersionID: revision.GetParentVersionId(), DryRun: revision.GetDryRun(), Split: revision.GetSplit(), ResultWithheld: revision.GetResultWithheld(),
 		}
 		if revision.GetResultJson() != "" {
-			out.Revision.Result = UntrustedJSON(revision.GetResultJson())
+			out.Revision.Result = s.withoutUsage(UntrustedJSON(revision.GetResultJson()))
 		}
 	}
 	if p := gen.GetPropose(); p != nil {

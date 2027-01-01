@@ -55,8 +55,8 @@ var foundryOperationDocs = []foundryOperationDoc{
 		events: "{goal, connector_ids, document_set_ids, no_connectors, event_sources, sample}, each optional. " + generateReads +
 			" event_sources are the API sources to read, each {connector_id, mode}: connector_ids never names one, and no connector_ids reads none. " +
 			"Mode structured reads its table through mappings, and its pieces reach the graph when the ontology refreshes; it needs pieces synced into its table first. " +
-			"Mode extraction reads the source's newest 500 pieces as Markdown documents of its own set (one of the 20 sets; document_set_ids never names it), extracted as they arrive, about 1 cent a piece for each ontology that reads it; " +
-			"work no one started spends at most $5 a month on a source, within a share for all the workspace's API sources, and past that new pieces wait for next month or a load a person starts. " +
+			"Mode extraction reads the source's newest 500 pieces as Markdown documents of its own set (one of the 20 sets; document_set_ids never names it), extracted as they arrive for each ontology that reads it, which uses the workspace's AI; " +
+			"while that is paused (list_connectors' extraction.paused), new pieces wait until it goes on or a person starts a load. " +
 			"It needs the source's text_field and a piece synced as a document (list_connectors' extraction.documents above 0)."},
 	{name: "answer_generation_questions",
 		doc: "{generation_id, round, answers, use_defaults}: answers the round of questions a generation that needs_input waits on (helix_foundry_get_generation lists them, " +
@@ -250,19 +250,28 @@ func executeOperationSchema(s *Service, allows func(string) bool) *jsonschema.Sc
 	return schema
 }
 
-// withoutEventSources takes the API source fields out of an output schema, on
-// a host without them. Such a host never fills them: a field left out of the
-// schema and then filled would fail the SDK's check of the tool's output.
-func withoutEventSources(schema *jsonschema.Schema) *jsonschema.Schema {
+// eventSourceFields are the output fields only a host with API sources has (Service.Events),
+// and costFields those only a host that shows costs has (Service.ShowsCosts).
+var (
+	eventSourceFields = []string{"event_source", "event_sources"}
+	costFields        = []string{"usd", "usd_micros", "earlier_attempts_usd_micros", "unmetered",
+		"monthly_usd_micros", "spent_usd_micros", "reserved_usd_micros", "question_usd_micros"}
+)
+
+// withoutFields takes the fields named out of an output schema, on a host without them, which
+// never fills them: a field left out of the schema and then filled would fail the SDK's check
+// of the tool's output.
+func withoutFields(schema *jsonschema.Schema, names []string) *jsonschema.Schema {
 	if schema == nil {
 		return nil
 	}
-	delete(schema.Properties, "event_source")
-	delete(schema.Properties, "event_sources")
-	for _, property := range schema.Properties {
-		withoutEventSources(property)
+	for _, name := range names {
+		delete(schema.Properties, name)
 	}
-	withoutEventSources(schema.Items)
+	for _, property := range schema.Properties {
+		withoutFields(property, names)
+	}
+	withoutFields(schema.Items, names)
 	return schema
 }
 

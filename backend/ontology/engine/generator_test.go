@@ -120,7 +120,7 @@ func (d *fakeDrafter) Draft(_ context.Context, _ string, providers []string) (Dr
 	if d.err != nil {
 		return Draft{}, d.err
 	}
-	return Draft{Models: houseTurn(), Key: NewModelKey(testKey), Rates: d.rates, Failure: func(_ context.Context, f ModelFailure) error {
+	return Draft{Models: houseTurn(), Key: NewModelKey(testKey), Payer: model.AIPayerHelix, Rates: d.rates, Failure: func(_ context.Context, f ModelFailure) error {
 		return &drafting.Failure{Message: "the model failed: " + string(f), Permanent: f == ModelRefused}
 	}, CallFailure: func(c FailedCall) string { return fmt.Sprintf("the call failed: %s %d", c.Failure, c.HTTPStatus) }}, nil
 }
@@ -349,6 +349,7 @@ type harness struct {
 	store     *memStore
 	snapshots *memSnapshots
 	documents *memDocuments
+	ledger    *memLedger
 }
 
 // newHarness drafts with a fake agent running scripts over loopback gRPC.
@@ -379,13 +380,13 @@ func newHarness(t *testing.T, scripts ...script) *harness {
 	}
 	snapshots := &memSnapshots{objects: map[string][]byte{snapshotKey: gz.Bytes()}}
 	documents := &memDocuments{objects: map[string]string{}}
-	drafter := &fakeDrafter{}
+	drafter, ledger := &fakeDrafter{}, &memLedger{}
 	return &harness{
 		generator: &Generator{
-			DB: store, Snapshots: snapshots, Documents: documents, Agent: client, AI: drafter, WorkDir: t.TempDir(),
+			DB: store, Snapshots: snapshots, Documents: documents, Agent: client, AI: drafter, Pay: ledger.pay, WorkDir: t.TempDir(),
 			Limits: Limits{MaxUSD: 10, MaxSteps: 200, MaxWallSecs: 1200}, MaxWorkBytes: 1 << 20, CacheKeepBytes: 1 << 20, Now: func() time.Time { return testNow }, ReportEvery: ProgressEvery,
 		},
-		agent: agent, ai: drafter, store: store, snapshots: snapshots, documents: documents,
+		agent: agent, ai: drafter, store: store, snapshots: snapshots, documents: documents, ledger: ledger,
 	}
 }
 

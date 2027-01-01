@@ -878,6 +878,9 @@ func TestDecodeAskEvent(t *testing.T) {
 			`{"event":"tool_result","call_id":"c3","summary":"answer: ended the question"}`: AskToolResultEvent{
 				CallID: "c3", Summary: "answer: ended the question",
 			},
+			`{"event":"spent","usage":{"input":1200,"cache_read":9000,"cache_write":300,"output":80,"usd":0.00485}}`: AskSpentEvent{
+				Usage: Usage{Input: 1200, CacheRead: 9000, CacheWrite: 300, Output: 80, USD: 0.00485},
+			},
 			`{"event":"finished"}`: AskFinishedEvent{},
 		} {
 			if err := contracttest.Validate(t, schema, []byte(raw)); err != nil {
@@ -915,6 +918,10 @@ func TestDecodeAskEvent(t *testing.T) {
 			"a result with no summary":       `{"event":"tool_result","call_id":"c1","evidence_id":"e1"}`,
 			"a result of empty evidence":     `{"event":"tool_result","call_id":"c1","summary":"s","evidence_id":""}`,
 			"evidence and an error at once":  `{"event":"tool_result","call_id":"c1","summary":"s","evidence_id":"e1","error":"no"}`,
+			"a spend of nothing said":        `{"event":"spent"}`,
+			"a spend with no dollars":        `{"event":"spent","usage":{"input":1,"cache_read":0,"cache_write":0,"output":1}}`,
+			"a spend below nothing":          `{"event":"spent","usage":{"input":1,"cache_read":0,"cache_write":0,"output":1,"usd":-0.1}}`,
+			"a spend of tokens below none":   `{"event":"spent","usage":{"input":-1,"cache_read":0,"cache_write":0,"output":1,"usd":0.1}}`,
 			"an array":                       `[]`,
 			"a string":                       `"started"`,
 			"not json":                       `nope`,
