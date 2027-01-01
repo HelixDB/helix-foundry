@@ -388,6 +388,8 @@ func wordText(ctx context.Context, z *zip.Reader, out *officeOutput) error {
 				return d.Skip()
 			case "tab", "br":
 				line.WriteByte(' ')
+			case "noBreakHyphen": // Word keeps it as an element, not as text
+				line.WriteByte('-')
 			case "tr":
 				if len(rows) > len(outer) {
 					return errors.New("google: a table row inside a row")

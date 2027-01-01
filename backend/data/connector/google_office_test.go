@@ -492,10 +492,10 @@ func TestGoogleOfficeEastAsianFormats(t *testing.T) {
 	}
 }
 
-// An Excel file read before its built-in date formats were is offered at a new
-// version, so the next full read replaces its text; other files keep theirs.
-func TestGoogleOfficeExcelRevision(t *testing.T) {
-	for mimeType, want := range map[string]string{googleExcelType: "2|", googleSheetType: "1|", googleWordType: "1|", googlePDFType: "1|"} {
+// An Excel or Word file read before a fix to its text is offered at a new
+// version, so the next full read replaces it; other files keep theirs.
+func TestGoogleOfficeRevision(t *testing.T) {
+	for mimeType, want := range map[string]string{googleExcelType: "2|", googleSheetType: "1|", googleWordType: "2|", googlePDFType: "1|"} {
 		_, doc, err := googleFile("f", map[string]any{"mimeType": mimeType, "size": "9", "modifiedTime": "2026-11-01T08:00:00Z", "version": "1"}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -523,6 +523,14 @@ func TestGoogleOfficeTextBox(t *testing.T) {
 		<mc:Choice><txbxContent><p><t>boxed</t></p></txbxContent></mc:Choice>
 		<mc:Fallback><txbxContent><p><t>boxed</t></p></txbxContent></mc:Fallback></mc:AlternateContent></p></d>`}, wordText)
 	if err != nil || strings.Count(got, "boxed") != 1 {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+// Word saves a non-breaking hyphen as an element of its own, not as text.
+func TestGoogleOfficeNonBreakingHyphen(t *testing.T) {
+	got, err := officeRead(t, map[string]string{"word/document.xml": `<d><p><r><t>555</t></r><r><noBreakHyphen/><t>0142</t></r></p></d>`}, wordText)
+	if err != nil || got != "555-0142" {
 		t.Errorf("got %q, %v", got, err)
 	}
 }
