@@ -195,7 +195,7 @@ func sampleCSV(ctx context.Context, data []byte, name string, cut bool, lim Samp
 	if !utf8.Valid(whole) {
 		data, _ = charmap.Windows1252.NewDecoder().Bytes(data) // every byte is a Windows-1252 character
 	}
-	recs, err := newCSVRecords(sampleReader(ctx, data), name, len(data), DefaultLimits.MaxColumns)
+	recs, err := newCSVRecords(sampleReader(ctx, data), name, len(data), DefaultLimits.MaxColumns, cut)
 	if err != nil {
 		return Sampled{}, err
 	}
