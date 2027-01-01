@@ -419,7 +419,7 @@ describe("syncs", () => {
           ...at,
         }),
       ),
-    ).toBe("Took 4s · Some periods not read");
+    ).toBe("Took 4s · Some data not read");
     expect(syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_QUEUED" }))).toBe(
       "—",
     );

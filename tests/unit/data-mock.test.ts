@@ -2986,6 +2986,11 @@ describe("testing and creating", () => {
       }),
     );
     expect(chosen.config.metaAds.breakdowns).toEqual(["region", "hourly"]);
+    // Meta serves hours for 13 months, less than the default two years.
+    expect(plain.discovery.warnings).toEqual([]);
+    expect(chosen.discovery.warnings).toEqual([
+      "Meta serves insights by hour of day only from 2025-10-01 on, so ad_insights_hourly never reads the days before it; each day Foundry reads stays once Meta no longer serves it",
+    ]);
     expect(keys(chosen)).toMatchObject({
       ad_insights_region_daily: "ad_id+date+region",
       ad_insights_hourly:

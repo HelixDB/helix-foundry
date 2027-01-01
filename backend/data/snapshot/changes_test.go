@@ -330,6 +330,20 @@ func TestMerge(t *testing.T) {
 			t.Fatalf("counts = %+v, rows = %v", counts, writerLines(t, w))
 		}
 	})
+	// A part of the source the read got nothing about stays out of a cascade that spans it.
+	t.Run("spares the rows of a part it is told of, asked before or after", func(t *testing.T) {
+		prev := snapshotFile(t, `{"id":1,"group":"g1","of":"a"}`, `{"id":2,"group":"g1","of":"b"}`, `{"id":3,"group":"g2","of":"b"}`, `{"id":4,"group":"g1","of":"c"}`, `{"id":5,"group":"g1","of":"b"}`)
+		set := newSet(t)
+		_ = set.Spare("of", "c")
+		_ = set.DeleteWhere("group", "g1")
+		_ = set.Spare("of", "b")
+		_ = set.Delete(map[string]any{"id": 5})
+		w, counts, _ := mergeInto(t, prev, set)
+		want := []string{`{"id":2,"group":"g1","of":"b"}`, `{"id":3,"group":"g2","of":"b"}`, `{"id":4,"group":"g1","of":"c"}`}
+		if counts != (Counts{Deletes: 2}) || !slices.Equal(writerLines(t, w), want) {
+			t.Fatalf("counts = %+v, rows = %v", counts, writerLines(t, w))
+		}
+	})
 	// A row the cascade names but the set upserts again survives: the upsert is newer.
 	t.Run("keeps an upsert over a cascade", func(t *testing.T) {
 		prev := snapshotFile(t, `{"id":1,"group":"g1"}`)
