@@ -100,6 +100,20 @@ func TestBillingAwayStopsNoWork(t *testing.T) {
 	assert.NotZero(t, admitted)
 }
 
+// A host that sells no plan has none to end: nothing is refused, and every
+// workspace is on Free.
+func TestNoPlansRefuseNothing(t *testing.T) {
+	s := foundryPlanService(nil)
+	for _, m := range servedMethods(t) {
+		if err := s.requirePlan(context.Background(), fullMethod(m), newMessage(t, m.Input())); err != nil {
+			t.Errorf("%s: %v", m.Name(), err)
+		}
+	}
+	plan, err := s.workspacePlan(context.Background(), "ws-1")
+	require.NoError(t, err)
+	assert.Equal(t, s.foundryCatalog().Free(), plan)
+}
+
 // A refusal says why in words anyone who meets it can act on: an owner, a
 // member, an agent.
 func TestEndedPlanSaysWhy(t *testing.T) {
