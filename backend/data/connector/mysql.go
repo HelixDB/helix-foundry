@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -135,6 +136,18 @@ WHERE TABLE_SCHEMA=? AND TABLE_TYPE='BASE TABLE'`, []any{s.Database}, func(r *sq
 	}); err != nil {
 		return Discovery{}, connectFailure(err)
 	}
+	// Never an empty source: a revoked grant would read as every table gone.
+	if len(tables.byName) == 0 {
+		return Discovery{}, refused(nil, "database %s has no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON %s.* TO …), then test again",
+			s.Database, mysqlIdentifier(s.Database))
+	}
+	var unavailable []Unavailable
+	if len(s.Tables) == 0 { // a chosen table that isn't listed is refused below
+		var err error
+		if unavailable, err = mysqlDenied(ctx, db, slices.DeleteFunc(slices.Clone(src.Stored), func(name string) bool { return tables.byName[name] != nil })); err != nil {
+			return Discovery{}, err
+		}
+	}
 	if err := sqlRows(ctx, db, `SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE FROM information_schema.COLUMNS
 WHERE TABLE_SCHEMA=? ORDER BY TABLE_NAME, ORDINAL_POSITION`, []any{s.Database}, func(r *sql.Rows) error {
 		var table, column, typ, nullable string
@@ -211,6 +224,7 @@ ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`, []any{s.Database}, func(r *sql.R
 		}
 	}
 	d, err := tables.discovery(s.Tables)
+	d.Unavailable = unavailable
 	if err != nil || len(s.CursorColumns) == 0 || src.ForSync {
 		return d, err
 	}
@@ -228,6 +242,32 @@ WHERE TABLE_SCHEMA=? AND SEQ_IN_INDEX=1`, []any{s.Database}, func(r *sql.Rows) e
 		return fmt.Sprintf("CREATE INDEX helix_cursor_%s ON `%s` (`%s`)", column, table, column)
 	})
 	return d, nil
+}
+
+// mysqlDenied is those of tables, which information_schema doesn't list, that
+// the user may no longer SELECT from: it lists a user only what the user
+// holds a privilege on, a dropped table or a revoked one alike. Reading one
+// tells them apart. MySQL checks the grant before it looks for the table,
+// and dropping a table leaves its grants, so only a missing grant is denied
+// (1142 on the table, 1143 on its columns, 1044 on the database), and a
+// table that is gone is one it doesn't know (1146; Vitess says 1109 too). A
+// name that reads, or is a view that fails to (1356), is a table no longer.
+func mysqlDenied(ctx context.Context, q queryer, tables []string) ([]Unavailable, error) {
+	var out []Unavailable
+	for _, name := range tables {
+		err := sqlRows(ctx, q, "SELECT 1 FROM "+mysqlIdentifier(name)+" LIMIT 0", nil, func(*sql.Rows) error { return nil })
+		var server *mysql.MySQLError
+		switch {
+		case err == nil:
+		case !errors.As(err, &server):
+			return nil, connectFailure(err)
+		case slices.Contains([]uint16{1142, 1143, 1044}, server.Number):
+			out = append(out, Unavailable{Name: name, Reason: "the user may no longer SELECT from it"})
+		case !slices.Contains([]uint16{1146, 1109, 1356}, server.Number):
+			return nil, connectFailure(err)
+		}
+	}
+	return out, nil
 }
 
 // queryer is a *sql.DB or a *sql.Conn holding a transaction.
