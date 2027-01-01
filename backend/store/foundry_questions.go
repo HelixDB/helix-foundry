@@ -90,8 +90,7 @@ func (s *mysqlDB) CreateFoundryQuestion(ctx context.Context, q *model.FoundryQue
 		case held(!limits.CapMicros.Allows(settled+q.MaxUSDMicros)) && q.Grantee != nil:
 			return model.FoundryQuestionRefusal{Budget: true, Reason: "this workspace's questions are used up for the month"}
 		case held(!limits.CapMicros.Allows(settled + q.MaxUSDMicros)):
-			return model.FoundryQuestionRefusal{Budget: true,
-				Reason: fmt.Sprintf("the workspace has spent this month's $%.2f of questions", float64(limits.CapMicros)/1e6)}
+			return model.FoundryQuestionRefusal{Budget: true, Reason: "the workspace has spent this month's budget for questions"}
 		}
 		if q.Grantee != nil {
 			var ownHour, ownSettled int64
@@ -109,8 +108,7 @@ WHERE g.principal_kind=? AND g.principal_id=? AND q.workspace_id=?`,
 			case !limits.GranteePerHour.Allows(ownHour + 1):
 				return model.FoundryQuestionRefusal{Reason: fmt.Sprintf("you have asked %d questions in the last hour; try again later", ownHour)}
 			case held(!limits.GranteeCapMicros.Allows(ownSettled + q.MaxUSDMicros)):
-				return model.FoundryQuestionRefusal{Budget: true,
-					Reason: fmt.Sprintf("you have spent this month's $%.2f of questions", float64(limits.GranteeCapMicros)/1e6)}
+				return model.FoundryQuestionRefusal{Budget: true, Reason: "you have spent this month's budget for questions"}
 			}
 		}
 		_, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_questions
@@ -387,12 +385,10 @@ const dueFoundryQuestion = `((status='queued' AND next_attempt_at <= NOW(6)) OR 
 // run on a model priced free (Limits.Unmetered): only the running count
 // does.
 //  3. Otherwise it runs, reserving its cap, charged to the month; a
-//     reservation a dead attempt left is charged as spent first, since what
-//     that attempt spent is unknown (an attempt on a model priced free gives
-//     its reservation back as it starts, ReleaseFoundryQuestionReservation,
-//     so it leaves none). Taken from the queue, it loses the error a retry or
-//     a deferral left (why the attempt before failed, or that it waited), as
-//     claimLease's rows do.
+//     reservation a dead attempt left goes, and the question is charged what
+//     that attempt last reported (foundry_ai_spend). Taken from the queue, it
+//     loses the error a retry or a deferral left (why the attempt before
+//     failed, or that it waited), as claimLease's rows do.
 //
 // A question of a workspace that may start no work (Workspaces.Stopped) fails
 // for good, charged nothing but what an attempt before spent: an answer
@@ -450,12 +446,17 @@ FROM foundry_questions WHERE workspace_id=? AND id<>? AND (status='running' OR c
 				l.Since.UTC(), l.Since.UTC(), q.WorkspaceID, q.ID, l.Since.UTC()).Scan(&running, &settled, &reserved); err != nil {
 				return err
 			}
-			own := q.Spend.USDMicros + q.ReservedMicros + q.MaxUSDMicros
+			spent, err := tx.closeFoundryAISpendOf(ctx, q.ID)
+			if err != nil {
+				return err
+			}
+			spent = max(spent, q.Spend.USDMicros)
+			own := spent + q.MaxUSDMicros
 			money := l.HeldByMoney(ctx, q.WorkspaceID, !l.CapMicros.Allows(settled+reserved+own))
 			switch {
 			case money && !l.CapMicros.Allows(settled+own):
 				return tx.endFoundryQuestion(ctx, q.ID, model.FoundryQuestionFailed,
-					fmt.Sprintf("the workspace has spent this month's $%.2f of questions", float64(l.CapMicros)/1e6))
+					"the workspace has spent this month's budget for questions")
 			case running >= l.Running || money:
 				why := "waiting: this month's question budget can't hold it until running questions settle"
 				switch {
@@ -466,17 +467,17 @@ FROM foundry_questions WHERE workspace_id=? AND id<>? AND (status='running' OR c
 					why = fmt.Sprintf("waiting: %d of the workspace's questions are running, the most at once", running)
 				}
 				_, err := tx.db.ExecContext(ctx, `UPDATE foundry_questions
-SET status='queued', lease_owner=NULL, lease_until=NULL, usd_micros=usd_micros+reserved_micros, reserved_micros=0,
+SET status='queued', lease_owner=NULL, lease_until=NULL, usd_micros=?, reserved_micros=0,
     next_attempt_at=NOW(6) + INTERVAL ? MICROSECOND, error=?
-WHERE id=?`, claim.Defer.Microseconds(), why, q.ID)
+WHERE id=?`, spent, claim.Defer.Microseconds(), why, q.ID)
 				return err
 			}
 			leaseUntil := time.Now().UTC().Add(claim.Lease)
 			if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_questions
 SET error=IF(status='queued', NULL, error),
-    status='running', attempts=attempts+1, lease_owner=?, lease_until=?, usd_micros=usd_micros+reserved_micros,
+    status='running', attempts=attempts+1, lease_owner=?, lease_until=?, usd_micros=?,
     reserved_micros=max_usd_micros, charged_at=NOW(6), started_at=COALESCE(started_at, NOW(6))
-WHERE id=?`, workerID, leaseUntil, q.ID); err != nil {
+WHERE id=?`, workerID, leaseUntil, spent, q.ID); err != nil {
 				return err
 			}
 			claimed, err = scanFoundryQuestion(tx.db.QueryRowContext(ctx, "SELECT "+foundryQuestionColumns+` FROM foundry_questions WHERE id=?`, q.ID))
@@ -492,13 +493,19 @@ WHERE id=?`, workerID, leaseUntil, q.ID); err != nil {
 	return nil, nil
 }
 
-// endFoundryQuestion ends a live question for good with status and why,
-// charging any reservation it holds as spent.
+// endFoundryQuestion ends a live question, whose lock the caller holds, for
+// good with status and, when it is given, why. It is charged what its
+// attempts reported, a running one's last report included: that attempt loses
+// its lease, stops, and records nothing more of the question.
 func (s *mysqlDB) endFoundryQuestion(ctx context.Context, id string, status model.FoundryQuestionStatus, why string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE foundry_questions
-SET status=?, error=?, lease_owner=NULL, lease_until=NULL, usd_micros=usd_micros+reserved_micros, reserved_micros=0,
+	spent, err := s.closeFoundryAISpendOf(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE foundry_questions
+SET status=?, error=COALESCE(?, error), lease_owner=NULL, lease_until=NULL, usd_micros=GREATEST(usd_micros, ?), reserved_micros=0,
     finished_at=NOW(6)
-WHERE id=?`, string(status), why, id)
+WHERE id=?`, string(status), nullString(why), spent, id)
 	return err
 }
 
@@ -510,8 +517,8 @@ func (s *mysqlDB) RenewFoundryQuestionLease(ctx context.Context, id, workerID st
 }
 
 // ReleaseFoundryQuestionReservation gives back what workerID's running
-// attempt holds of the month: an attempt on a model priced free spends
-// nothing, so a lease it loses, or a cancel, then charges nothing either.
+// attempt holds of the month, as an attempt on a model priced free spends
+// nothing of it.
 // ErrNotFound means workerID lost the lease, to another worker or to a
 // cancel, and nothing changed.
 func (s *mysqlDB) ReleaseFoundryQuestionReservation(ctx context.Context, id, workerID string) error {
@@ -593,10 +600,10 @@ SET status=?, result=?, error=?, lease_owner=NULL, lease_until=NULL, reserved_mi
 		string(o.Status), nullJSON(o.Result), nullString(o.Error), spend.USDMicros, spend.InputTokens, spend.OutputTokens, id, workerID)
 }
 
-// CancelFoundryQuestion ends a queued or running question as cancelled. A
-// running one's reservation is charged as spent: its attempt loses its lease,
-// stops, and records nothing. Cancelling a cancelled question returns it;
-// ErrConflict means the question ended otherwise.
+// CancelFoundryQuestion ends a queued or running question as cancelled,
+// charged what its attempts reported (endFoundryQuestion). Cancelling a
+// cancelled question returns it; ErrConflict means the question ended
+// otherwise.
 func (s *mysqlDB) CancelFoundryQuestion(ctx context.Context, ontologyID, id string) (*model.FoundryQuestion, error) {
 	var out *model.FoundryQuestion
 	err := s.withTx(ctx, func(tx *mysqlDB) error {
@@ -611,10 +618,7 @@ FROM foundry_questions WHERE id=? AND ontology_id=? FOR UPDATE`, id, ontologyID)
 		case !q.Status.Live():
 			return ErrConflict
 		}
-		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_questions
-SET status='cancelled', lease_owner=NULL, lease_until=NULL, usd_micros=usd_micros+reserved_micros, reserved_micros=0,
-    finished_at=NOW(6)
-WHERE id=?`, id); err != nil {
+		if err := tx.endFoundryQuestion(ctx, id, model.FoundryQuestionCancelled, ""); err != nil {
 			return err
 		}
 		out, err = scanFoundryQuestion(tx.db.QueryRowContext(ctx, "SELECT "+foundryQuestionColumns+` FROM foundry_questions WHERE id=?`, id))

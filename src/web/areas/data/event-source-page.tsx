@@ -71,7 +71,6 @@ import {
   isLiveSync,
   piecesSet,
   setHolding,
-  setSpend,
   textFieldChoices,
   textFieldConfirm,
   textFieldProblem,
@@ -99,8 +98,7 @@ const COL = 170;
  * dialog. Its text field (owners and admins choose it; members read it) makes
  * its newest pieces documents of its own set (Documents), which shows how
  * many it holds of how many, with a link into its folder of the Documents
- * panel, and Details what extracting them has spent of its allowance
- * this month. `source` is the page's connector query's, re-read with it.
+ * panel, and Details says so while extracting them is paused. `source` is the page's connector query's, re-read with it.
  */
 export function EventSourcePage({ source: c }: { source: Connector }) {
   const { id, role, notify } = useWorkspace(),
@@ -118,8 +116,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
     ontologyName = useOntologyNames(),
     pieces = piecesSet(sets.data, c.id),
     piecesLabel = pieces?.name || pieces?.id || "",
-    readers = pieces?.readBy || [],
-    spend = setSpend(pieces?.connector);
+    readers = pieces?.readBy || [];
   // Its newest piece's page opens the set's folder in the Documents panel. An
   // emptied set keeps no link to a piece it held.
   const listed = useInfiniteQuery({
@@ -335,27 +332,14 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
                       "None"
                     ),
                   },
-                  ...(spend
+                  ...(pieces?.connector?.paused
                     ? [
                         {
                           label: "Extraction",
                           value: (
-                            <span
-                              className={
-                                spend.level === "room"
-                                  ? undefined
-                                  : "dc-capacity-warn"
-                              }
-                            >
-                              {spend.text}
-                            </span>
+                            <span className="dc-capacity-warn">Paused</span>
                           ),
-                          hint:
-                            spend.level === "paused"
-                              ? `Paused until ${spend.until}: its syncs add no new records as documents until then, so ontologies keep the records they have.`
-                              : spend.level === "warn"
-                                ? "Once it is spent, its syncs add no new records as documents until next month."
-                                : "Extracting its records as they arrive and at refreshes, for every ontology that reads them. A load a person starts spends its own budget.",
+                          hint: "Its AI is used up for now: its syncs add no new records as documents until it goes on, so ontologies keep the records they have.",
                         },
                       ]
                     : []),
@@ -451,7 +435,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
           <Section
             title="Documents"
             id="es-documents"
-            description="With a text field, its newest records are Markdown documents of a set of its own, which ontologies read by entity extraction. Extracting them as they arrive is about 1 cent a record for each ontology, within the API source’s allowance for the month."
+            description="With a text field, its newest records are Markdown documents of a set of its own, which ontologies read by entity extraction. Extracting them as they arrive uses your plan’s AI."
           >
             <div className="dc-event-documents">
               {manage && <EventSourceTextField source={c} />}
@@ -567,7 +551,7 @@ const OTHER = "`";
  * An API source's text field, for owners and admins: none, a field its
  * pieces have carried as a string or only as null (textFieldChoices), or
  * another typed by name, checked as the WFE checks it (textFieldProblem).
- * Saving asks first, saying what it costs (textFieldConfirm), then sends the
+ * Saving asks first, saying what it does (textFieldConfirm), then sends the
  * text field alone (setEventTextField), so its description stays; the WFE
  * queues the one full sync that re-renders its newest pieces, and refuses
  * the change while a sync of the source is live, whose message shows here.

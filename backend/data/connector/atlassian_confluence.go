@@ -326,7 +326,7 @@ func (p *confluencePage) url(site string) string {
 // version is the page's document's version: a render revision, to bump
 // whenever confluenceMarkdown changes, then the page's version number,
 // which every edit and rename moves.
-func (p *confluencePage) version() string { return "1|" + strconv.Itoa(p.Version.Number) }
+func (p *confluencePage) version() string { return "2|" + strconv.Itoa(p.Version.Number) }
 
 // offerPages offers each page's document to docs, newest edit first (ties
 // by id), and Puts those it wants: the page's title as a heading, then its

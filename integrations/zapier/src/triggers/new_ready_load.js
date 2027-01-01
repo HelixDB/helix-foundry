@@ -27,7 +27,6 @@ const perform = async (z, bundle) => {
       current: l.current,
       created_at: l.created_at,
       finished_at: l.finished_at || "",
-      cost_usd: Number(l.usd_micros || 0) / 1e6,
       url: l.url || "",
     }));
 };
@@ -52,7 +51,6 @@ module.exports = {
       current: true,
       created_at: "2026-12-01T09:00:00Z",
       finished_at: "2026-12-01T09:04:00Z",
-      cost_usd: 1.25,
       url: "https://foundry.helix-db.com/ontology/ont_01JZ7Q/loads/job_01JZ7R",
     },
     outputFields: [
@@ -64,7 +62,6 @@ module.exports = {
       { key: "current", label: "Current", type: "boolean" },
       { key: "created_at", label: "Started At", type: "datetime" },
       { key: "finished_at", label: "Finished At", type: "datetime" },
-      { key: "cost_usd", label: "Cost (USD)", type: "number" },
       { key: "url", label: "URL" },
     ],
   },

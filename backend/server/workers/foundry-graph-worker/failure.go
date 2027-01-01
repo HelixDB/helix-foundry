@@ -41,6 +41,10 @@ type failure struct {
 	// refused its key, account or models (ai.DocumentFailure), so every
 	// document after would fail the same way.
 	Model bool
+	// Allowance is a budget stop for the workspace's AI: used up, or too
+	// little of it left for the next document. What is left goes on once there
+	// is more (model.FoundryGraphJobOutcome.AwaitsAllowance).
+	Allowance bool
 	// Continuable, only with Permanent, means no retry helps but a person may
 	// fix what failed the attempt: a load can then be continued
 	// (store.RetryFoundryLoad), where any other Permanent one would fail the
@@ -207,13 +211,12 @@ func (r *runner) mismatch(ctx context.Context, job *model.FoundryGraphJob, store
 // had no more left than its workspace's, else the workspace's. Only API
 // sources (connector kind events) have an allowance.
 func allowanceSpent(spend model.FoundryDocumentSetSpend, a model.FoundrySetAllowance) *failure {
-	if a.SetMicros-spend.USDMicros <= a.WorkspaceMicros-spend.WorkspaceUSDMicros {
-		return &failure{Budget: true, Message: clip(fmt.Sprintf("the API source %q spent its $%.2f of this month's extraction by work no one "+
-			"started; its newest pieces wait for next month or a load a person starts", spend.ConnectorName, float64(a.SetMicros)/1e6))}
+	if a.SetMicros.Left(spend.USDMicros) <= a.WorkspaceMicros.Left(spend.WorkspaceUSDMicros) {
+		return &failure{Budget: true, Message: clip(fmt.Sprintf("the API source %q has used up this month's extraction by work no one "+
+			"started; its newest pieces wait for next month or a load a person starts", spend.ConnectorName))}
 	}
-	return &failure{Budget: true, Message: clip(fmt.Sprintf("the workspace's API sources spent their $%.2f of this month's extraction by work "+
-		"no one started; the newest pieces of %q wait for next month or a load a person starts", float64(a.WorkspaceMicros)/1e6,
-		spend.ConnectorName))}
+	return &failure{Budget: true, Message: clip(fmt.Sprintf("the workspace's API sources have used up this month's extraction by work "+
+		"no one started; the newest pieces of %q wait for next month or a load a person starts", spend.ConnectorName))}
 }
 
 // callFailure classifies a failed Ingest, Extract, DeleteLoad or Clues call,

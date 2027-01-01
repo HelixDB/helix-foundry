@@ -315,14 +315,8 @@ describe("a fill of the documents behind a finding", () => {
     });
   });
 
-  it("says how far it got, what it spent and what it did", () => {
+  it("says how far it got and what it did", () => {
     expect(stateText({ kind: "applying", version: 8, ...counted })).toBe(
-      "Filling the current load (version 8) with this link: 1 of 2 documents, $0.01 of $5.00.",
-    );
-    // A $0 local model has no spend to say.
-    expect(
-      stateText({ kind: "applying", version: 8, ...counted, cap: 0 }),
-    ).toBe(
       "Filling the current load (version 8) with this link: 1 of 2 documents.",
     );
     expect(

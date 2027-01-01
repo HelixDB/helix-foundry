@@ -1421,7 +1421,7 @@ func TestSlackDocuments(t *testing.T) {
 		w.history["C2"] = []string{fmt.Sprintf(`{"user":"U1","text":"Deploy","ts":%q,"blocks":[`+
 			`{"type":"section","text":{"type":"mrkdwn","text":5}},{"type":"section","elements":"none"},`+
 			`{"type":"header","text":{"type":"plain_text","text":"Release 1.2 is out today"}},{"type":"section","text":[1]}],`+
-			`"attachments":[{"title":"Good card"},{"fields":[{"title":"n","value":5}]},"odd"],`+
+			`"attachments":[{"title":"Good card","blocks":{"type":"section"}},{"fields":[{"title":"n","value":5}]},"odd"],`+
 			`"files":[{"name":7},{"name":"notes.txt"}]}`, slackTS("2026-10-29T14:00:00Z"))}
 		kind, _ := slackAt(t, w.routes())
 		docs := &granolaDocs{want: map[string]bool{"conversations": true}}
@@ -1937,3 +1937,24 @@ func (d *slackHeld) Held(_, id string) (string, bool) {
 type pausedDocs struct{ *granolaDocs }
 
 func (pausedDocs) Paused(string) bool { return true }
+
+// An app that posts its card as blocks inside an attachment, as ClickUp
+// does, may leave the attachment's own fields empty: Slack's fallback for it
+// is only "[no preview available]". What those fields say too is kept once.
+func TestSlackAttachmentBlocks(t *testing.T) {
+	for fields, want := range map[string]string{
+		`"fallback":"[no preview available]"`:                              "*Fix login*\nTo Do",
+		`"title":"Fix login","text":"To Do","fallback":"Fix login"`:        "*Fix login*\nTo Do",
+		`"pretext":"Ann moved a task","title":"Fix login","fallback":"No"`: "Ann moved a task\n*Fix login*\nTo Do",
+		// Only whole words are the same words, and a mark alone is none.
+		`"pretext":"✅","title":"Fix log","text":"Do"`: "✅\nFix log\n*Fix login*\nTo Do",
+	} {
+		var m slackMessage
+		m.attach(json.RawMessage(`{"attachments":[{` + fields + `,"blocks":[` +
+			`{"type":"section","text":{"type":"mrkdwn","text":"*Fix login*"}},{"type":"divider"},` +
+			`{"type":"context","elements":[{"type":"mrkdwn","text":"To Do"}]}]}]}`))
+		if shown, _ := m.content(); shown != want {
+			t.Errorf("%s: content = %q, want %q", fields, shown, want)
+		}
+	}
+}

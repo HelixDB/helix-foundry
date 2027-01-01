@@ -45,6 +45,7 @@ import {
   type Membership,
   hostedLimit,
 } from "../state";
+import { aiUsedUp, allowanceRefusal, usedUpWords } from "../allowance";
 import { foundryPrecondition as refused } from "./ai";
 import {
   automationTurn,
@@ -109,7 +110,9 @@ import { roleLevel } from "./roles";
 //   `localMail` stands for its owner having set up SMTP: `sendsMail` in
 //   ../state.ts, the backend's `Host.SendsMail`, which the list's `email`
 //   and whoami's `sendsEmail` say too). A failure stops
-//   the steps after it.
+//   the steps after it. While the workspace's AI is used up
+//   (../allowance.ts) a Founder step, and one whose load reads documents,
+//   waits, and its run with it.
 // A failed run holds the next back 5 minutes, doubling; 3 in a row pause
 // an active automation. A workspace keeps 50 automations and starts 2,000
 // runs a day (`automationRunsPerDay`). `automationClockMs` moves the
@@ -441,7 +444,8 @@ function runOut(
     id: r.id,
     automationId: r.automationId,
     status: r.status,
-    ...(detail && r.error && { error: r.error }),
+    // That it waits for the workspace's AI is every member's to read.
+    ...((detail || r.status === "queued") && r.error && { error: r.error }),
     triggerEventJson: JSON.stringify(r.event),
     specRevision: String(r.specRevision),
     // A skipped run runs nothing, so it keeps no spec.
@@ -879,7 +883,18 @@ function runAction(r: StoredRun, nodeId: string, a: AutomationAction) {
       const version = currentVersionOf(o.id);
       if (!version)
         return failed("Its ontology has no current version to load.");
-      const queued = queueLoad(o, version, `${r.id}:${nodeId}`);
+      const queued = queueLoad(
+        o,
+        version,
+        `${r.id}:${nodeId}`,
+        false,
+        asOwner(r, {}),
+      );
+      // Out of AI, the step is put back and asked again at the next.
+      if (!("clientToken" in queued) && aiUsedUp(r.workspaceId)) {
+        putBack(r, usedUpWords(r.workspaceId));
+        return;
+      }
       return "clientToken" in queued
         ? awaiting("load", {
             id: queued.id,
@@ -1079,6 +1094,10 @@ function answerOf(r: StoredRun, status: "succeeded" | "failed", error: string) {
   return lines.join("\n");
 }
 
+/** The run back in the queue, saying why the step it is at can't run yet. */
+const putBack = (r: StoredRun, why: string) =>
+  void Object.assign(r, { status: "queued", error: why });
+
 /** Walks a live run as far as its clock allows (Task.advance). */
 function advance(r: StoredRun) {
   const a = state.automations.find((x) => x.id === r.automationId);
@@ -1088,7 +1107,17 @@ function advance(r: StoredRun) {
   while (live(r) && Date.now() >= r.next) {
     r.next += stepMs;
     if (r.status === "queued") {
-      Object.assign(r, { status: "running", attempts: 1, startedAt: now() });
+      // One that waits for AI is claimed again only once there is more.
+      if (r.error && aiUsedUp(r.workspaceId)) {
+        r.next = Date.now();
+        return;
+      }
+      Object.assign(r, {
+        status: "running",
+        error: "",
+        attempts: 1,
+        startedAt: r.startedAt || now(),
+      });
       continue;
     }
     if (isReply(membership(r.workspaceId, r.ownerUserId))) {
@@ -1138,6 +1167,7 @@ function advance(r: StoredRun) {
         continue;
       }
       if (turn.live) {
+        if (turn.waits) putBack(r, turn.waits);
         // Read again once the turn may have moved on.
         r.next = Date.now();
         return;
@@ -1862,6 +1892,10 @@ export const automationRoutes: MockRoute[] = [
           "FOUNDRY_AUTOMATION_UNAPPROVED",
           "the agent's changes wait for your approval: approve them to run it",
         );
+      const used =
+        a.spec.nodes.some((n) => n.kind === "assistant") &&
+        allowanceRefusal(ws, req);
+      if (used) return used;
       const busy = room(a);
       if (busy?.reason === "busy")
         return refused(ws, "FOUNDRY_AUTOMATION_BUSY", busy.why);

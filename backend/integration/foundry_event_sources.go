@@ -106,14 +106,11 @@ type FoundryEventSourceOutput struct {
 }
 
 // EventSourceExtractionOutput is an API source's own set as entity extraction reads it: its
-// documents against the most it holds, and what work no person started spent extracting them
-// this UTC month against the source's allowance.
+// documents against the most it holds, and whether reading them is paused.
 type EventSourceExtractionOutput struct {
-	Documents    int32   `json:"documents" jsonschema:"Pieces the set holds as documents; generate_ontology's mode extraction needs at least one."`
-	MaxDocuments int32   `json:"max_documents" jsonschema:"The most it holds: the source's newest pieces by arrival, at every sync."`
-	MonthUSD     float64 `json:"month_usd" jsonschema:"US dollars that work no person started (refreshes, and extracts no one asked for) spent extracting its documents this UTC month, for every ontology that reads it."`
-	MaxMonthUSD  float64 `json:"max_month_usd" jsonschema:"The most that work spends on the source in a UTC month."`
-	Paused       bool    `json:"paused" jsonschema:"True while its syncs write no documents: the set holds some, and work no person started can spend no more on it this UTC month (month_usd reached max_month_usd, or the workspace's share for all its API sources, or for all such work, is spent). The graph keeps the pieces it has, and new pieces wait for next month or a load a person starts."`
+	Documents    int32 `json:"documents" jsonschema:"Pieces the set holds as documents; generate_ontology's mode extraction needs at least one."`
+	MaxDocuments int32 `json:"max_documents" jsonschema:"The most it holds: the source's newest pieces by arrival, at every sync."`
+	Paused       bool  `json:"paused" jsonschema:"True while its syncs write no documents: the set holds some, and the AI that work no person started may use on it is used up for now. The graph keeps the pieces it has, and new pieces wait until it goes on or a person starts a load."`
 }
 
 // FoundryEventSourceReadOutput is an API source a generation drafts from, and how its ontology
@@ -385,7 +382,6 @@ func (s *Service) FoundryEventSource(ctx context.Context, workspaceID string, c 
 	out.PiecesSetID = sets[i].GetId()
 	out.Extraction = &EventSourceExtractionOutput{
 		Documents: sets[i].GetDocuments(), MaxDocuments: owner.GetMaxDocuments(),
-		MonthUSD: float64(owner.GetMonthSystemUsdMicros()) / 1e6, MaxMonthUSD: float64(owner.GetMaxMonthSystemUsdMicros()) / 1e6,
 		Paused: owner.GetPaused(),
 	}
 	return out, nil

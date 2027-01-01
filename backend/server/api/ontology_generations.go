@@ -109,6 +109,9 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 		if err := s.requireAI(ctx, ws); err != nil {
 			return nil, err
 		}
+		if err := s.requireAllowance(ctx, ws); err != nil {
+			return nil, err
+		}
 	}
 	// A running plan's own step is the live generation: say the plan holds it.
 	if s.deps.Cfg.Foundry.Ontology.SplitSubgraphs {
@@ -483,6 +486,9 @@ func (s *Service) AnswerOntologyGeneration(ctx context.Context, req *foundryv1.A
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if err := s.requireAI(ctx, o.WorkspaceID); err != nil {
+		return nil, err
+	}
+	if err := s.requireAllowance(ctx, o.WorkspaceID); err != nil {
 		return nil, err
 	}
 	err = s.deps.DB.AnswerOntologyGeneration(ctx, o.ID, gen.ID, gen.Questions.DraftRev, answers)

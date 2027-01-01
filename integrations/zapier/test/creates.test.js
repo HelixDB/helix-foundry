@@ -37,7 +37,6 @@ const question = (status, done, extra = {}) => ({
   status,
   done,
   attempts: 0,
-  usd_micros: 0,
   created_at: "c",
   ...extra,
 });

@@ -173,7 +173,7 @@ func TestFoundryQuestionCreate(t *testing.T) {
 		var refusal model.FoundryQuestionRefusal
 		require.ErrorAs(t, f.tryAsk(2, "", f.limits()), &refusal)
 		assert.True(t, refusal.Budget)
-		assert.Contains(t, refusal.Error(), "$1.00")
+		assert.Equal(t, "the workspace has spent this month's budget for questions", refusal.Error())
 		_, err = testDB.Exec(`UPDATE foundry_questions SET charged_at=? WHERE id=?`, f.limits().Since.Add(-time.Hour), id)
 		require.NoError(t, err)
 		require.NoError(t, f.tryAsk(2, "", f.limits()))
@@ -343,7 +343,7 @@ func TestFoundryQuestionClaim(t *testing.T) {
 		refused := f.get(t, f.id(2))
 		assert.Equal(t, model.FoundryQuestionFailed, refused.Status)
 		require.NotNil(t, refused.Error)
-		assert.Contains(t, *refused.Error, "spent this month's $1.00")
+		assert.Contains(t, *refused.Error, "spent this month's budget for questions")
 		assert.NotNil(t, refused.FinishedAt)
 		assert.Zero(t, refused.ReservedMicros)
 	})
@@ -377,7 +377,7 @@ func TestFoundryQuestionClaim(t *testing.T) {
 	})
 
 	// A worker that died left its lease to lapse: another claims the
-	// question, its dead attempt's reservation charged as spent.
+	// question, charged what its dead attempt last reported.
 	t.Run("reclaims an expired lease and fences the old worker", func(t *testing.T) {
 		f := newQuestionFixture(t, "L4")
 		id := f.ask(t, 1, "")
@@ -385,13 +385,15 @@ func TestFoundryQuestionClaim(t *testing.T) {
 		claim.Lease = time.Millisecond
 		_, err := f.db.ClaimFoundryQuestion(ctx, "w1", claim)
 		require.NoError(t, err)
+		runningSpend(t, f.db, f.workspaceID, id, model.AIWorkQuestion, 70_000)
 		time.Sleep(20 * time.Millisecond)
 		q, err := f.db.ClaimFoundryQuestion(ctx, "w2", f.claim(f.limits()))
 		require.NoError(t, err)
 		require.NotNil(t, q)
 		assert.Equal(t, id, q.ID)
 		assert.Equal(t, 2, q.Attempts)
-		assert.Equal(t, int64(questionCap), q.Spend.USDMicros, "the dead attempt is charged its reservation")
+		assert.Equal(t, int64(70_000), q.Spend.USDMicros, "the dead attempt is charged what it reported")
+		assert.False(t, holdsSpend(t, id), "and holds nothing more, whatever this attempt does")
 		assert.Equal(t, int64(questionCap), q.ReservedMicros)
 		assert.ErrorIs(t, f.db.RenewFoundryQuestionLease(ctx, id, "w1", time.Minute), store.ErrNotFound)
 		assert.ErrorIs(t, f.db.AppendFoundryQuestionEvents(ctx, id, "w1", []json.RawMessage{json.RawMessage(`{}`)}), store.ErrNotFound)
@@ -505,9 +507,9 @@ func TestFoundryQuestionClaim(t *testing.T) {
 	})
 
 	// An attempt on a model priced free gives its reservation back as it
-	// starts: only the lease holder's running question, and then a lease it
-	// loses, or a cancel, charges nothing. Free attempts that stop again and
-	// again spend none of the month, so the next question is still asked.
+	// starts: only the lease holder's running question. Free attempts that
+	// stop again and again spend none of the month, so the next question is
+	// still asked.
 	t.Run("gives a free attempt's reservation back", func(t *testing.T) {
 		f := newQuestionFixture(t, "F1")
 		id := f.ask(t, 1, "")
@@ -902,18 +904,27 @@ func TestFoundryQuestionRun(t *testing.T) {
 	})
 
 	// A cancel ends the question at once; the running attempt finds its
-	// lease gone at its next write, and its reservation was charged.
+	// lease gone at its next write, and the question is charged what its
+	// attempts reported, this one and those settled before.
 	t.Run("cancels a queued or running question", func(t *testing.T) {
 		f := newQuestionFixture(t, "R4")
 		running := f.ask(t, 1, "")
 		queued := f.ask(t, 2, "")
 		_, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(f.limits()))
 		require.NoError(t, err)
+		runningSpend(t, f.db, f.workspaceID, running, model.AIWorkQuestion, 40_000)
+		require.NoError(t, f.db.SettleFoundryQuestion(ctx, running, "w1", model.FoundryQuestionOutcome{Status: model.FoundryQuestionQueued,
+			RetryAt: new(time.Now().Add(-time.Hour)), Error: "stopped", Spend: model.FoundryGraphJobSpend{USDMicros: 40_000}}))
+		_, err = f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(f.limits()))
+		require.NoError(t, err)
+		runningSpend(t, f.db, f.workspaceID, running, model.AIWorkQuestion, 25_000)
 
 		q, err := f.db.CancelFoundryQuestion(ctx, f.ontologyID, running)
 		require.NoError(t, err)
 		assert.Equal(t, model.FoundryQuestionCancelled, q.Status)
-		assert.Equal(t, int64(questionCap), q.Spend.USDMicros)
+		assert.Equal(t, int64(65_000), q.Spend.USDMicros)
+		assert.Nil(t, q.Error, "a cancel says nothing of its own")
+		assert.False(t, holdsSpend(t, running))
 		assert.Zero(t, q.ReservedMicros)
 		assert.NotNil(t, q.FinishedAt)
 		assert.ErrorIs(t, f.db.AppendFoundryQuestionEvents(ctx, running, "w1", []json.RawMessage{json.RawMessage(`{}`)}), store.ErrNotFound)

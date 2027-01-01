@@ -232,6 +232,24 @@
       ]
     },
     {
+      "description": "What the run has spent so far, its documents' calls and both models' together: sent after\neach call that was answered, or billed and then failed, as the call returns, whatever\ndocument is being committed. A call an artifact answers costs nothing and sends none. The\nlast one's `usage` is the totals', and the only word of what was spent by a run whose\nresult carries no totals, or never arrives.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "spent"
+        },
+        "usage": {
+          "description": "The run's spend so far.",
+          "$ref": "#/$defs/ExtractUsage"
+        }
+      },
+      "required": [
+        "event",
+        "usage"
+      ]
+    },
+    {
       "description": "The run ended; the result follows.",
       "type": "object",
       "properties": {
@@ -542,6 +560,36 @@
         "output_tokens",
         "replayed",
         "phases"
+      ]
+    },
+    "ExtractUsage": {
+      "description": "What an Extract's model calls have spent, as its `spent` events and [`ExtractTotals`] say it.",
+      "type": "object",
+      "properties": {
+        "input_tokens": {
+          "description": "Input tokens.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "description": "Output tokens.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "usd_micros": {
+          "description": "The cost, in millionths of a US dollar.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "usd_micros",
+        "input_tokens",
+        "output_tokens"
       ]
     },
     "FillOutcome": {

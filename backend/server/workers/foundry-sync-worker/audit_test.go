@@ -9,7 +9,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
-	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/store"
 )
 
@@ -95,7 +94,7 @@ func TestSweepAudit(t *testing.T) {
 // A worker built from its configuration sweeps its store with the
 // configured retention.
 func TestNewSweepsTheAuditLog(t *testing.T) {
-	cfg := config.Defaults()
+	cfg := hosted()
 	db := store.Unimplemented{}
 	task, err := New(Deps{Cfg: &cfg, DB: db})
 	if err != nil {

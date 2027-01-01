@@ -368,7 +368,7 @@ describe("the install default", () => {
     const SENT =
       "Founder’s turns on OpenAI’s models: Sent to OpenAI under your API key, with response storage off.";
     expect(await render(false, beside)).toContain(
-      `Runs on hosted providers through us, pay for what you use. ${ALSO}`,
+      `Runs on hosted providers through us, on the AI your plan includes. ${ALSO}`,
     );
     expect(await render(true, beside)).toContain(
       `Claude, from .env. ${ALSO} Sent to Anthropic under your API key. ${SENT}`,

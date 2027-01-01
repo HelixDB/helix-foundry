@@ -63,6 +63,10 @@ type Plan struct {
 	AutumnPlanID string
 	Rank         int
 	Sync         SyncRules
+	// AIAllowanceMicros is what a workspace's AI work may come to in one
+	// period, in millionths of a US dollar; 0 where the deployment sets no
+	// allowances.
+	AIAllowanceMicros int64
 }
 
 // Sold reports whether an Autumn plan grants it; Free never is.
@@ -85,7 +89,8 @@ func NewCatalog(plans []config.PlanConfig) (*Catalog, error) {
 		for _, m := range cfg.Sync.Capture {
 			rules.Capture = append(rules.Capture, Capture(m))
 		}
-		c.plans = append(c.plans, &Plan{Code: cfg.Code, DisplayName: cfg.DisplayName, AutumnPlanID: cfg.AutumnPlanID, Rank: i, Sync: rules})
+		c.plans = append(c.plans, &Plan{Code: cfg.Code, DisplayName: cfg.DisplayName, AutumnPlanID: cfg.AutumnPlanID, Rank: i, Sync: rules,
+			AIAllowanceMicros: cfg.AIAllowanceMicros()})
 	}
 	return c, nil
 }
@@ -162,6 +167,55 @@ func (Included) state() {}
 func (Trialing) state() {}
 func (Paid) state()     {}
 func (Ended) state()    {}
+
+// Allowance is how much AI a workspace's plan state includes, in millionths
+// of a US dollar, and the time that counts toward it.
+type Allowance struct {
+	Micros int64
+	// Since is when what it spent began to count.
+	Since time.Time
+	// ResetsAt is when it starts over, always after the moment it was asked
+	// for; nil when nothing says it will.
+	ResetsAt *time.Time
+}
+
+// AIAllowance is the allowance at now. A trial has trialMicros once, whole. A
+// plan has its amount each billing period, and the plan nobody buys has it
+// each calendar month, UTC. A workspace that ended keeps what it last had, for
+// work still running, and one refused a trial had none.
+func (s Status) AIAllowance(trialMicros int64, now time.Time) Allowance {
+	var a Allowance
+	var resets time.Time
+	switch state := s.State.(type) {
+	case Included:
+		year, month, _ := now.UTC().Date()
+		a = Allowance{Micros: s.Plan.AIAllowanceMicros, Since: time.Date(year, month, 1, 0, 0, 0, 0, time.UTC)}
+		resets = a.Since.AddDate(0, 1, 0)
+		if state.Trial != nil && state.Trial.Start.After(now) && state.Trial.Start.Before(resets) {
+			resets = state.Trial.Start
+		}
+	case Trialing:
+		a = Allowance{Micros: trialMicros, Since: state.Start}
+	case Paid:
+		a = Allowance{Micros: s.Plan.AIAllowanceMicros, Since: state.Start}
+		if !state.Cancelling || state.Next != nil {
+			resets = state.End
+		}
+	case Ended:
+		a.Since = state.Start
+		switch state.Why.(type) {
+		case TrialOver:
+			a.Micros = trialMicros
+		case PaidOver:
+			a.Micros = s.Plan.AIAllowanceMicros
+		}
+	}
+	// A period whose renewal is yet to be reported has an end that passed.
+	if resets.After(now) {
+		a.ResetsAt = &resets
+	}
+	return a
+}
 
 // EndedWhy is one of TrialOver, PaidOver and PersonHadTrial, never nil.
 type EndedWhy interface{ endedWhy() }

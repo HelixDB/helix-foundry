@@ -137,7 +137,7 @@ type FoundryAutomationRunOutput struct {
 	Error        string `json:"error,omitempty"`
 	// See FoundryVersionOutput.Definition: the description keeps the schema an object.
 	Trigger    any                           `json:"trigger,omitempty" jsonschema:"Untrusted: what fired it, its kind and the ids of the work it found."`
-	USDMicros  int64                         `json:"usd_micros"`
+	USDMicros  *int64                        `json:"usd_micros,omitempty"`
 	ThreadID   string                        `json:"thread_id,omitempty"`
 	CreatedAt  string                        `json:"created_at"`
 	FinishedAt string                        `json:"finished_at,omitempty"`
@@ -181,7 +181,7 @@ func (s *Service) addFoundryAutomationTools(server *mcp.Server, identity *Identi
 	addFoundryTool(s, server, identity, tool(toolFoundryGetWorkflow,
 		"Get one Foundry workflow with its spec and revision. "+automationSpecDoc), s.GetFoundryAutomation)
 	addFoundryTool(s, server, identity, tool(toolFoundryListWorkflowRuns,
-		"List one Foundry workflow's runs, newest first: their status, what fired them, their spend and error."), s.ListFoundryAutomationRuns)
+		"List one Foundry workflow's runs, newest first: their status, what fired them and their error."), s.ListFoundryAutomationRuns)
 	addFoundryTool(s, server, identity, tool(toolFoundryGetWorkflowRun,
 		"Get one run of a Foundry workflow with each step it ran: its status, output and error."), s.GetFoundryAutomationRun)
 }
@@ -293,7 +293,7 @@ func (s *Service) FoundryAutomation(workspaceID string, a *foundryv1.FoundryAuto
 // FoundryAutomationRun is r as the tools return it.
 func (s *Service) FoundryAutomationRun(workspaceID string, r *foundryv1.FoundryAutomationRun) FoundryAutomationRunOutput {
 	out := FoundryAutomationRunOutput{
-		ID: r.GetId(), AutomationID: r.GetAutomationId(), Status: r.GetStatus(), Error: r.GetError(), USDMicros: r.GetUsdMicros(), ThreadID: r.GetThreadId(),
+		ID: r.GetId(), AutomationID: r.GetAutomationId(), Status: r.GetStatus(), Error: r.GetError(), USDMicros: s.cost(r.GetUsdMicros()), ThreadID: r.GetThreadId(),
 		CreatedAt: protoTimestamp(r.GetCreatedAt()), FinishedAt: protoTimestamp(r.GetFinishedAt()),
 		URL: s.FoundryLink(workspaceID, "agents", r.GetAutomationId(), "runs", r.GetId()),
 	}

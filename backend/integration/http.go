@@ -686,7 +686,7 @@ func writeHTTPErrorCode(w http.ResponseWriter, err error, requestID string) (int
 		w.Header().Set("WWW-Authenticate", "Bearer")
 	case "not_found":
 		statusCode, message = http.StatusNotFound, "resource not found"
-	case "failed_precondition", "foundry_pro_required", "foundry_plan_ended", "account_needs_sign_in":
+	case "failed_precondition", "foundry_pro_required", "foundry_plan_ended", "account_needs_sign_in", AIAllowanceUsed:
 		statusCode = http.StatusPreconditionFailed
 	case "already_exists":
 		statusCode = http.StatusConflict

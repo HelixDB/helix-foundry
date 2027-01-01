@@ -5,7 +5,6 @@ import { FOUNDER, SELF_HOSTED } from "../../../shared/deployment";
 import {
   Button,
   ButtonLink,
-  KeyValue,
   Panel,
   Section,
   SkeletonText,
@@ -22,7 +21,8 @@ import { dashboardQueries } from "../dashboards/queries";
 import { lastLoadBadge } from "../ontology/parts";
 import { ontologyQueries } from "../ontology/queries";
 import { ontologyName } from "../ontology/scope";
-import { usageQuery, usageView } from "./usage";
+import { planQuery, planSummary } from "./plan";
+import { aiUsage, saysAiUsed, usageQuery } from "./usage";
 import { errorText } from "../../api";
 
 /** One figure: what it counts, its number, and more in words. */
@@ -46,10 +46,10 @@ function Stat({
 
 /**
  * Settings › Observability: what the workspace's ontologies, dashboards,
- * Founder threads and agents are doing, and what its AI spent this month,
- * from the lists the other pages read (no read of its own): the figures,
- * the agents' runs (AgentRunsOverview), this month's spend by task (hosted,
- * as Usage) and each ontology's last load. A figure still being read, or
+ * Founder threads and agents are doing, and how much of its plan's AI it
+ * has used (hosted, as Usage says it, where there is a Usage), from the lists the other pages read
+ * (no read of its own): the figures, the agents' runs (AgentRunsOverview)
+ * and each ontology's last load. A figure still being read, or
  * that can't be, is a dash. Threads are the caller's, in a Founder build,
  * counted from their first page (50, then "50+"); "published" counts
  * dashboards' live public links, where the build has them.
@@ -60,8 +60,13 @@ export function ObservabilityPage() {
     ontologies = list.data?.ontologies,
     dashboards = useQuery(dashboardQueries.list(ws)).data?.dashboards,
     threads = useQuery({ ...agentQueries.threads(ws), enabled: FOUNDER }).data,
-    usage = useQuery({ ...usageQuery(ws), enabled: !SELF_HOSTED });
-  const view = usageView(usage.data?.usage),
+    usage = useQuery({ ...usageQuery(ws), enabled: !SELF_HOSTED }),
+    plan = planSummary(
+      useQuery({ ...planQuery(ws), enabled: !SELF_HOSTED }).data,
+    );
+  const ai =
+      usage.data?.ai &&
+      aiUsage(usage.data.ai, plan.state === "trial" ? plan.endsAt : null),
     loaded = ontologies?.filter((o) => o.currentLoad).length,
     pinned = dashboards?.filter((d) => d.pinned).length,
     published = dashboards?.filter(
@@ -99,38 +104,27 @@ export function ObservabilityPage() {
             note="Your Founder chats"
           />
         )}
-        {!SELF_HOSTED && (
+        {!SELF_HOSTED && (!usage.data || saysAiUsed(usage.data)) && (
           <Stat
-            label="AI spend"
-            value={!usage.data && usage.isError ? "Unavailable" : view.total}
-            note="This month"
+            label="AI used"
+            value={
+              ai
+                ? ai.ownKey
+                  ? "Your own key"
+                  : ai.used
+                : usage.isPending
+                  ? "—"
+                  : "Unavailable"
+            }
+            note={
+              ai?.ownKey
+                ? "Work runs on your own model key"
+                : ai?.until || undefined
+            }
           />
         )}
       </dl>
       <AgentRunsOverview />
-      {!SELF_HOSTED && (
-        <Section
-          title="AI spend this month"
-          description={
-            view.resets ? `Caps start again on ${view.resets}.` : undefined
-          }
-          actions={
-            <ButtonLink size="sm" to={paths.settings("usage")}>
-              Usage
-            </ButtonLink>
-          }
-        >
-          <Panel>
-            <KeyValue
-              columns={2}
-              items={view.rows.map((r) => ({
-                label: r.label,
-                value: r.spent + (r.cap?.of ? " " + r.cap.of : ""),
-              }))}
-            />
-          </Panel>
-        </Section>
-      )}
       <Section
         title="Ontologies"
         description="Each one’s last load."

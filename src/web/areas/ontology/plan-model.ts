@@ -1,5 +1,6 @@
 import { ApiError, sentence } from "../../api";
 import { plural } from "../../kit/util";
+import { SHOWS_COST } from "../../../shared/deployment";
 import { isRecord } from "../../../shared/json";
 import type * as wfe from "../../../shared/wfe";
 import { formatUsd } from "../documents/model";
@@ -218,7 +219,8 @@ export const HOLD_ACTION_WORDS: Record<HoldAction["kind"], string> = {
   retry: "Try again",
   apply: "Add and redraft",
   skip: "Skip",
-  raise: "Raise and continue",
+  // A hosted plan names no amount: continuing raises it by what is left.
+  raise: SHOWS_COST ? "Raise and continue" : "Continue",
 };
 
 /**
@@ -342,17 +344,20 @@ export function holdCopy(plan: wfe.OntologyPlan): HoldCopy | null {
           (sum, e, i) => sum + (drafted.has(i) ? 0 : micros(e.usdMicros)),
           0,
         ),
-        from = Math.max(ceiling, spent);
+        from = Math.max(ceiling, spent),
+        raise: HoldAction = {
+          kind: "raise",
+          minUsdMicros: spent + 1,
+          suggestedUsdMicros:
+            remaining > 0 ? from + remaining : Math.ceil(from * 1.5) || 1,
+        };
       return copy(
-        `Reached the ${formatUsd(ceiling)} ceiling. A run may pass it by up to one step.`,
-        [
-          {
-            kind: "raise",
-            minUsdMicros: spent + 1,
-            suggestedUsdMicros:
-              remaining > 0 ? from + remaining : Math.ceil(from * 1.5) || 1,
-          },
-        ],
+        SHOWS_COST
+          ? `Reached the ${formatUsd(ceiling)} ceiling. A run may pass it by up to one step.`
+          : "It has used more AI than this plan was expected to. Continue to draft the rest.",
+        // Once plans include AI the WFE says no amount to raise it from, and
+        // raises the ceiling itself.
+        [SHOWS_COST || ceiling ? raise : { kind: "continue" }],
       );
     }
     case "driver_gone":
@@ -390,6 +395,11 @@ export function holdCopy(plan: wfe.OntologyPlan): HoldCopy | null {
       );
     case "paused":
       return copy("Paused.", [{ kind: "continue" }]);
+    case "allowance":
+      return copy(
+        plan.holdDetail || "This workspace has used its AI for this period.",
+        [],
+      );
   }
 }
 
@@ -434,15 +444,15 @@ function waitWords(secs: number) {
 }
 
 /**
- * What a plan is expected to cost and take, in a line, and what the rates
- * came from (the backend's draftplan.StepRates): the workspace's own
+ * What a plan is expected to cost (an install's) and take, in a line, and
+ * what the rates came from (the backend's draftplan.StepRates): the workspace's own
  * subgraph drafts (`measured`); else its whole drafts (3 or more
  * `samples`), whose spend is scaled up as a subgraph draft spends more a
  * source; else the defaults. Null without an estimate.
  *
  * @example
  * estimateLine({ usdMicros: "3750000", secs: "675", entries: [{ units: 9 }, { units: 6 }], samples: 0, measured: false });
- * // "About $3.75 and 11 minutes for 2 subgraphs of 15 sources, at default rates until this workspace has 3 drafts to measure."
+ * // "About 11 minutes for 2 subgraphs of 15 sources, at default rates until this workspace has 3 drafts to measure."
  */
 export function estimateLine(
   estimate: wfe.PlanEstimate | null | undefined,
@@ -450,14 +460,19 @@ export function estimateLine(
   if (!estimate) return null;
   const entries = estimate.entries ?? [],
     units = entries.reduce((sum, e) => sum + micros(e.units), 0),
-    samples = micros(estimate.samples);
+    samples = micros(estimate.samples),
+    wait = waitWords(micros(estimate.secs));
   const basis = estimate.measured
     ? `at this workspace’s rates from its last ${plural(samples, "subgraph draft")}.`
     : samples >= 3
-      ? `at this workspace’s rates from its last ${plural(samples, "draft")}, with spend scaled up for drafting one subgraph at a time until 3 subgraph drafts measure it.`
+      ? `at this workspace’s rates from its last ${plural(samples, "draft")}${SHOWS_COST ? ", with spend scaled up for drafting one subgraph at a time until 3 subgraph drafts measure it" : ""}.`
       : "at default rates until this workspace has 3 drafts to measure.";
   return (
-    `About ${formatUsd(micros(estimate.usdMicros))} and ${waitWords(micros(estimate.secs))}` +
+    (SHOWS_COST
+      ? `About ${formatUsd(micros(estimate.usdMicros))} and ${wait}`
+      : wait.startsWith("under")
+        ? `Takes ${wait}`
+        : `About ${wait}`) +
     ` for ${plural(entries.length, "subgraph")} of ${plural(units, "source")}, ` +
     basis
   );

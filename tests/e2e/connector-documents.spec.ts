@@ -258,7 +258,7 @@ test("picks a connection's sets in Generate, grouped under it", async ({
     "Transcripts",
   ]);
   await expect(sets).toContainText(
-    "its syncs write these sets; extraction draws on the month’s budget",
+    "its syncs write these sets; extracting them uses the workspace’s AI",
   );
   await expect(own.getByRole("listitem").first()).toContainText(
     "418 documents; the agent reads the 5 newest",

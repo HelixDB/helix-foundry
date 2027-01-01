@@ -58,6 +58,7 @@ import { ForgotPasswordPage, ResetPasswordPage, SignUpPage } from "./password";
 import { WorkspacePicker } from "./areas/workspace/picker";
 import { myAccessQuery } from "./areas/workspace/access-api";
 import { planQuery, planSummary } from "./areas/workspace/plan";
+import { AllowanceBanner } from "./areas/workspace/allowance";
 import { PlanRefused } from "./areas/workspace/plan-ended";
 import { rolesQuery } from "./areas/workspace/roles-api";
 import { PageScope } from "./areas/workspace/roles-access";
@@ -279,6 +280,11 @@ function WorkspaceView({
           onSwitch={onSwitch}
           switching={switching}
         >
+          {!SELF_HOSTED && (
+            <ChromeBoundary name="AI usage" fallback={null}>
+              <AllowanceBanner key={current.id} />
+            </ChromeBoundary>
+          )}
           {/* A local or team build signs no connector in through Helix, so
             no account can break, and a grantee reads no connectors. */}
           {!SELF_HOSTED && !grantee && (

@@ -1,107 +1,60 @@
-/* Settings › Usage (usage-page.tsx, usage-charts.tsx): the month's total in
-   the panel's head, the daily chart under its legend, and the caps' chart,
-   its rows labelled with their values. Series are --hf-chart-1 (loads)
-   and --hf-chart-2 (questions); a cap's bar is --hf-chart-1, warning from
-   80% and danger once full, always said in its label too. */
-.wk-usage-total {
-  color: var(--hf-text);
-  font-size: 22px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.wk-usage-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 0 0 var(--hf-space-1);
-  padding: 0;
-  color: var(--hf-text-2);
-  font-size: var(--hf-text-sm);
-  list-style: none;
-}
-.wk-usage-legend li {
-  display: inline-flex;
+/* Settings › Usage (usage-page.tsx): the bar with its percent at its end,
+   then a plain table of two columns, a kind of work (what it is under it)
+   and its part, right-aligned under the percent. */
+.wk-usage-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px;
+  gap: 16px;
 }
-.wk-usage-swatch {
-  display: inline-block;
-  flex: none;
-  width: 10px;
+.wk-usage-bar .wk-meter {
   height: 10px;
-  border-radius: 3px;
 }
-.wk-usage-swatch.is-series-1 {
-  background: var(--hf-chart-1);
+.wk-usage-used {
+  color: var(--hf-text);
+  font-size: var(--hf-text-base);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.wk-usage-swatch.is-series-2 {
-  background: var(--hf-chart-2);
+.wk-usage-used.is-full {
+  color: var(--hf-danger-text);
 }
-.wk-usage-chart {
-  position: relative;
+.wk-usage-bar + .wk-note {
+  margin-top: 10px;
+}
+.wk-usage-table {
   width: 100%;
-  min-width: 0;
-}
-.wk-usage-chart .recharts-cartesian-grid line {
-  stroke: var(--hf-border);
-}
-.wk-usage-chart .recharts-cartesian-axis-line {
-  stroke: var(--hf-border-strong);
-}
-.wk-usage-chart .recharts-cartesian-axis-tick-value {
-  fill: var(--hf-muted);
-  font-size: var(--hf-text-xs);
+  margin-top: var(--hf-space-3);
+  border-collapse: collapse;
   font-variant-numeric: tabular-nums;
 }
-.wk-usage-chart .recharts-tooltip-cursor,
-.wk-usage-chart .wk-usage-cursor {
-  fill: var(--hf-hover);
-}
-.wk-usage-chart .recharts-surface:focus-visible {
-  outline: 2px solid var(--hf-focus);
-  outline-offset: 2px;
-}
-.wk-usage-chart .recharts-surface:focus:not(:focus-visible) {
-  outline: none;
-}
-/* Stacked segments keep a 1px edge of the panel's surface between them. */
-.wk-usage-bar-series .recharts-rectangle {
-  stroke: var(--hf-raised);
-  stroke-width: 1px;
-}
-.wk-usage-bar-series.is-series-1 .recharts-rectangle {
-  fill: var(--hf-chart-1);
-}
-.wk-usage-bar-series.is-series-2 .recharts-rectangle {
-  fill: var(--hf-chart-2);
-}
-/* A cap's row: its name, then its value and how much is used. */
-.wk-usage-cap-name {
-  fill: var(--hf-text);
+.wk-usage-table th,
+.wk-usage-table td {
+  max-width: none;
+  padding: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--hf-border);
+  background: none;
+  color: var(--hf-text);
   font-size: var(--hf-text-sm);
-  font-weight: 500;
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
 }
-.wk-usage-cap-value {
-  fill: var(--hf-muted);
+.wk-usage-table thead th {
+  border-top: 0;
+  color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-variant-numeric: tabular-nums;
 }
-.wk-usage-track {
-  fill: var(--hf-sunken);
+.wk-usage-table td,
+.wk-usage-table th:last-child:not([scope="row"]) {
+  text-align: right;
+  white-space: nowrap;
 }
-.wk-usage-cap-bar .recharts-rectangle.is-room,
-.wk-usage-cap-bar .is-room .recharts-rectangle {
-  fill: var(--hf-chart-1);
-}
-.wk-usage-cap-bar .recharts-rectangle.is-warn,
-.wk-usage-cap-bar .is-warn .recharts-rectangle {
-  fill: var(--hf-warning);
-}
-.wk-usage-cap-bar .recharts-rectangle.is-full,
-.wk-usage-cap-bar .is-full .recharts-rectangle {
-  fill: var(--hf-danger);
-}
-/* What running questions hold: the bar's colour, paler. */
-.wk-usage-cap-bar.is-held .recharts-rectangle {
-  fill-opacity: 0.4;
+.wk-usage-table small {
+  display: block;
+  margin-top: 2px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  line-height: 1.4;
 }

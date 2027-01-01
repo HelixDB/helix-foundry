@@ -68,7 +68,7 @@ func (t *Task) refresh(ctx context.Context) {
 // re-read that left some still unread, up to 6 hours, for about a week
 // (model.FoundryLoadUnread.RereadAt). An ontology with a live job waits for
 // its end; a month whose budget for work no one started is spent waits for
-// the next. Choosing this over a "read again" action a person takes: the
+// the next, and a workspace whose AI is used up until there is more. Choosing this over a "read again" action a person takes: the
 // failure is the provider's, which no owner fixes on Helix's key, a
 // re-read the model refuses again costs nothing, and a person may never
 // notice (the loads of 2026-11-14 sat unread for days).
@@ -82,8 +82,14 @@ func (t *Task) reread(ctx context.Context) {
 			return
 		}
 		for _, o := range owed {
+			if standing, err := t.meter.NewWork(ctx, t.models, o.WorkspaceID); err != nil || standing != nil && standing.UsedUp != nil {
+				if err != nil {
+					log.From(ctx).Warn("read the workspace's ai allowance failed", "workspace", o.WorkspaceID, "err", err)
+				}
+				continue
+			}
 			queued, err := t.queue.QueueFoundryReread(ctx, o.WorkspaceID, o.ID, classes, &model.FoundryGraphJob{ID: id.New()},
-				t.deps.Cfg.Foundry.Graph.MonthBudget(t.now()), t.now())
+				t.deps.Cfg.FoundryAt(t.now()).Graph.MonthBudget(t.now()), t.now())
 			if err != nil {
 				log.From(ctx).Warn("queue foundry re-read failed", "ontology", o.ID, "err", err)
 				continue
@@ -97,5 +103,46 @@ func (t *Task) reread(ctx context.Context) {
 			return
 		}
 		afterID = owed[len(owed)-1].ID
+	}
+}
+
+// goOn goes on with each load the workspace's AI allowance stopped once there
+// is AI to spend again: the allowance started over, the plan now includes
+// more, or new work runs on a key of the workspace's own. Nobody presses
+// anything for it. At least model.AIPartLeast must be left, or half of an
+// allowance under twice that: on less, a load would stop at its first document
+// and be queued again at every poll. An ontology with a live job waits for its
+// end.
+func (t *Task) goOn(ctx context.Context) {
+	afterID := ""
+	for ctx.Err() == nil {
+		waiting, err := t.queue.ListFoundryAllowanceWaits(ctx, afterID, t.cfg.ScheduleBatch)
+		if err != nil {
+			log.From(ctx).Error("list foundry loads waiting for the ai allowance failed", "err", err)
+			return
+		}
+		for _, o := range waiting {
+			standing, err := t.meter.NewWork(ctx, t.models, o.WorkspaceID)
+			if err != nil {
+				log.From(ctx).Warn("read the workspace's ai allowance failed", "workspace", o.WorkspaceID, "err", err)
+				continue
+			}
+			if standing != nil && standing.Allowance.Micros-standing.SpentMicros < min(model.AIPartLeast, standing.Allowance.Micros/2) {
+				continue
+			}
+			queued, err := t.queue.QueueFoundryAllowanceWake(ctx, o.WorkspaceID, o.ID, id.New(), t.deps.Cfg.FoundryAt(t.now()).Graph.MonthBudget(t.now()))
+			if err != nil {
+				log.From(ctx).Warn("go on with a foundry load failed", "ontology", o.ID, "err", err)
+				continue
+			}
+			if queued {
+				allowanceWakes.Inc()
+				log.From(ctx).Info("went on with a load the workspace's ai allowance had stopped", "ontology", o.ID)
+			}
+		}
+		if len(waiting) < t.cfg.ScheduleBatch {
+			return
+		}
+		afterID = waiting[len(waiting)-1].ID
 	}
 }

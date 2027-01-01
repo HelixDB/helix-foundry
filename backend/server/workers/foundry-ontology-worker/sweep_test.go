@@ -29,6 +29,8 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/migrations"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // The run sweep's tests run a plan end to end on the test MySQL server
@@ -354,7 +356,7 @@ WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 
 
 // newTask is a worker over the harness's store, generator and agent.
 func (h *sweepHarness) newTask(cfg config.OntologyConfig) *Task {
-	return &Task{cfg: cfg, lanes: lanes(cfg), graph: config.GraphConfig{MonthlyUSD: 100, MaxJobUSD: 20}, queue: h.db, generator: h.gen,
+	return &Task{cfg: cfg, lanes: lanes(cfg), graphBudget: config.GraphConfig{MonthlyUSD: 100, MaxJobUSD: 20}.MonthBudget, allowance: unlimited, queue: h.db, generator: h.gen,
 		reviser: &reviser{db: h.db, agent: h.reviser}, plans: h.db, planDeps: draftplan.Deps{Store: h.db, AI: h.ai, MaxTables: cfg.MaxTables, MaxDocumentSets: cfg.MaxDocumentSets},
 		driver: draftplan.Managers(h.team), workerID: "worker-" + id.New(), now: time.Now, finishPause: time.Millisecond}
 }
@@ -664,6 +666,61 @@ func TestRunSweep(t *testing.T) {
 		h = newSweepHarness(t)
 		h.gen.spend = 0
 		p = h.confirm(h.plan("core", "sales"), false, 1, false)
+		h.settle()
+		h.done(p.ID, 2)
+	})
+
+	// With the workspace's AI used up no step is queued: the plan holds and
+	// waits for no one, longer than for a person. The sweep looks again every
+	// ten minutes and goes on by itself once there is more.
+	t.Run("holds while the workspace's AI is used up, and goes on by itself", func(t *testing.T) {
+		h := newSweepHarness(t)
+		p := h.confirm(h.plan("core", "sales"), false, 5_000_000, false)
+		ledger := &allowancetest.Ledger{}
+		ledger.Use(allowancetest.Allowance)
+		meter, reads, key, clock := ledger.Meter(), 0, ai.SourceHelix, time.Now()
+		h.task.now = func() time.Time { return clock }
+		h.task.allowance = func(ctx context.Context, ws string) (*allowance.Status, error) {
+			reads++
+			return meter.NewWork(ctx, allowancetest.Key(key), ws)
+		}
+		h.settle()
+		held := h.holds(p.ID, model.HoldAllowance, 1)
+		if !strings.Contains(held.Hold.Detail, "used its AI") || time.Until(*held.ExpiresAt) < model.HoldingPlanTTL+24*time.Hour {
+			t.Fatalf("hold %+v until %s", held.Hold, held.ExpiresAt)
+		}
+		if got := h.steps(p.ID); len(got) != 1 {
+			t.Fatalf("%d steps, want the one it had", len(got))
+		}
+
+		// Still used up ten minutes on, it stays as it is.
+		clock = clock.Add(allowanceRetry)
+		h.settle()
+		if again := h.holds(p.ID, model.HoldAllowance, 1); again.Revision != held.Revision {
+			t.Fatal("a plan that waits was written again")
+		}
+		key = ai.SourceWorkspace
+		before := reads
+		h.settle()
+		if h.holds(p.ID, model.HoldAllowance, 1); reads != before {
+			t.Fatal("it was looked at again within ten minutes")
+		}
+		clock = clock.Add(allowanceRetry)
+		h.settle()
+		h.done(p.ID, 2)
+	})
+
+	// Where the workspace stands can't be read: the plan stays as it is, and
+	// the next sweep reads again.
+	t.Run("waits while the workspace's AI can't be read", func(t *testing.T) {
+		h := newSweepHarness(t)
+		p := h.confirm(h.plan("core", "sales"), false, 5_000_000, false)
+		h.task.allowance = func(context.Context, string) (*allowance.Status, error) { return nil, errors.New("away") }
+		h.settle()
+		if got := h.read(p.ID); got.State != model.PlanRunning || len(h.steps(p.ID)) != 1 {
+			t.Fatalf("plan %s %+v", got.State, got.Hold)
+		}
+		h.task.allowance = unlimited
 		h.settle()
 		h.done(p.ID, 2)
 	})

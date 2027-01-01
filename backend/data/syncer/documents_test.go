@@ -60,6 +60,8 @@ type documentRows struct {
 	spend      map[string]int64
 	otherSpend int64
 	graphSpend int64
+	// aiUsedUp is a workspace that has used the AI its plan includes.
+	aiUsedUp   bool
 	skipped    map[string]bool
 	spendReads int
 	marks      int
@@ -1649,7 +1651,9 @@ func TestSyncerDocumentPause(t *testing.T) {
 		t.Helper()
 		kind := newWindowKind(connector.CaptureCursor, 3, n2, n1)
 		f := newNoteFixture(t, kind)
-		f.syncer.Allowances = map[string]model.FoundrySetAllowance{"fake": {SetMicros: 5e6, WorkspaceMicros: 20e6}}
+		f.syncer.Allowances = func(time.Time) map[string]model.FoundrySetAllowance {
+			return map[string]model.FoundrySetAllowance{"fake": {SetMicros: 5e6, WorkspaceMicros: 20e6}}
+		}
 		f.run(t, "sync-1")
 		return kind, f, f.store.setOf("notes").ID
 	}
@@ -1673,6 +1677,7 @@ func TestSyncerDocumentPause(t *testing.T) {
 		{"the workspace's allowance spent", func(r *documentRows, set string) { r.spend[set], r.otherSpend = 1e6, 19e6 }, true},
 		{"the workspace's allowance not quite spent", func(r *documentRows, set string) { r.spend[set], r.otherSpend = 1e6, 19e6-1 }, false},
 		{"the month's share for work no person started spent", func(r *documentRows, _ string) { r.graphSpend = 40e6 }, true},
+		{"the workspace's AI used up", func(r *documentRows, _ string) { r.aiUsedUp = true }, true},
 		{"the month's share not quite spent", func(r *documentRows, _ string) { r.graphSpend = 40e6 - 1 }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1729,7 +1734,9 @@ func TestSyncerDocumentPause(t *testing.T) {
 		t.Run("writes a set's first documents with "+c.name+" spent, then pauses", func(t *testing.T) {
 			kind := newWindowKind(connector.CaptureCursor, 3, n2, n1)
 			f := newNoteFixture(t, kind)
-			f.syncer.Allowances = map[string]model.FoundrySetAllowance{"fake": {SetMicros: 5e6, WorkspaceMicros: 20e6}}
+			f.syncer.Allowances = func(time.Time) map[string]model.FoundrySetAllowance {
+				return map[string]model.FoundrySetAllowance{"fake": {SetMicros: 5e6, WorkspaceMicros: 20e6}}
+			}
 			c.spend(&f.store.documentRows)
 			f.run(t, "sync-1")
 			set := f.store.setOf("notes").ID
@@ -1896,7 +1903,9 @@ func TestSyncerDocumentPause(t *testing.T) {
 	})
 	t.Run("leaves a kind without an allowance alone", func(t *testing.T) {
 		f := newNoteFixture(t, newWindowKind(connector.CaptureCursor, 3, n2, n1))
-		f.syncer.Allowances = map[string]model.FoundrySetAllowance{"events": {SetMicros: 1, WorkspaceMicros: 1}}
+		f.syncer.Allowances = func(time.Time) map[string]model.FoundrySetAllowance {
+			return map[string]model.FoundrySetAllowance{"events": {SetMicros: 1, WorkspaceMicros: 1}}
+		}
 		f.store.graphSpend = 50e6
 		f.run(t, "sync-1")
 		if len(f.held(t, "notes")) != 2 || f.store.spendReads != 0 || f.store.publishes[0].Fan.SystemOnly {

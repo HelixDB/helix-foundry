@@ -433,6 +433,8 @@ func newFixture(t *testing.T, stripeURL, kind string, settings string, p planRea
 			MonthBudget: func(time.Time) model.FoundryGraphBudget {
 				return model.FoundryGraphBudget{CapMicros: 50e6, ReserveMicros: 10e6}
 			},
+			Allowances: func(time.Time) map[string]model.FoundrySetAllowance { return nil },
+			AIUsedUp:   func(context.Context, string) (bool, error) { return store.aiUsedUp, nil },
 		},
 		store: store, snapshots: snapshots, documents: documents,
 		sync: newSync("sync-1"),
@@ -2596,7 +2598,9 @@ func TestSyncerEventSourceDocuments(t *testing.T) {
 	log := &eventLog{store: f.store, objects: f.snapshots}
 	f.syncer.Catalog = connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{
 		Batches: log, Objects: f.snapshots, Budget: events.ReadBudget{Batches: 1000, Pieces: 50000, Bytes: 128 << 20}, Extracted: 2})
-	f.syncer.Allowances = map[string]model.FoundrySetAllowance{"events": {SetMicros: 5e6, WorkspaceMicros: 20e6}}
+	f.syncer.Allowances = func(time.Time) map[string]model.FoundrySetAllowance {
+		return map[string]model.FoundrySetAllowance{"events": {SetMicros: 5e6, WorkspaceMicros: 20e6}}
+	}
 	body := func(id, reply string) string { return fmt.Sprintf("# %s\n\n- Piece: %s\n\n%s", reply, id, reply) }
 	at := func(seq int) time.Time { return time.Date(2026, 10, 24, 12, 0, seq, 0, time.UTC) }
 	syncAs := func(id string, mode model.ConnectorSyncMode) {
@@ -2702,7 +2706,9 @@ func TestSyncerEventSourceResend(t *testing.T) {
 	log := &eventLog{store: f.store, objects: f.snapshots}
 	f.syncer.Catalog = connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{
 		Batches: log, Objects: f.snapshots, Budget: events.ReadBudget{Batches: 1000, Pieces: 50000, Bytes: 128 << 20}, Extracted: window})
-	f.syncer.Allowances = map[string]model.FoundrySetAllowance{"events": {SetMicros: 5e6, WorkspaceMicros: 20e6}}
+	f.syncer.Allowances = func(time.Time) map[string]model.FoundrySetAllowance {
+		return map[string]model.FoundrySetAllowance{"events": {SetMicros: 5e6, WorkspaceMicros: 20e6}}
+	}
 	f.syncer.MaxRows = 2000
 	pieces := func(prefix string, n int) []string {
 		out := make([]string, n)

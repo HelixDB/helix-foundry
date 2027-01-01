@@ -1,3 +1,4 @@
+import { SHOWS_COST } from "../../../shared/deployment";
 import "./automations.css";
 import { Suspense, lazy, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -109,7 +110,7 @@ export function AgentRunsOverview() {
       <EmptyState
         illustration="agents"
         title="No agents yet"
-        text="Their runs show here: how many succeeded, failed or wait for someone, and what they spent."
+        text="Their runs show here: how many succeeded, failed or wait for someone."
         action={
           query.data.canCreate && (
             <ButtonLink
@@ -155,11 +156,13 @@ export function AgentRunsOverview() {
           note="actions its owner runs or dismisses"
           tone={waiting ? "waiting" : undefined}
         />
-        <Stat
-          label="Spend"
-          value={usdText(totals.usdMicros)}
-          note="by its Founder steps"
-        />
+        {SHOWS_COST && (
+          <Stat
+            label="Spend"
+            value={usdText(totals.usdMicros)}
+            note="by its Founder steps"
+          />
+        )}
       </dl>
       {!!summary?.byDay?.length && (
         <Suspense fallback={<div className="au-chart" aria-busy="true" />}>

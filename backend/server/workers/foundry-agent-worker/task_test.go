@@ -2,6 +2,7 @@ package foundryagentworker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/slack/slackuser"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // queue hands out its turns once each and records how they were settled.
@@ -98,9 +100,9 @@ func (w *titles) Write(_ context.Context, turn *model.FoundryAgentTurn) bool {
 
 func newTask(err error) (*Task, *queue) {
 	q := &queue{settled: map[string]model.FoundryAgentTurnOutcome{}, events: map[string][]json.RawMessage{}}
-	cfg := config.Defaults().Foundry.Agent
-	cfg.Enabled = true
-	return &Task{cfg: cfg, automations: config.Defaults().Foundry.Automations, queue: q, runner: fakeRunner{err: err}, workerID: "w1", now: time.Now,
+	foundry := config.Defaults().Foundry
+	foundry.Agent.Enabled = true
+	return &Task{cfg: foundry.Agent, limits: func(time.Time) config.Foundry { return foundry }, queue: q, runner: fakeRunner{err: err}, workerID: "w1", now: time.Now,
 		slots: make(chan struct{}, 2), titles: &titles{}}, q
 }
 
@@ -233,7 +235,9 @@ func TestOffItClaimsNothing(t *testing.T) {
 
 func TestClaimKeepsAutomationsApart(t *testing.T) {
 	task, _ := newTask(nil)
-	task.automations.MonthlyUSD, task.automations.MaxRunning = 7, 1
+	foundry := task.limits(task.now())
+	foundry.Automations.MonthlyUSD, foundry.Automations.MaxRunning = 7, 1
+	task.limits = func(time.Time) config.Foundry { return foundry }
 	claim := task.claim()
 	require.Equal(t, task.cfg.MonthlyMicros(), claim.Limits.CapMicros)
 	require.EqualValues(t, 7_000_000, claim.Automations.CapMicros, "automations' turns spend a budget of their own")
@@ -411,4 +415,37 @@ type mailRunner struct {
 
 func (r mailRunner) Run(context.Context, *model.FoundryAgentTurn) (*agent.Attempt, error) {
 	return &agent.Attempt{MailRead: r.mailRead}, r.err
+}
+
+// A failure that says when to try again is tried then, its attempt given
+// back; any other after the worker's own wait.
+func TestAnUncountedFailureWaitsAsLongAsItSays(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	for _, after := range []time.Duration{0, 10 * time.Minute} {
+		task, q := newTask(&agent.Failure{Message: "waiting", Uncounted: true, After: after})
+		task.now = func() time.Time { return now }
+		task.process(context.Background(), turn(task.cfg.MaxAttempts))
+		end := q.settled["t1"]
+		require.NotNil(t, end.RetryAt)
+		assert.Equal(t, now.Add(cmp.Or(after, task.cfg.RetryBackoff)), *end.RetryAt)
+		assert.True(t, end.Uncounted)
+	}
+}
+
+// From the day the AI a plan includes decides, people's turns and agents' have
+// no month to spend, and what may run at once stays.
+func TestClaimHasNoMonthOnceTheAllowanceDecides(t *testing.T) {
+	task, _ := newTask(nil)
+	cfg := config.Defaults()
+	cfg.Billing = allowancetest.Billing()
+	cfg.Billing.AllowanceFrom = task.now().Add(time.Hour)
+	task.limits = cfg.FoundryAt
+	before := task.claim()
+	assert.Equal(t, cfg.Foundry.Agent.MonthlyMicros(), before.Limits.CapMicros)
+	task.now = func() time.Time { return cfg.Billing.AllowanceFrom }
+	claim := task.claim()
+	assert.Equal(t, model.NoCap, claim.Limits.CapMicros)
+	assert.Equal(t, model.NoCap, claim.Automations.CapMicros)
+	assert.Equal(t, before.Limits.Running, claim.Limits.Running)
+	assert.Equal(t, before.Limits.PerHour, claim.Limits.PerHour)
 }

@@ -27,6 +27,7 @@ import (
 //     linked when it names a URL; an emoticon is its emoji;
 //   - a task list is a Markdown task list, of "[ ]" and "[x]" items;
 //   - an image and a placeholder, which have no text, are left out;
+//   - a date is its day;
 //   - any other macro or element keeps its body's text and drops its
 //     parameters.
 //
@@ -36,9 +37,9 @@ var (
 	// confluenceCDATA is a CDATA section, which an HTML parser reads as a
 	// comment: its text is escaped in its place first.
 	confluenceCDATA = regexp.MustCompile(`(?s)<!\[CDATA\[(.*?)\]\]>`)
-	// confluenceSelfClosing is an empty ac: or ri: element written
+	// confluenceSelfClosing is an empty ac:, ri: or time element written
 	// <x/>, which an HTML parser reads as left open: it is closed first.
-	confluenceSelfClosing = regexp.MustCompile(`<((?:ac|ri):[a-z-]+)((?:\s[^<>]*?)?)\s*/>`)
+	confluenceSelfClosing = regexp.MustCompile(`<((?:ac|ri):[a-z-]+|time)((?:\s[^<>]*?)?)\s*/>`)
 	// confluenceEmptyQuote is a quote's blank line, which the converter
 	// writes with a trailing space.
 	confluenceEmptyQuote = regexp.MustCompile(`(?m)^(>+) +$`)
@@ -75,11 +76,11 @@ func confluenceMarkdown(storage, site string) (string, error) {
 	return confluenceTaskMarks.Replace(confluenceEmptyQuote.ReplaceAllString(string(out), "$1")), err
 }
 
-// confluenceRewrite replaces every ac: and ri: element under n with the
+// confluenceRewrite replaces every ac:, ri: and time element under n with the
 // HTML it stands for, rewriting what that holds in turn.
 func confluenceRewrite(n *xhtml.Node) {
 	for c := n.FirstChild; c != nil; {
-		if c.Type != xhtml.ElementNode || !strings.Contains(c.Data, ":") {
+		if c.Type != xhtml.ElementNode || c.Data != "time" && !strings.Contains(c.Data, ":") {
 			confluenceRewrite(c)
 			c = c.NextSibling
 			continue
@@ -98,10 +99,15 @@ func confluenceRewrite(n *xhtml.Node) {
 	}
 }
 
-// confluenceReplace is what an ac: or ri: element stands for: new nodes,
+// confluenceReplace is what an ac:, ri: or time element stands for: new nodes,
 // or its own children taken out of it. Never the element itself.
 func confluenceReplace(n *xhtml.Node) []*xhtml.Node {
 	switch n.Data {
+	case "time": // a date's day is only in its datetime attribute
+		if day := confluenceAttr(n, "datetime"); n.FirstChild == nil && day != "" {
+			return []*xhtml.Node{confluenceText(day)}
+		}
+		return confluenceChildren(n)
 	case "ac:structured-macro", "ac:macro":
 		return confluenceMacro(n)
 	case "ac:adf-node":

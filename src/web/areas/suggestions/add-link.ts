@@ -6,6 +6,7 @@
 // load, no model call. Documents read from then on state the link; those the
 // load holds keep their reviews until they are read again.
 import * as toml from "smol-toml";
+import { SHOWS_COST } from "../../../shared/deployment";
 import type * as wfe from "../../../shared/wfe";
 import { editItems } from "../ontology/edit-model";
 import { routesReading, type AgentBundle } from "../ontology/model";
@@ -303,7 +304,9 @@ export function stateText(s: CardState): string | undefined {
         : `Needs a new load of ${version}: ${s.why.join("; ")}.`;
     case "applying": {
       const spend =
-        s.cap > 0 ? `, ${dollars(s.spent)} of ${dollars(s.cap)}` : "";
+        SHOWS_COST && s.cap > 0
+          ? `, ${dollars(s.spent)} of ${dollars(s.cap)}`
+          : "";
       // A pause lasts up to a day: its date, not just its time.
       const paused = s.pausedUntil
         ? ` Paused until ${s.pausedUntil.toISOString().slice(0, 16).replace("T", " ")} UTC.`

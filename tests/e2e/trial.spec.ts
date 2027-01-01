@@ -125,15 +125,12 @@ test("says when a trial starts, on the plan page alone", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: /Foundry Free/ }),
   ).toBeVisible();
-  // The year only where it isn't this one.
-  const day = (n: number) => {
-    const at = new Date(Date.now() + n * DAY);
-    return at.toLocaleDateString("en-US", {
-      month: "short",
+  const day = (n: number) =>
+    new Date(Date.now() + n * DAY).toLocaleDateString("en-GB", {
       day: "numeric",
-      ...(at.getFullYear() !== new Date().getFullYear() && { year: "numeric" }),
+      month: "long",
+      timeZone: "UTC",
     });
-  };
   await expect(page.getByRole("main")).toContainText(
     `Your free trial of Pro starts on ${day(10)} and ends on ${day(24)}. After that it needs a card to keep syncing and answering.`,
   );
@@ -208,7 +205,7 @@ test("an ended trial still reads all it held, and starts nothing", async ({
   // Founder's composer, on its page and beside another, says why instead.
   await page.goto("/ask/ont_acme_contracts");
   await expect(composerNote(page)).toContainText(
-    /Your free trial ended on \w+ \d+(, \d+)?\. You can still read everything\. We keep your data for at least 60 days\./,
+    /Your free trial ended on \d{1,2} [A-Z][a-z]+\. You can still read everything\. We keep your data for at least 60 days\./,
   );
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
   await page.goto(O);

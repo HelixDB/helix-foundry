@@ -32,6 +32,12 @@ import {
   onReset,
   LOCAL_TOKEN,
 } from "../state";
+import {
+  aiUsedUp,
+  allowanceDecides,
+  allowanceRefusal,
+  usedUpWords,
+} from "../allowance";
 import { aiRefusal, foundryPrecondition } from "./ai";
 import { isScope, ontologyOf } from "./ontologies";
 import {
@@ -96,7 +102,10 @@ import { manages } from "./workspaces";
 // Confirm and Continue refuse such a step FAILED_PRECONDITION in its words
 // instead, leaving the plan as it was. Continue is the resume: it clears a
 // pause asked for, and a move that leads to another hold (a review past
-// the ceiling) writes that hold; only the same hold again is refused. A step spends its units at the
+// the ceiling) writes that hold; only the same hold again is refused. While
+// the workspace's AI is used up (../allowance.ts), confirm and continue are
+// refused, and a running plan holds with reason allowance until there is
+// more, 45 days at most, then goes on by itself. A step spends its units at the
 // default rate, as the estimate says. Done, with loadWhenDone, its last
 // version is made current and loaded. A holding plan expires after 14
 // days.
@@ -146,7 +155,9 @@ const MAX_GOAL = 2000,
   // 0, as the backend says no cap, on an install.
   MAX_TABLES = LOCAL_TOKEN ? 0 : 200,
   PROPOSED_DAYS = 7,
-  HOLDING_DAYS = 14;
+  HOLDING_DAYS = 14,
+  // Longer than any period the AI a plan includes is counted in.
+  ALLOWANCE_DAYS = 45;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const PLAN_STALE_MESSAGE =
@@ -433,16 +444,26 @@ const hold = (
     holdEntry: entry,
     holdDetail: detail,
     wanted,
-    expiresAt: new Date(Date.now() + HOLDING_DAYS * DAY_MS).toISOString(),
+    expiresAt: new Date(
+      Date.now() +
+        (reason === "allowance" ? ALLOWANCE_DAYS : HOLDING_DAYS) * DAY_MS,
+    ).toISOString(),
   } as Partial<OntologyPlan>);
 
 /**
  * A running plan moved on, as the backend's sweep moves it: what Next says,
  * with the driver checked before a step is queued, again after each step it
  * queues. A step another generation keeps from starting waits for the next
- * read.
+ * read. With the workspace's AI used up it holds (allowance), and goes on by
+ * itself once there is more.
  */
 function advance(p: StoredPlan) {
+  if (
+    p.state === "holding" &&
+    p.holdReason === "allowance" &&
+    !aiUsedUp(p.workspaceId)
+  )
+    write(p, { state: "running", expiresAt: null, ...NO_HOLD });
   if (p.state !== "running") return;
   const next = nextOf(p, planStepsOf(p.id));
   switch (next.kind) {
@@ -462,6 +483,10 @@ function advance(p: StoredPlan) {
       if (knobs.planDriverGone || !drives(p)) {
         delete knobs.planDriverGone;
         hold(p, "driver_gone", next.entry, DRIVER_GONE);
+        return;
+      }
+      if (aiUsedUp(p.workspaceId)) {
+        hold(p, "allowance", next.entry, usedUpWords(p.workspaceId));
         return;
       }
       const queued = enqueue(p, next.entry, next.mode, next.partition);
@@ -825,13 +850,19 @@ function resume(
   if (c.maxUsdMicros !== undefined && !(Number(c.maxUsdMicros) > spent))
     return fail(
       "INVALID_ARGUMENT",
-      `max_usd_micros must exceed what the plan has spent (${spent} micro-USD)`,
+      "max_usd_micros must exceed what the plan has spent",
     );
-  if (reason === "ceiling" && c.maxUsdMicros === undefined)
-    return fail(
-      "INVALID_ARGUMENT",
-      "raise max_usd_micros above what the plan has spent to continue",
-    );
+  let { maxUsdMicros } = c;
+  if (reason === "ceiling" && maxUsdMicros === undefined) {
+    if (!allowanceDecides())
+      return fail(
+        "INVALID_ARGUMENT",
+        "raise max_usd_micros above what the plan has spent to continue",
+      );
+    // Nobody is told what it spent: half as much again.
+    const ceiling = Math.max(Number(p.maxUsdMicros || 0), spent);
+    maxUsdMicros = String(ceiling + Math.floor(ceiling / 2) + 1);
+  }
   if (
     reason === "exports_wanted" &&
     c.exports !== "ONTOLOGY_PLAN_EXPORTS_SKIP" &&
@@ -855,7 +886,7 @@ function resume(
         : p.acknowledged,
     // Continue is the resume: a pause asked for while a step ran is cleared.
     pauseRequested: false,
-    maxUsdMicros: c.maxUsdMicros ?? p.maxUsdMicros,
+    maxUsdMicros: maxUsdMicros ?? p.maxUsdMicros,
   };
   if (generationLive(p.ontologyId!))
     return fail("FAILED_PRECONDITION", DRAFT_LIVE_MESSAGE);
@@ -908,7 +939,8 @@ export const ontologyPlanRoutes: MockRoute[] = [
     method: "POST",
     path: `${ONTOLOGY}/plans:propose`,
     handle: planRoute(true, ({ m, o }, req) => {
-      const unset = aiRefusal(m.workspaceId);
+      const unset =
+        aiRefusal(m.workspaceId) || allowanceRefusal(m.workspaceId, req);
       if (unset) return unset;
       const body = (req.body || {}) as Partial<ProposeOntologyPlanRequest>;
       if ([...(body.goal || "")].length > MAX_GOAL)
@@ -949,7 +981,8 @@ export const ontologyPlanRoutes: MockRoute[] = [
     method: "POST",
     path: `${ONTOLOGY}/versions/{versionId}/subgraphs:propose`,
     handle: planRoute(true, ({ m, o }, req) => {
-      const unset = aiRefusal(m.workspaceId);
+      const unset =
+        aiRefusal(m.workspaceId) || allowanceRefusal(m.workspaceId, req);
       if (unset) return unset;
       const versionId = req.params.versionId!;
       const refused = splitProposalRefusal(o.id, versionId);
@@ -1061,6 +1094,10 @@ export const ontologyPlanRoutes: MockRoute[] = [
         if (!p) return fail("NOT_FOUND", "plan not found");
         const stale = atRevision(p, m.workspaceId, body.revision);
         if (stale) return stale;
+        if (body.confirm || body.continue) {
+          const used = allowanceRefusal(m.workspaceId, req);
+          if (used) return used;
+        }
         const userId = req.principal.user.id;
         let refused: MockReply | null;
         if (body.confirm) refused = confirm(p, userId, body.confirm);

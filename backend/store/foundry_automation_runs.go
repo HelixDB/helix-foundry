@@ -99,7 +99,7 @@ SET status='cancelled', error=?, lease_owner=NULL, lease_until=NULL, finished_at
 
 // stopFoundryAutomationSteps ends what runs, which the caller holds and is
 // ending short, were waiting on: their live Assistant turns, cancelled for
-// turnWhy and charged what they reserved, and their steps that hadn't ended,
+// turnWhy (cancelFoundryAgentTurns), and their steps that hadn't ended,
 // failed for stepWhy, but an action whose call was in flight, which says it
 // may have taken effect. It finds the turns by the runs' steps, as nothing
 // indexes a turn's run, and locks the steps to read what the write that
@@ -115,9 +115,10 @@ WHERE run_id IN (`+in+`) AND turn_id IS NOT NULL ORDER BY turn_id FOR UPDATE`, i
 	if err != nil {
 		return err
 	}
-	if len(turns) > 0 {
-		if _, err := s.db.ExecContext(ctx, `UPDATE foundry_agent_turns SET status='cancelled', error=?, `+endedFoundryAgentTurn+`
-WHERE id IN (`+idPlaceholders(len(turns))+`) AND status IN ('queued', 'running')`, append([]any{turnWhy}, toAnySlice(turns)...)...); err != nil {
+	// One at a time: MySQL may read a list of ids as a scan, which waits for
+	// other workspaces' turns.
+	for _, id := range turns {
+		if err := s.cancelFoundryAgentTurns(ctx, turnWhy, `id=?`, id); err != nil {
 			return err
 		}
 	}

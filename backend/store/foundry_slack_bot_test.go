@@ -94,6 +94,7 @@ func TestFoundrySlackMode(t *testing.T) {
 	// own thread, mapped per person.
 	require.NoError(t, f.sendAs(bot, 1, 0, f.limits()))
 	live := f.claimed(t)
+	runningSpend(t, f.db, f.workspaceID, live.ID, model.AIWorkFounder, 30_000)
 	botMap := f.botMapping(1, i.ID, f.threadID(1))
 	require.NoError(t, f.db.CreateFoundrySlackThread(ctx, botMap))
 	require.NoError(t, f.db.AddFoundrySlackThreadPerson(ctx, botMap.ID, "UADA"))
@@ -116,7 +117,9 @@ func TestFoundrySlackMode(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, model.FoundryAgentTurnCancelled, cancelled.Status)
 	assert.Zero(t, cancelled.ReservedMicros)
-	assert.EqualValues(t, 500_000, cancelled.Spend.USDMicros, "its reservation is charged")
+	assert.EqualValues(t, 30_000, cancelled.Spend.USDMicros, "it is charged what it reported")
+	require.NotNil(t, cancelled.Error)
+	assert.Equal(t, "bot mode was turned off", *cancelled.Error)
 	_, err = f.db.GetFoundrySlackThread(ctx, i.ID, "C1", botMap.ThreadTS, "")
 	assert.ErrorIs(t, err, store.ErrNotFound)
 

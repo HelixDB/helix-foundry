@@ -62,6 +62,7 @@ import type {
   Project,
   Tenant,
 } from "../../src/shared/wfe";
+import { FOUNDRY_AI_ALLOWANCE_USED } from "../../src/shared/wfe";
 import {
   fail,
   id,
@@ -109,6 +110,7 @@ import {
 } from "../../src/web/areas/automations/model";
 import { definitionChanges } from "../../src/web/areas/ontology/version-changes-model";
 import { automationRoutes, workspaceAutomations } from "./automations";
+import { aiUsedUp, allowanceRefusal, usedUpWords } from "../allowance";
 import { PLAN_ENDED, stopped } from "./billing";
 import {
   VISUALS,
@@ -683,6 +685,25 @@ function advance(t: StoredTurn) {
       ended(t);
       return;
     }
+    // An agent's step waits until there is more AI to spend; a helper's turn
+    // runs on its owner's subscription.
+    if (
+      aiUsedUp(t.workspaceId) &&
+      (state.threads.find((x) => x.id === t.threadId)?.runtime ?? "api") ===
+        "api"
+    ) {
+      if (t.kind === "automation") {
+        t.at = at;
+        t.error = usedUpWords(t.workspaceId);
+        return;
+      }
+      const m = membership(t.workspaceId, t.userId);
+      t.status = "failed";
+      t.error = usedUpWords(t.workspaceId, isReply(m) ? undefined : m.role);
+      t.finishedAt = now();
+      ended(t);
+      return;
+    }
     t.status = "running";
     t.attempts = 1;
     t.startedAt = iso(t.at + t.stepMs);
@@ -1057,7 +1078,7 @@ function loadOutput(ontologyId: string, loadId: string) {
         origin: l.origin,
         created_at: l.createdAt,
         ...(l.finishedAt && { finished_at: l.finishedAt }),
-        usd_micros: 0,
+        ...(LOCAL_TOKEN && { usd_micros: 0 }),
       }
     : null;
 }
@@ -2932,7 +2953,8 @@ const QUESTION_LIVE = ["queued", "running"];
 /**
  * A question as helix_foundry_ask and helix_foundry_get_question give it
  * (integration.FoundryQuestionOutput): its result's queries without their
- * outputs, as lists give it, and the scope it was sent. It has no
+ * outputs, as lists give it, and the scope it was sent. What it cost is an
+ * install's to say (Service.ShowsCosts). It has no
  * earlier_attempts_usd_micros, which the backend leaves out when no earlier
  * attempt was charged: the mock never tries a question twice.
  */
@@ -2954,11 +2976,14 @@ function questionOutput(q: FoundryQuestion) {
     status,
     done: !QUESTION_LIVE.includes(status),
     ...(q.resultJson && {
-      result: JSON.parse(listed(q.resultJson)) as unknown,
+      result: {
+        ...(JSON.parse(listed(q.resultJson)) as object),
+        ...(!LOCAL_TOKEN && { usage: undefined }),
+      },
     }),
     ...(q.error && { error: q.error }),
     attempts: q.attempts ?? 0,
-    usd_micros: Number(q.usdMicros || 0),
+    ...(LOCAL_TOKEN && { usd_micros: Number(q.usdMicros || 0) }),
     created_at: q.createdAt || "",
     ...(q.finishedAt && { finished_at: q.finishedAt }),
   };
@@ -2974,20 +2999,20 @@ const questionRef = (ontologyId: string, q: FoundryQuestion) => ({
 });
 
 /**
- * What Founder says when the Analyst refused its question: a limit the
- * Analyst keeps (200 questions an hour, the month's question budget; a
- * grantee's own 10 an hour and month's $10) is the limit on questions,
- * said in those words, not Founder's own. People never read the name
- * Analyst: Founder's answers from the data are its own.
+ * What Founder says when the Analyst refused its question: the hour's limit
+ * (200 a workspace; a grantee's own 10) is the limit on questions, said in
+ * those words, not Founder's own, and a workspace whose AI is used up is
+ * told so in the refusal's words. People never read the name Analyst:
+ * Founder's answers from the data are its own.
  */
 function askRefusal(r: MockReply, o: StoredOntology, who: Who) {
   const message = why(r).replace(/\.$/, "");
-  if (who === "grantee" && (r.status === 429 || /\bmonth\b/.test(message)))
+  const { details } = r.body as { details?: { reason?: string }[] };
+  if (details?.[0]?.reason === FOUNDRY_AI_ALLOWANCE_USED) return `${message}.`;
+  if (who === "grantee" && r.status === 429)
     return `Your question was refused: ${message}. That's the limit on your questions, not on me.`;
   if (r.status === 429)
     return "This workspace has asked as many questions of the data as it may this hour: that limit is on questions, not on me. Ask again later.";
-  if (/\bmonth\b/.test(message))
-    return "This workspace has used the month's budget for questions of the data: that limit is on questions, not on me. It starts again next month.";
   if (/\bno load to ask\b/.test(message))
     return `${o.name} has nothing loaded to ask yet. Load it, and I can answer questions about it.`;
   return `I couldn't ask that of the data: ${message}.`;
@@ -4246,8 +4271,10 @@ export function queueAutomationTurn(p: {
  * ended, with its newest report, its last words, its spend and the actions
  * it left waiting for the owner; undefined once gone.
  */
-export function automationTurn(turnId: string):
-  | { live: true }
+export function automationTurn(
+  turnId: string,
+): // `waits` is why it can't run yet, if it can't.
+| { live: true; waits: string }
   | {
       live: false;
       status: FoundryAgentTurnStatus;
@@ -4261,7 +4288,8 @@ export function automationTurn(turnId: string):
   const t = state.turns.find((x) => x.id === turnId);
   if (!t) return undefined;
   advance(t);
-  if (live(t)) return { live: true };
+  if (live(t))
+    return { live: true, waits: t.status === "queued" ? t.error : "" };
   const events = t.events.map((e) => JSON.parse(e.eventJson) as AgentEvent);
   const report = events.findLast((e) => e.type === "automation_report"),
     text = events.findLast((e) => e.type === "text");
@@ -4899,7 +4927,7 @@ function output(a: StoredAction, body: any) {
         id: r.id,
         workflow_id: r.automationId,
         status: r.status,
-        usd_micros: 0,
+        ...(LOCAL_TOKEN && { usd_micros: 0 }),
         created_at: r.createdAt,
       };
     }
@@ -5340,7 +5368,10 @@ export const agentRoutes: MockRoute[] = [
       const runtime = thread?.runtime ?? workspaceRuntime(ws);
       const offline = hostOffline(ws, runtime);
       if (offline) return offline;
-      const ai = runtime === "api" ? aiRefusal(ws) : undefined;
+      const ai =
+        runtime === "api"
+          ? aiRefusal(ws) || allowanceRefusal(ws, req)
+          : undefined;
       if (ai) return ai;
       // A pick the thread's runtime offers (the backend's agentPick): the
       // worker's on the setting, a helper's on every online helper's CLI.

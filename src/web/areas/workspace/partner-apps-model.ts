@@ -29,7 +29,7 @@ export const SCOPE_COPY: Record<PartnerScope, { label: string; text: string }> =
     },
     "foundry.ask": {
       label: "Ask",
-      text: "Ask questions of them, within this app’s own monthly Ask budget",
+      text: "Ask questions of them, within this app’s own hourly limit",
     },
     "foundry.write": {
       label: "Send",

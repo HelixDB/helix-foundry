@@ -28,7 +28,10 @@ import (
 //
 // A partial load's tables are in, so an extract job reads the documents its
 // budget left (FoundryLoadAllRead with none), the load serving meanwhile. It
-// turns ready with them, and is made current only by a person.
+// turns ready with them, and is made current only by a person. One that isn't
+// current and that the workspace's AI allowance stopped goes on as a load job
+// instead, as it would on its own once there is more
+// (QueueFoundryAllowanceWake), unless another load took its place.
 //
 // A FoundryLoadRefusal says why a load can't be continued. ErrConflict means
 // another job is live or the ontology already used the job's client token;
@@ -68,10 +71,20 @@ func (s *mysqlDB) RetryFoundryLoad(ctx context.Context, job *model.FoundryGraphJ
 			return FoundryLoadPurged
 		}
 		job.VersionID, job.Origin, job.RefreshesLoadID = load.VersionID, load.Origin, load.RefreshesLoadID
-		if load.Status == model.FoundryLoadPartial {
-			return tx.continuePartialFoundryLoad(ctx, o, job)
+		if load.Status == model.FoundryLoadFailed {
+			return tx.writeOnFoundryLoad(ctx, o, load, job)
 		}
-		return tx.continueFailedFoundryLoad(ctx, o, load, job)
+		// A person goes on with it now, so nothing waits to do so on its own.
+		waited, err := tx.clearFoundryAllowanceWait(ctx, o.ID, load.ID)
+		if err != nil {
+			return err
+		}
+		if waited && (o.CurrentLoadID == nil || *o.CurrentLoadID != load.ID) {
+			if err := tx.writeOnFoundryLoad(ctx, o, load, job); !errors.Is(err, FoundryLoadSuperseded) {
+				return err
+			}
+		}
+		return tx.continuePartialFoundryLoad(ctx, o, job)
 	})
 }
 
@@ -95,14 +108,18 @@ func (s *mysqlDB) continuePartialFoundryLoad(ctx context.Context, o *model.Found
 	return s.insertFoundryGraphJob(ctx, job)
 }
 
-// continueFailedFoundryLoad queues job as the load job that writes on load,
-// which failed, and sets it writing. The caller holds the ontology's lock.
-func (s *mysqlDB) continueFailedFoundryLoad(ctx context.Context, o *model.FoundryOntology, load *model.FoundryLoad, job *model.FoundryGraphJob) error {
+// writeOnFoundryLoad queues job as the load job that writes on load, which
+// failed or is partial, and sets it writing: its end is then the load's, which
+// becomes current, waits staged or replaces what it refreshes as at any load's
+// end. FoundryLoadSuperseded, with nothing written, means another load took
+// its place. The caller holds the ontology's lock.
+func (s *mysqlDB) writeOnFoundryLoad(ctx context.Context, o *model.FoundryOntology, load *model.FoundryLoad, job *model.FoundryGraphJob) error {
 	last, err := s.GetFoundryLoadJob(ctx, o.ID, load.ID)
 	if err != nil {
 		return err
 	}
-	if !last.Continuable {
+	failed := load.Status == model.FoundryLoadFailed
+	if failed && !last.Continuable {
 		refusal := "this load can't be continued; start a new load"
 		if last.Error != nil {
 			refusal += ". It failed with: " + *last.Error
@@ -118,7 +135,8 @@ func (s *mysqlDB) continueFailedFoundryLoad(ctx context.Context, o *model.Foundr
 	if load.Superseded(current) {
 		return FoundryLoadSuperseded
 	}
-	if load.Origin == model.FoundryLoadStaged {
+	// A partial staged load is the one waiting already.
+	if failed && load.Origin == model.FoundryLoadStaged {
 		if err := s.stagedFoundryLoadAllowed(ctx, o.ID); err != nil {
 			return err
 		}

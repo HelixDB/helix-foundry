@@ -37,6 +37,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // fakeAgent serves Ask over gRPC: ask runs each call; requests are what it
@@ -610,6 +611,7 @@ type harness struct {
 	agent   *fakeAgent
 	gateway *gateway
 	ai      *ai.Resolver
+	ledger  *allowancetest.Ledger
 }
 
 // houseKey is Helix's Claude's key in the tests.
@@ -652,19 +654,20 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ledger := &allowancetest.Ledger{}
 	g := &gateway{store: store}
 	proxy, err := graphproxy.ServeReadOnly(g, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = proxy.Close() })
-	task := &Task{
+	task := &Task{deps: Deps{Cfg: &cfg},
 		cfg: cfg.Foundry.Ask, queue: store, boosts: store, workerID: "w1", closeFn: func() error { return nil }, slots: make(chan struct{}, cfg.Foundry.Ask.Concurrency),
 		now: func() time.Time { return time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC) },
-		runner: &runner{db: store, dbs: store, people: emails{}, boosts: store, agent: startAgent(t, agent), ai: resolver, cfg: &cfg, workerID: "w1", proxy: proxy,
+		runner: &runner{db: store, dbs: store, people: emails{}, boosts: store, agent: startAgent(t, agent), ai: resolver, meter: ledger.Meter(), cfg: &cfg, workerID: "w1", proxy: proxy,
 			flushEvery: 5 * time.Millisecond},
 	}
-	return &harness{task: task, store: store, agent: agent, gateway: g, ai: resolver}
+	return &harness{task: task, store: store, agent: agent, gateway: g, ai: resolver, ledger: ledger}
 }
 
 // question is attempt n of a question of load-1, asked at noon.
@@ -711,6 +714,13 @@ var askEvents = []string{
 	`{"event":"tool_call","call_id":"c3","tool":"answer","input":{"blocks":[{"para":"Acme signed [c1]."}]}}`,
 	`{"event":"tool_result","call_id":"c3","summary":"answer: ended the question"}`,
 	`{"event":"finished"}`,
+}
+
+// spentEvents are what the agent says it spent after each of two model
+// calls, $0.012 in all.
+var spentEvents = []string{
+	`{"event":"spent","usage":{"input":400,"cache_read":100,"cache_write":0,"output":20,"usd":0.005}}`,
+	`{"event":"spent","usage":{"input":900,"cache_read":200,"cache_write":0,"output":50,"usd":0.012}}`,
 }
 
 // decodeAsk reads a request the agent got, and its models block as sent: the
@@ -793,12 +803,16 @@ func answer(result string) func(string, agentv1.Agent_AskServer) error {
 	}
 }
 
-// stoppedAfter is an agent that sends the first n of askEvents, waits until
-// the worker stored them, then has the worker stop (stop cancels the
+// stoppedAfter is an agent that sends the first n of askEvents, and with any
+// spentEvents, waits until the worker stored the first, then has the worker stop (stop cancels the
 // context process runs under) and ends as a cancelled call does.
 func stoppedAfter(h *harness, stop func(), n int) func(string, agentv1.Agent_AskServer) error {
 	return func(_ string, stream agentv1.Agent_AskServer) error {
-		for _, e := range askEvents[:n] {
+		sent := slices.Clone(askEvents[:n])
+		if n > 0 {
+			sent = slices.Concat(spentEvents, sent)
+		}
+		for _, e := range sent {
 			if err := stream.Send(&agentv1.AskEvent{Kind: &agentv1.AskEvent_EventJson{EventJson: e}}); err != nil {
 				return err
 			}
@@ -1056,16 +1070,16 @@ func TestAnswer(t *testing.T) {
 		}
 	})
 
-	// A budget stop says which cap ended it, with the cap's value as the
+	// A budget stop says which cap ended it, with its steps or seconds as the
 	// request sent it; one that names none lists them all. A wall-time stop
 	// also says the model or the database may have been slow.
 	t.Run("words a budget stop by its limit", func(t *testing.T) {
 		for limit, want := range map[engine.AskLimit]string{
-			engine.AskLimitSpend:    "the question reached its spending limit of $0.50 before an answer; ask something narrower",
+			engine.AskLimitSpend:    "the question reached its spending limit before an answer; ask something narrower",
 			engine.AskLimitSteps:    "the question used its 20 steps before an answer; ask something narrower",
 			engine.AskLimitWallTime: "the question ran past its 240-second limit before an answer; the model or the database may have been slow, so ask again or ask something narrower",
 			engine.AskLimitContext:  "the question grew too long for the model's context window before an answer; ask something narrower",
-			engine.AskLimitUnnamed:  "the question reached its limit of $0.50, 20 steps or 240 seconds before an answer; ask something narrower",
+			engine.AskLimitUnnamed:  "the question reached its spending limit, or its limit of 20 steps or 240 seconds, before an answer; ask something narrower",
 		} {
 			h := newHarness(t)
 			result := budgetResultOf(limit)
@@ -1545,9 +1559,15 @@ func TestCancel(t *testing.T) {
 }
 
 func TestRetries(t *testing.T) {
+	// failing sends the first events of askEvents, and with any spentEvents,
+	// then fails.
 	failing := func(code codes.Code, events int) func(string, agentv1.Agent_AskServer) error {
 		return func(_ string, stream agentv1.Agent_AskServer) error {
-			for _, e := range askEvents[:events] {
+			sent := slices.Clone(askEvents[:events])
+			if events > 0 {
+				sent = append(sent, spentEvents...)
+			}
+			for _, e := range sent {
 				if err := stream.Send(&agentv1.AskEvent{Kind: &agentv1.AskEvent_EventJson{EventJson: e}}); err != nil {
 					return err
 				}
@@ -1556,13 +1576,13 @@ func TestRetries(t *testing.T) {
 		}
 	}
 
-	// What an attempt that started spent is unknown without its result: it
-	// is charged its cap, and its events stay.
-	t.Run("retries an agent that stopped, charging a started attempt its cap", func(t *testing.T) {
+	// An attempt with no result is charged what the agent last said it had
+	// spent, and its events stay.
+	t.Run("retries an agent that stopped, charging a started attempt what it spent", func(t *testing.T) {
 		h := newHarness(t)
 		h.agent.ask = failing(codes.Unavailable, 2)
 		settled := h.run(t, question(1))
-		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Spend.USDMicros != 500_000 {
+		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Spend.USDMicros != 12_000 {
 			t.Fatalf("settled %+v", settled)
 		}
 		if !settled[0].RetryAt.Equal(h.task.now().Add(h.task.cfg.RetryBackoff)) || len(h.store.events) != 2 || len(h.store.released) != 1 {
@@ -1589,27 +1609,27 @@ func TestRetries(t *testing.T) {
 		}
 	})
 
-	// An agent that turned the call away after it began is charged its cap,
-	// so its attempt is counted: only an attempt charged nothing is given back.
+	// An agent that turned the call away after it began had spent, so its
+	// attempt is counted: only an attempt charged nothing is given back.
 	t.Run("counts a busy agent's attempt that began", func(t *testing.T) {
 		h := newHarness(t)
 		h.agent.ask = failing(codes.ResourceExhausted, 2)
 		settled := h.run(t, question(1))
-		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Spend.USDMicros != 500_000 {
+		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Spend.USDMicros != 12_000 {
 			t.Fatalf("settled %+v", settled)
 		}
 		h = newHarness(t)
 		h.agent.ask = failing(codes.ResourceExhausted, 2)
 		settled = h.run(t, question(2))
 		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || !strings.Contains(settled[0].Error, "gave up after 2 attempts") ||
-			settled[0].Spend.USDMicros != 500_000 {
+			settled[0].Spend.USDMicros != 12_000 {
 			t.Fatalf("settled %+v", settled)
 		}
 	})
 
 	// The agent's internal error is its bug on this question: retried once,
-	// whatever max_attempts says, so a raised max_attempts can't charge a
-	// panic's cap more often, and logged as an error with its code and
+	// whatever max_attempts says, so a raised max_attempts can't pay for a
+	// panic more often, and logged as an error with its code and
 	// description; the stored copy is any stopped attempt's. Other codes
 	// still retry to max_attempts, warned of.
 	t.Run("retries the agent's internal error once", func(t *testing.T) {
@@ -1680,16 +1700,16 @@ func TestRetries(t *testing.T) {
 		}
 	})
 
-	// One it stops after the agent began is charged its cap, as any attempt
-	// that stopped before its result, so it is counted: max_attempts bounds
-	// how often a question is charged a cap.
-	t.Run("counts a stopping worker's attempt that began, charged its cap", func(t *testing.T) {
+	// One it stops after the agent began is charged what it had spent, as any
+	// attempt that stopped before its result, so it is counted: max_attempts
+	// bounds how often a question is paid for.
+	t.Run("counts a stopping worker's attempt that began, charged what it spent", func(t *testing.T) {
 		h := newHarness(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		h.agent.ask = stoppedAfter(h, cancel, 2)
 		h.task.process(ctx, question(1))
 		settled := h.store.settled
-		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Spend.USDMicros != 500_000 ||
+		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Spend.USDMicros != 12_000 ||
 			settled[0].Error != "the question stopped before an answer; Helix will retry" || len(h.store.events) != 2 {
 			t.Fatalf("settled %+v with %d events", settled, len(h.store.events))
 		}
@@ -1702,14 +1722,14 @@ func TestRetries(t *testing.T) {
 		h.task.process(ctx, question(2))
 		settled := h.store.settled
 		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || settled[0].RetryAt != nil ||
-			settled[0].Error != "the question stopped before an answer; Helix will retry (gave up after 2 attempts)" || settled[0].Spend.USDMicros != 500_000 {
+			settled[0].Error != "the question stopped before an answer; Helix will retry (gave up after 2 attempts)" || settled[0].Spend.USDMicros != 12_000 {
 			t.Fatalf("settled %+v", settled)
 		}
 	})
 
 	// A result whose asker's access couldn't be read again isn't kept, and
 	// the attempt is retried: it began, so it is counted and charged what its
-	// result says it spent, not its cap, also when the worker stops meanwhile.
+	// result says it spent, also when the worker stops meanwhile.
 	t.Run("counts an attempt whose result wasn't kept, charged what it spent", func(t *testing.T) {
 		for name, stops := range map[string]bool{"while the worker runs": false, "while the worker stops": true} {
 			h, q := granteeHarness(t)
@@ -2011,10 +2031,8 @@ func TestModelKeys(t *testing.T) {
 }
 
 // A question on a model priced free spends nothing, so it is charged nothing:
-// its attempt gives the cap the claim reserved back as it starts (a lease it
-// loses, or a cancel, then charges nothing), an attempt that began and
-// stopped before its result is charged no cap, and a stop at its limits names
-// no dollars. A priced model keeps its reservation and its cap.
+// its attempt gives the cap the claim reserved back as it starts, and a stop
+// at its limits names no dollars. A priced model keeps its reservation.
 func TestFreeModels(t *testing.T) {
 	failing := func(events int) func(string, agentv1.Agent_AskServer) error {
 		return func(_ string, stream agentv1.Agent_AskServer) error {
@@ -2058,12 +2076,6 @@ func TestFreeModels(t *testing.T) {
 		settled = h.run(t, question(2))
 		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || settled[0].Spend.USDMicros != 0 {
 			t.Fatalf("last attempt: settled %+v", settled)
-		}
-		// A priced model's stopped attempt is still charged its cap.
-		priced := newHarness(t)
-		priced.agent.ask = failing(2)
-		if settled := priced.run(t, question(1)); len(settled) != 1 || settled[0].Spend.USDMicros != 500_000 {
-			t.Fatalf("priced: settled %+v", settled)
 		}
 	})
 

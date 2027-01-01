@@ -33,7 +33,6 @@ const questionOut = (question, ontologyId) => {
     valid_at: question.valid_at || "",
     created_at: question.created_at,
     finished_at: question.finished_at || "",
-    cost_usd: Number(question.usd_micros || 0) / 1e6,
   };
 };
 
@@ -52,7 +51,6 @@ const questionSample = {
   valid_at: "",
   created_at: "2026-12-01T10:00:00Z",
   finished_at: "2026-12-01T10:00:20Z",
-  cost_usd: 0.04,
 };
 
 const questionOutputFields = [
@@ -69,7 +67,6 @@ const questionOutputFields = [
   { key: "load_id", label: "Load ID" },
   { key: "created_at", label: "Asked At", type: "datetime" },
   { key: "finished_at", label: "Finished At", type: "datetime" },
-  { key: "cost_usd", label: "Cost (USD)", type: "number" },
 ];
 
 module.exports = {

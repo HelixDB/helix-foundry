@@ -380,8 +380,9 @@ test("builds an ontology card by card: create, draft, make current, load", async
   ).toBeVisible({ timeout: 20_000 });
   await run(page, "Make v1 current for “Orders graph”", "Make current");
   const load = cardOf(page, "Load v1 of “Orders graph”");
-  // A load's card keeps its caps.
-  await expect(load.getByText(/Reading documents costs at most/)).toBeVisible();
+  await expect(
+    load.getByText(/Reading its documents uses the workspace’s AI model/),
+  ).toBeVisible();
   await run(page, "Load v1 of “Orders graph”", "Load");
   await load.getByRole("link", { name: "Open the load" }).click();
   await expect(page).toHaveURL(/\/ontology\/ont_[^/]+\/loads\/load_/);

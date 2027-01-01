@@ -1670,6 +1670,18 @@ describe("runs", () => {
       ["start", "succeeded"],
       ["tell", "waiting"],
     ]);
+    // Put back in the queue saying why, its step isn't running: it waits.
+    const nodes = [
+      { nodeId: "start", status: "succeeded" as const },
+      { nodeId: "tell", status: "running" as const },
+    ];
+    const tell = (run: object) =>
+      stepStates(simple, { id: "r", nodes, ...run }).get("tell");
+    expect(tell({ status: "queued", error: "This workspace has" })).toBe(
+      "waiting",
+    );
+    expect(tell({ status: "queued" })).toBe("running");
+    expect(tell({ status: "running", error: "late" })).toBe("running");
     expect(isLiveRun({ id: "r", status: "queued" })).toBe(true);
     expect(isLiveRun({ id: "r", status: "skipped" })).toBe(false);
     expect(isLiveRun(null)).toBe(false);
