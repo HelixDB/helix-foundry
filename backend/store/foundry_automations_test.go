@@ -576,7 +576,7 @@ func TestFoundryAutomationRunSteps(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, model.FoundryAgentThreadAutomation, got.Kind)
 
-	require.NoError(t, f.db.YieldFoundryAutomationRun(ctx, run.ID, "w1", time.Now().Add(-time.Second)))
+	require.NoError(t, f.db.YieldFoundryAutomationRun(ctx, run.ID, "w1", time.Now().Add(-time.Second), ""))
 	run, err = f.db.ClaimFoundryAutomationRun(ctx, "w1", time.Minute)
 	require.NoError(t, err)
 	require.Equal(t, 1, run.Attempts, "waiting on a step counts no attempt")
@@ -625,7 +625,16 @@ func TestFoundryAutomationRunClaimClearsARetrysError(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, stored.Error, "a running attempt shows no earlier attempt's error")
 
-	require.NoError(t, f.db.YieldFoundryAutomationRun(ctx, run.ID, "w2", time.Now().Add(-time.Minute)))
+	require.NoError(t, f.db.YieldFoundryAutomationRun(ctx, run.ID, "w2", time.Now().Add(-time.Minute), "no AI is left"))
+	stored, err = f.db.GetFoundryAutomationRun(ctx, f.workspaceID, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, model.FoundryAutomationRunQueued, stored.Status)
+	require.Equal(t, ptr("no AI is left"), stored.Error, "its step can't run yet, and the run says why")
+
+	run, err = f.db.ClaimFoundryAutomationRun(ctx, "w2", time.Minute)
+	require.NoError(t, err)
+	require.Nil(t, run.Error)
+	require.NoError(t, f.db.YieldFoundryAutomationRun(ctx, run.ID, "w2", time.Now().Add(-time.Minute), ""))
 	stored, err = f.db.GetFoundryAutomationRun(ctx, f.workspaceID, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, model.FoundryAutomationRunQueued, stored.Status)

@@ -50,6 +50,7 @@ type memStore struct {
 	fires       []model.FoundryAutomationFire
 	touched     []string
 	yielded     map[string]time.Time
+	waits       map[string]string // why each yielded run waits
 	retried     map[string]string
 	finished    map[string]model.FoundryAutomationRunEnd
 	notices     []*model.FoundryNotification
@@ -196,7 +197,7 @@ func newStore() *memStore {
 	return &memStore{automations: map[string]*model.FoundryAutomation{}, runs: map[string]*model.FoundryAutomationRun{},
 		nodes: map[string]map[string]*model.FoundryAutomationRunNode{}, turns: map[string]*model.FoundryAgentTurn{},
 		events: map[string][]model.FoundryAgentEvent{}, ontologies: map[string]*model.FoundryOntology{}, dashboards: map[string]*model.FoundryDashboard{},
-		yielded: map[string]time.Time{}, retried: map[string]string{}, finished: map[string]model.FoundryAutomationRunEnd{},
+		yielded: map[string]time.Time{}, waits: map[string]string{}, retried: map[string]string{}, finished: map[string]model.FoundryAutomationRunEnd{},
 		syncs: map[string]*model.ConnectorSync{}, loads: map[string]*model.FoundryLoad{}, loadJobs: map[string]model.FoundryLoadJobs{},
 		causes: map[string]*model.FoundryAutomationCause{}}
 }
@@ -339,8 +340,8 @@ func (s *memStore) EndFoundryAutomationNode(_ context.Context, runID, _, nodeID 
 	return nil
 }
 
-func (s *memStore) YieldFoundryAutomationRun(_ context.Context, id, _ string, at time.Time) error {
-	s.yielded[id] = at
+func (s *memStore) YieldFoundryAutomationRun(_ context.Context, id, _ string, at time.Time, why string) error {
+	s.yielded[id], s.waits[id] = at, why
 	return nil
 }
 
@@ -634,6 +635,17 @@ func TestARunWalksItsStepsAsItsOwner(t *testing.T) {
 	delete(f.db.yielded, run.ID)
 	f.task.advance(context.Background(), run)
 	require.Contains(t, f.db.yielded, run.ID)
+	assert.Empty(t, f.db.waits[run.ID])
+
+	// Put back because the workspace has used its AI, the turn says so, and
+	// the run with it, until the turn is claimed again.
+	turn.Status, turn.Error = model.FoundryAgentTurnQueued, ptr("This workspace has used its AI.")
+	f.task.advance(context.Background(), run)
+	assert.Equal(t, "This workspace has used its AI.", f.db.waits[run.ID])
+	turn.Status = model.FoundryAgentTurnRunning
+	f.task.advance(context.Background(), run)
+	assert.Empty(t, f.db.waits[run.ID], "it runs")
+	turn.Error = nil
 
 	yes := true
 	f.db.endTurn(t, model.FoundryAgentTurnDone, agent.Said{Text: "Looking."}, agent.Reported{Summary: "Two are overdue.", Answer: &yes})
@@ -861,6 +873,7 @@ func TestAnActionWaitsForTheWorkspacesAI(t *testing.T) {
 	f.task.advance(context.Background(), run)
 	assert.Equal(t, model.FoundryAutomationNodeStatus(""), f.status(run.ID, "load"), "as if it hadn't started")
 	assert.Equal(t, f.task.now().Add(allowanceWait), f.db.yielded[run.ID])
+	assert.Equal(t, "This workspace has used its AI.", f.db.waits[run.ID], "the run says why it waits")
 	assert.Empty(t, f.db.retried)
 	assert.NotContains(t, f.db.finished, run.ID)
 
@@ -868,6 +881,7 @@ func TestAnActionWaitsForTheWorkspacesAI(t *testing.T) {
 	delete(f.db.yielded, run.ID)
 	f.task.advance(context.Background(), run)
 	assert.Equal(t, model.FoundryAutomationNodeRunning, f.status(run.ID, "load"))
+	assert.Empty(t, f.db.waits[run.ID], "it waits for the load alone")
 	f.endLoad("load1", model.FoundryLoadReady)
 	f.task.advance(context.Background(), run)
 	assert.Equal(t, model.FoundryAutomationRunSucceeded, f.db.finished[run.ID].Status)

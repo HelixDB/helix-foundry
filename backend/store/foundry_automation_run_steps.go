@@ -258,11 +258,12 @@ WHERE w.id=? AND w.started_by_automation_run_id IS NULL`, runID, job.ID)
 
 // YieldFoundryAutomationRun hands the run workerID holds back to the queue
 // until at, its attempts counted from none again: it got as far as waiting on
-// a step, so those that failed before it were passing.
-func (s *mysqlDB) YieldFoundryAutomationRun(ctx context.Context, id, workerID string, at time.Time) error {
+// a step, so those that failed before it were passing. why, unless empty, is
+// what the step waits for other than its own work.
+func (s *mysqlDB) YieldFoundryAutomationRun(ctx context.Context, id, workerID string, at time.Time, why string) error {
 	return execOrNotFound(ctx, s.db, `UPDATE foundry_automation_runs
-SET status='queued', attempts=0, lease_owner=NULL, lease_until=NULL, next_attempt_at=?`+ownedFoundryAutomationRun,
-		at.UTC(), id, workerID)
+SET status='queued', error=NULLIF(?, ''), attempts=0, lease_owner=NULL, lease_until=NULL, next_attempt_at=?`+ownedFoundryAutomationRun,
+		why, at.UTC(), id, workerID)
 }
 
 // RetryFoundryAutomationRun hands the run workerID holds back to the queue

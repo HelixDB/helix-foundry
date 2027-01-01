@@ -136,7 +136,7 @@ type Store interface {
 	GetConnectorSync(ctx context.Context, workspaceID, id string) (*model.ConnectorSync, error)
 	GetFoundryLoad(ctx context.Context, ontologyID, id string) (*model.FoundryLoad, error)
 	ListFoundryLoadJobs(ctx context.Context, loadIDs []string, newest int) (map[string]model.FoundryLoadJobs, error)
-	YieldFoundryAutomationRun(ctx context.Context, id, workerID string, at time.Time) error
+	YieldFoundryAutomationRun(ctx context.Context, id, workerID string, at time.Time, why string) error
 	RetryFoundryAutomationRun(ctx context.Context, id, workerID string, at time.Time, why string) error
 	FinishFoundryAutomationRun(ctx context.Context, id, workerID string, end model.FoundryAutomationRunEnd) error
 	PruneFoundryAutomationRuns(ctx context.Context, before time.Time) (int, error)
@@ -499,6 +499,8 @@ type runState struct {
 	spec   automation.Spec
 	states map[string]automation.NodeState
 	turns  map[string]string
+	// waitsFor is why the step the run waits on can't run yet, if it can't.
+	waitsFor string
 	// jobs are the syncs and loads action steps wait for, by step.
 	jobs    map[string]string
 	session integration.Session
@@ -563,13 +565,13 @@ func (t *Task) advance(ctx context.Context, run *model.FoundryAutomationRun) {
 		case automation.WaitNode:
 			var pause time.Duration
 			if pause, err = t.wait(ctx, st, step.ID); err == nil && pause > 0 {
-				t.yield(ctx, run, pause)
+				t.yield(ctx, run, pause, st.waitsFor)
 				return
 			}
 		case automation.RunNode:
 			var pause time.Duration
 			if pause, err = t.runNode(ctx, st, step.ID); err == nil && pause > 0 {
-				t.yield(ctx, run, pause)
+				t.yield(ctx, run, pause, st.waitsFor)
 				return
 			}
 		}
@@ -837,6 +839,9 @@ func (t *Task) wait(ctx context.Context, st *runState, nodeID string) (pause tim
 		return 0, err
 	}
 	if turn.Status.Live() {
+		if turn.Status == model.FoundryAgentTurnQueued && turn.Error != nil {
+			st.waitsFor = *turn.Error
+		}
 		return t.cfg.StepWait, nil
 	}
 	usd := turn.Spend.USDMicros
@@ -1075,6 +1080,7 @@ func (t *Task) runAction(ctx context.Context, st *runState, nodeID string, a aut
 		if code, _, _ := integration.ToolErrorDetails(done.Err); code == integration.AIAllowanceUsed {
 			writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 			defer cancel()
+			st.waitsFor = sentence(agent.ToolErrorText(done.Err))
 			return allowanceWait, t.db.PutBackFoundryAutomationNode(writeCtx, st.run.ID, t.workerID, nodeID)
 		}
 		return 0, t.fail(ctx, st, nodeID, sentence(agent.ToolErrorText(done.Err)))
@@ -1131,11 +1137,11 @@ func (t *Task) notify(ctx context.Context, st *runState, nodeID string) error {
 }
 
 // yield hands the run back to the queue until its waiting step is read
-// again, after pause.
-func (t *Task) yield(ctx context.Context, run *model.FoundryAutomationRun, pause time.Duration) {
+// again, after pause, saying why where the step can't run yet.
+func (t *Task) yield(ctx context.Context, run *model.FoundryAutomationRun, pause time.Duration, why string) {
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()
-	if err := t.db.YieldFoundryAutomationRun(writeCtx, run.ID, t.workerID, t.now().Add(pause)); err != nil && !errors.Is(err, foundrystore.ErrNotFound) {
+	if err := t.db.YieldFoundryAutomationRun(writeCtx, run.ID, t.workerID, t.now().Add(pause), why); err != nil && !errors.Is(err, foundrystore.ErrNotFound) {
 		log.From(ctx).Warn("hand an automation run back failed; its lease lapses and it is claimed again", "err", err)
 	}
 	runs.WithLabelValues("waiting").Inc()

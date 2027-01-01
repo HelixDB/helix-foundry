@@ -87,7 +87,7 @@ func TestFoundryAutomationRunOutlivesPassingFailures(t *testing.T) {
 		require.NoError(t, f.db.RetryFoundryAutomationRun(ctx, run.ID, "w1", due(), "the store was busy"))
 		claim()
 		require.Equal(t, 2, run.Attempts, "a retry counts its attempt")
-		require.NoError(t, f.db.YieldFoundryAutomationRun(ctx, run.ID, "w1", due()))
+		require.NoError(t, f.db.YieldFoundryAutomationRun(ctx, run.ID, "w1", due(), ""))
 		claim()
 	}
 }

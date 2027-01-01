@@ -15,6 +15,7 @@ func TestWords(t *testing.T) {
 	// Late on the 14th here is the 15th further east: the date is UTC's.
 	resets := time.Date(2030, 4, 14, 23, 30, 0, 0, time.UTC).In(time.FixedZone("", 2*3600))
 	const stopped = "This workspace has used its AI for this period, so questions, Founder, loads, drafts and agents have stopped."
+	const trial = "This workspace has used the AI in its trial, so questions, Founder, loads, drafts and agents have stopped."
 	for name, c := range map[string]struct {
 		refused UsedUp
 		want    map[Reader]string
@@ -45,21 +46,21 @@ func TestWords(t *testing.T) {
 			ReaderMember: stopped + " It resets on 14 April.",
 		}},
 		"on trial": {UsedUp{Plan: plan.Status{Plan: pro, State: plan.Trialing{}}, Upgrade: "Max"}, map[Reader]string{
-			ReaderOwner:      "This workspace has used the AI in its trial. To go on now, subscribe or add your own model key.",
-			ReaderAdmin:      "This workspace has used the AI in its trial. To go on now, subscribe or ask an owner to add a model key.",
-			ReaderMember:     "This workspace has used the AI in its trial. An owner can subscribe or add a model key.",
+			ReaderOwner:      trial + " To go on now, add a card or add your own model key.",
+			ReaderAdmin:      trial + " To go on now, add a card or ask an owner to add a model key.",
+			ReaderMember:     trial + " An owner can add a card or add a model key.",
 			ReaderRestricted: "Questions are paused here.",
 		}},
 		"trial over": {UsedUp{Plan: plan.Status{Plan: pro, State: plan.Ended{Why: plan.TrialOver{}}}}, map[Reader]string{
-			ReaderOwner:      "This workspace's trial has ended. To go on now, subscribe.",
-			ReaderMember:     "This workspace's trial has ended. An owner can subscribe.",
+			ReaderOwner:      "This workspace's trial has ended. To go on now, add a card.",
+			ReaderMember:     "This workspace's trial has ended. An owner can add a card.",
 			ReaderRestricted: "Questions are paused here.",
 		}},
 		"plan over": {UsedUp{Plan: plan.Status{Plan: pro, State: plan.Ended{Why: plan.PaidOver{}}}, Upgrade: "Max"}, map[Reader]string{
-			ReaderOwner: "This workspace's plan has ended. To go on now, subscribe.",
+			ReaderOwner: "This workspace's plan has ended. To go on now, add a card.",
 		}},
 		"refused a trial": {UsedUp{Plan: plan.Status{Plan: pro, State: plan.Ended{Why: plan.CompanyHadTrial{Domain: "acme.example"}}}}, map[Reader]string{
-			ReaderAdmin: "This workspace has no plan. To go on now, subscribe.",
+			ReaderAdmin: "This workspace has no plan. To go on now, add a card.",
 		}},
 	} {
 		for reader, want := range c.want {
@@ -81,5 +82,25 @@ func TestWords(t *testing.T) {
 	}
 	if strings.ContainsAny(HeldWords, "$%") {
 		t.Errorf("held: %q", HeldWords)
+	}
+}
+
+// Work that stopped or waits for the workspace's AI is told by its error from
+// work that did for anything else.
+func TestStopped(t *testing.T) {
+	_, catalog := selling(t)
+	pro := catalog.Get("pro")
+	for _, state := range []plan.State{plan.Paid{}, plan.Trialing{}, plan.Included{}} {
+		if why := (UsedUp{Plan: plan.Status{Plan: pro, State: state}}).Words(ReaderMember); !Stopped(why) {
+			t.Errorf("%T: %q", state, why)
+		}
+	}
+	if !Stopped(TooLittleWords) {
+		t.Error("a load short of its next document")
+	}
+	for _, why := range []string{"", HeldWords, "The Claude account is out of credit or quota.", "This workspace's trial has ended. An owner can add a card."} {
+		if Stopped(why) {
+			t.Errorf("%q", why)
+		}
 	}
 }

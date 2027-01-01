@@ -52,8 +52,7 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def engin
 			return true, nil
 		}
 		if len(ran.rest) == len(documents) {
-			return false, &failure{Budget: true, Allowance: true,
-				Message: "What is left of this workspace's AI is too little for the next document. Helix goes on once there is more."}
+			return false, &failure{Budget: true, Allowance: true, Message: allowance.TooLittleWords}
 		}
 		left -= ran.spent
 		// They are sent again, and were counted.
