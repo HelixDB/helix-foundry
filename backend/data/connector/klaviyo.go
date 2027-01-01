@@ -1264,8 +1264,9 @@ func klaviyoTrackingRow(r klaviyoResource) map[string]any {
 }
 
 // listMembers writes every list's members who joined after since (zero:
-// all of them). A list deleted while it is read is skipped: its rows
-// leave with the read.
+// all of them). A list deleted while the lists are read fails the read, as
+// its first pages' members would pass for all of them; the next lists it no
+// more.
 func (r klaviyoRead) listMembers(ctx context.Context, since time.Time) error {
 	var lists []string
 	err := r.c.list(ctx, "/api/lists", nil, func(p klaviyoPage) error {

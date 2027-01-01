@@ -67,7 +67,8 @@ func (s *klaviyoMembersServer) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		for most := s.most.Load(); n > most && !s.most.CompareAndSwap(most, n); most = s.most.Load() {
 		}
 		if n >= s.together {
-			s.meet.Do(func() { close(s.met) })
+			// One too many has this long to show.
+			s.meet.Do(func() { time.AfterFunc(200*time.Millisecond, func() { close(s.met) }) })
 		}
 		select {
 		case <-s.met:
