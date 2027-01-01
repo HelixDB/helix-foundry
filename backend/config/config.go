@@ -4,7 +4,7 @@
 // the same thing in every deployment:
 //
 //	foundry.*                Foundry           connectors, sync, ontologies, AI, documents, graph, read, ask, enrichment, events, notify, agent, slack
-//	billing.autumn.foundry.* Billing           the plan catalog and the checkout return page
+//	billing.autumn.foundry.* Billing           the plan catalog, the AI each plan includes and the checkout return page
 //	backend.foundry_read.*   Read              where the API reaches foundry-read
 //
 // Host is set by the host itself, never loaded. Defaults is every setting's
@@ -27,7 +27,8 @@ type Config struct {
 	// Foundry is the foundry block.
 	Foundry Foundry
 	// Billing is the plan catalog, in rank order with the free plan first,
-	// and the page checkout returns to.
+	// how much AI each plan includes and from when that decides, and the page
+	// checkout returns to.
 	Billing Billing
 	// Read is where the API reaches the foundry-read service.
 	Read ReadClient
@@ -379,6 +380,10 @@ func (c *Config) validateLocal() error {
 	plans := c.Billing.Plans
 	if len(plans) != 1 || plans[0].AutumnPlanID != "" {
 		return fmt.Errorf("local mode sells no plan: billing.autumn.foundry.plans must be one plan with no autumn_plan_id")
+	}
+	// Model work runs on the install's own key or its owner's.
+	if !c.Billing.AllowanceFrom.IsZero() {
+		return fmt.Errorf("local mode limits no AI work: remove billing.autumn.foundry.allowance_from")
 	}
 	// Clay sends only through the foundry-events door, a hosted role an
 	// install hasn't (below), so an install offers every kind but Clay

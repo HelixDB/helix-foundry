@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"time"
 )
@@ -17,16 +18,36 @@ type Billing struct {
 	Plans []PlanConfig `koanf:"plans"`
 	// ReturnURL is the Foundry page Stripe Checkout sends the customer back to.
 	ReturnURL string `koanf:"return_url"`
+	// AllowanceFrom is the moment workspaces' AI allowances start to decide
+	// what runs on Helix's model key; what was spent before it counts toward
+	// none. With it set, the trial and every plan need their amount. Unset,
+	// what work costs is only recorded and the monthly budgets under foundry
+	// decide. An install never sets it.
+	AllowanceFrom time.Time `koanf:"allowance_from"`
+	// TrialAIAllowanceUSD is what a workspace's AI work may come to over its
+	// whole trial, whichever plan it tries.
+	TrialAIAllowanceUSD float64 `koanf:"trial_ai_allowance_usd"`
 }
 
 // PlanConfig is one plan: how often its connectors sync and its graphs
-// refresh. Every plan has the same sources, the deployment's
-// (ConnectorsConfig.Kinds).
+// refresh, and how much AI it includes. Every plan has the same sources, the
+// deployment's (ConnectorsConfig.Kinds).
 type PlanConfig struct {
 	Code         string          `koanf:"code"`
 	DisplayName  string          `koanf:"display_name"`
 	AutumnPlanID string          `koanf:"autumn_plan_id"`
 	Sync         SyncRulesConfig `koanf:"sync"`
+	// AIAllowanceUSD is what a workspace's AI work may come to in one billing
+	// period, or in a month on the plan nobody buys.
+	AIAllowanceUSD float64 `koanf:"ai_allowance_usd"`
+}
+
+// AIAllowanceMicros is AIAllowanceUSD in millionths of a US dollar.
+func (p PlanConfig) AIAllowanceMicros() int64 { return int64(math.Round(p.AIAllowanceUSD * 1e6)) }
+
+// TrialAIAllowanceMicros is TrialAIAllowanceUSD in millionths of a US dollar.
+func (c Billing) TrialAIAllowanceMicros() int64 {
+	return int64(math.Round(c.TrialAIAllowanceUSD * 1e6))
 }
 
 // SyncRulesConfig is how often a plan's connectors sync and how.
@@ -88,10 +109,30 @@ func (c Billing) validate() error {
 			return err
 		}
 	}
+	// A plan left without its amount would stop everyone on it that day.
+	if !c.AllowanceFrom.IsZero() {
+		if err := validateAllowance("billing.autumn.foundry.trial_ai_allowance_usd", c.TrialAIAllowanceUSD); err != nil {
+			return err
+		}
+		for i, p := range c.Plans {
+			if err := validateAllowance(fmt.Sprintf("billing.autumn.foundry.plans[%d].ai_allowance_usd", i), p.AIAllowanceUSD); err != nil {
+				return err
+			}
+		}
+	}
 	if !c.Enabled() {
 		return nil
 	}
 	return validatePageURL("billing.autumn.foundry.return_url", c.ReturnURL)
+}
+
+// validateAllowance wants at least a millionth of a dollar, and an amount that
+// millionths can count.
+func validateAllowance(field string, usd float64) error {
+	if usd >= 1e-6 && usd <= 1e9 {
+		return nil
+	}
+	return fmt.Errorf("%s must be an amount above zero once billing.autumn.foundry.allowance_from is set", field)
 }
 
 func (r SyncRulesConfig) validate(field string) error {

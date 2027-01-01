@@ -23,7 +23,7 @@ A request goes proto → `server/api` → `store`; anything slow is a job row a 
 | Folder | Role |
 | --- | --- |
 | `host/ports/` | The interfaces a host fills in: databases, people, plans, mail, provider accounts. |
-| `host/ports/plan/` | The plan catalog: the plans a deployment offers and how often each syncs, and the states a host says a workspace is in with its plan (`Included`, `Trialing`, `Paid`, `Ended`). |
+| `host/ports/plan/` | The plan catalog: the plans a deployment offers, how often each syncs and how much AI it includes, and the states a host says a workspace is in with its plan (`Included`, `Trialing`, `Paid`, `Ended`). |
 | `host/local/` | The host of a local or team install: its `directory` (workspaces, members, projects, databases), `signin`, `mail`, `relay` and cloud secrets. Hosted Helix has its own, outside this module. |
 
 **Product areas**
@@ -216,6 +216,17 @@ The API refuses what would start work before it reaches a queue (`requirePlan`, 
 `foundry_ai_spend` (`store/foundry_ai_spend.go`, migration `20270210900000`) is one ledger of every attempt at work that calls a model: whose workspace, which kind of work (`model.AIWork`), what it was for, whose key paid (`model.AIPayer`), what it has spent so far and what it asked for. Its rows are never deleted, so a workspace that deletes an ontology or a document still spent what they cost.
 
 An attempt is opened before its first model call, reports its running total as it goes and is closed when it ends. Until it is closed it holds what it asked for, so attempts in any process count each other, and no later than ten minutes after its last report, so one whose process died frees what it held by itself. Its total never goes down, and a report that comes after the close still counts. A subject (a question, a job, a generation) has one attempt open at a kind of work: opening the next closes the last at what it reported. Only work on Helix's key holds anything or counts toward a limit.
+
+A deployment that sells plans may include an amount of AI in each: `ai_allowance_usd` on every entry of `billing.autumn.foundry.plans` and `trial_ai_allowance_usd` beside them. They decide nothing until the moment `allowance_from` names, and a date without every amount refuses to start. `plan.Status.AIAllowance` says what a workspace has and from when its spend counts:
+
+| Plan state | Amount | Counted from | Starts over |
+| --- | --- | --- | --- |
+| `Included` | its plan's | the 1st of the month, UTC | the next 1st, or when its scheduled trial starts |
+| `Trialing` | the trial's, once for all of it | the trial's start | never |
+| `Paid` | its plan's | the billing period's start | at the period's end, unless the plan ends there |
+| `Ended` | what it last had, for work still running; none for a refused trial | that period's start | never |
+
+An install sells nothing and refuses `allowance_from`: its work is recorded and never limited.
 
 ## Subgraph drafting
 

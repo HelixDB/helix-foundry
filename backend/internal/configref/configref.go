@@ -114,7 +114,7 @@ func writeStruct(b *bytes.Buffer, v reflect.Value, docs Docs, depth int) error {
 			}
 		}
 		switch {
-		case fv.Kind() == reflect.Struct:
+		case fv.Kind() == reflect.Struct && fv.Type() != reflect.TypeFor[time.Time]():
 			fmt.Fprintf(b, "%s%s:\n", indent, key)
 			if err := writeStruct(b, fv, docs, depth+1); err != nil {
 				return err
@@ -157,6 +157,12 @@ func writeStruct(b *bytes.Buffer, v reflect.Value, docs Docs, depth int) error {
 func scalar(v reflect.Value) (string, error) {
 	if d, ok := reflect.TypeAssert[time.Duration](v); ok {
 		return d.String(), nil
+	}
+	if at, ok := reflect.TypeAssert[time.Time](v); ok {
+		if at.IsZero() {
+			return "null", nil
+		}
+		return at.UTC().Format(time.RFC3339Nano), nil
 	}
 	switch v.Kind() {
 	case reflect.String:

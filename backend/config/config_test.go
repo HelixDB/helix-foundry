@@ -179,7 +179,10 @@ func TestValidateLocal(t *testing.T) {
 		"no foundry-read":    {func(c *Config) { c.Read.Address = " " }, "local mode needs backend.foundry_read.address"},
 		"a plan sold":        {func(c *Config) { c.Billing.Plans[0].AutumnPlanID = "pro" }, "sells no plan"},
 		"two plans":          {func(c *Config) { c.Billing.Plans = DefaultPlans() }, "sells no plan"},
-		"a kind left out":    {func(c *Config) { c.Foundry.Connectors.Kinds = []string{"stripe"} }, "lacks"},
+		"an AI allowance": {func(c *Config) {
+			c.Billing.AllowanceFrom, c.Billing.TrialAIAllowanceUSD, c.Billing.Plans[0].AIAllowanceUSD = time.Unix(1, 0), 3, 3
+		}, "limits no AI work"},
+		"a kind left out": {func(c *Config) { c.Foundry.Connectors.Kinds = []string{"stripe"} }, "lacks"},
 		// Clay sends through the door alone, which an install hasn't.
 		"no Clay": {func(c *Config) {
 			c.Foundry.Connectors.Kinds = slices.DeleteFunc(ConnectorKinds(), func(k string) bool { return k == "clay" })
@@ -278,6 +281,47 @@ func TestFoundryBillingValidate(t *testing.T) {
 				t.Fatal("validate succeeded, want error")
 			}
 		})
+	}
+}
+
+// A date without every amount refuses to start, as it would stop a plan's
+// workspaces that day; without the date no amount is asked for.
+func TestBillingAllowance(t *testing.T) {
+	allowed := func() Billing {
+		c := Billing{Plans: DefaultPlans(), AllowanceFrom: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), TrialAIAllowanceUSD: 2.5}
+		for i := range c.Plans {
+			c.Plans[i].AIAllowanceUSD = float64(i + 1)
+		}
+		return c
+	}
+	if err := allowed().validate(); err != nil {
+		t.Fatalf("every amount named: %v", err)
+	}
+	if c := allowed(); c.TrialAIAllowanceMicros() != 2_500_000 || c.Plans[2].AIAllowanceMicros() != 3_000_000 {
+		t.Fatalf("amounts %d and %d", c.TrialAIAllowanceMicros(), c.Plans[2].AIAllowanceMicros())
+	}
+	// 0.29 is a hair under 29 hundredths as a float.
+	if got := (PlanConfig{AIAllowanceUSD: 0.29}).AIAllowanceMicros(); got != 290_000 {
+		t.Fatalf("0.29 is %d micros", got)
+	}
+	for name, usd := range map[string]float64{
+		"none": 0, "negative": -1, "less than a micro": 1e-7, "not a number": math.NaN(), "endless": math.Inf(1),
+	} {
+		for field, set := range map[string]func(*Billing){
+			"trial_ai_allowance_usd":    func(c *Billing) { c.TrialAIAllowanceUSD = usd },
+			"plans[0].ai_allowance_usd": func(c *Billing) { c.Plans[0].AIAllowanceUSD = usd },
+			"plans[2].ai_allowance_usd": func(c *Billing) { c.Plans[2].AIAllowanceUSD = usd },
+		} {
+			c := allowed()
+			set(&c)
+			if err := c.validate(); err == nil || !strings.Contains(err.Error(), "billing.autumn.foundry."+field+" ") {
+				t.Errorf("%s, %s: %v", field, name, err)
+			}
+			c.AllowanceFrom = time.Time{}
+			if err := c.validate(); err != nil {
+				t.Errorf("%s, %s, with no date: %v", field, name, err)
+			}
+		}
 	}
 }
 
