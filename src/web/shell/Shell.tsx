@@ -530,7 +530,10 @@ export function Shell({
 }) {
   const { notify, onboarding, grantee } = useWorkspace(),
     searchable = !onboarding && !grantee;
-  const [palette, setPalette] = useState<{ query: string } | null>(null),
+  // `at` is the path it was opened at.
+  const [palette, setPalette] = useState<{ query: string; at: string } | null>(
+      null,
+    ),
     [drawer, setDrawer] = useState(false);
   const { pathname, search } = useLocation(),
     here = pathname + search;
@@ -750,7 +753,9 @@ export function Shell({
   }, [dockOpen, dockDrawer]);
   useEffect(() => {
     setDrawer(false);
-    setPalette(null);
+    // The URL changes before its page is here, so a palette opened between
+    // the two stays.
+    setPalette((p) => (p?.at === pathname ? p : null));
     setDockDrawerOpen(false);
   }, [pathname, current.id]);
   const dockSheet = useRef<HTMLDivElement>(null);
@@ -848,7 +853,9 @@ export function Shell({
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setPalette((p) => (p ? null : { query: "" }));
+        setPalette((p) =>
+          p ? null : { query: "", at: window.location.pathname },
+        );
       }
     };
     window.addEventListener("keydown", key);
@@ -858,7 +865,7 @@ export function Shell({
     () => ({
       openPalette: (query = "") => {
         setDrawer(false);
-        setPalette({ query });
+        setPalette({ query, at: window.location.pathname });
       },
       togglePanel: () =>
         narrow
