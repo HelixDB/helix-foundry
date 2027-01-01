@@ -366,7 +366,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				askTodayText + " A follow-up is read the same way, as of its thread's valid_at day if it has one, whatever its thread said. " + askDocumentText + " " +
 				"Waits up to " + waitWords(s.questionWait()) + " for it to end; until the question is done, call " + toolFoundryGetQuestion + ". " +
 				"The workspace may limit how many questions are asked in an hour, how many run at once and, on a priced model, what a month of them spends: " + toolFoundryListQuestions + " gives the limits it has. " +
-				"A question may be tried again after an attempt stops; on a priced model, an attempt that stopped before its result is charged the question's cap. " +
+				"A question may be tried again after an attempt stops; on a priced model, an attempt that stopped before its result is charged what it had spent. " +
 				askScopeText,
 			InputSchema: askInputSchema(),
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
@@ -385,7 +385,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"and unmetered says no monthly budget applies)."), s.ListFoundryQuestions)
 		addFoundryTool(s, server, identity, &mcp.Tool{Name: toolFoundryCancelQuestion,
 			Description: "Stop a queued or running Foundry question. " +
-				"On a priced model, a running question that is cancelled is charged its cap, since what its attempt spent is unknown. A question that ended is returned as it is.",
+				"On a priced model, a running question that is cancelled is charged what it had spent. A question that ended is returned as it is.",
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 		}, s.CancelFoundryQuestion)
 		addFoundryTool(s, server, identity, tool(toolFoundryListReviews,

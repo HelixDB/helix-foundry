@@ -1692,7 +1692,7 @@ func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 
 // A question's usd_micros is what every attempt was charged, and its result's usage what the
 // attempt that answered spent: the output says the difference, what earlier attempts were
-// charged, so an agent need not take a stopped attempt's cap for the answer's cost. It is left
+// charged, so an agent need not take a stopped attempt's spend for the answer's cost. It is left
 // out when there is none to say, and where no result says what the last attempt spent.
 func TestQuestionSaysWhatEarlierAttemptsWereCharged(t *testing.T) {
 	result := func(status, usage string) string {
@@ -1757,9 +1757,9 @@ func TestQuestionSaysWhatEarlierAttemptsWereCharged(t *testing.T) {
 		schema := mustJSON(t, tool.OutputSchema)
 		switch tool.Name {
 		case toolFoundryAsk:
-			assert.Contains(t, tool.Description, "on a priced model, an attempt that stopped before its result is charged the question's cap")
+			assert.Contains(t, tool.Description, "on a priced model, an attempt that stopped before its result is charged what it had spent")
 		case toolFoundryCancelQuestion:
-			assert.Contains(t, tool.Description, "a running question that is cancelled is charged its cap")
+			assert.Contains(t, tool.Description, "a running question that is cancelled is charged what it had spent")
 		case toolFoundryGetQuestion:
 		default:
 			continue
@@ -1768,7 +1768,7 @@ func TestQuestionSaysWhatEarlierAttemptsWereCharged(t *testing.T) {
 		for _, text := range []string{
 			"while it is queued, why it waits: why its last attempt stopped",
 			"only when its worker stopped, or the agent was too busy, before the agent began; every other attempt is counted",
-			"is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd",
+			"is charged what it had spent, so this can exceed result.usage.usd",
 			"earlier_attempts_usd_micros", "usd_micros less result.usage.usd", "Left out when none was charged, and when it has no result.",
 		} {
 			assert.Contains(t, schema, text, tool.Name)

@@ -35,6 +35,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 const Name = "foundry-ask-worker"
@@ -151,7 +152,7 @@ func New(d Deps) (*Task, error) {
 	return &Task{
 		deps: d, cfg: cfg, queue: d.DB, boosts: d.Boosts, workerID: workerID, now: time.Now, free: resolver.AskFree, slots: make(chan struct{}, cfg.Concurrency),
 		closeFn: func() error { return errors.Join(proxy.Close(), agent.Close()) },
-		runner:  &runner{db: d.DB, dbs: d.Databases, people: d.People, boosts: d.Boosts, agent: agent, ai: resolver, proxy: proxy, cfg: d.Cfg, workerID: workerID, flushEvery: flushEvery},
+		runner:  &runner{db: d.DB, dbs: d.Databases, people: d.People, boosts: d.Boosts, agent: agent, ai: resolver, meter: allowance.NewMeter(d.Cfg.Billing, d.DB, resolver.Plans), proxy: proxy, cfg: d.Cfg, workerID: workerID, flushEvery: flushEvery},
 		prober: &prober{
 			queue: d.DB, agent: agent, keys: resolver.Keyring, deployment: resolver.Deployment, cfg: probe, owner: workerID, checkTools: checkTools,
 		},
@@ -198,9 +199,9 @@ func (t *Task) Start(ctx context.Context) error {
 }
 
 // Stop stops claiming and cancels the questions in flight, which go back to
-// the queue: an attempt the agent hadn't begun is given back, uncounted and
-// charged nothing; one that began is charged its cap (nothing on a model
-// priced free) and counted, so a question on its last attempt fails. Then it
+// the queue: an attempt the agent hadn't begun is given back, uncounted; one
+// that began is charged what it had spent and counted, so a question on its
+// last attempt fails. Then it
 // closes the read-only proxy and the agent's connection. The wait is the
 // task's own, not bounded by ctx.
 func (t *Task) Stop(ctx context.Context) error {
@@ -313,14 +314,13 @@ func (t *Task) renewLease(ctx context.Context, lost func(), id string) (stop fun
 // outcome decides what an attempt leaves behind: its result, a failure for
 // good, or a retry after RetryBackoff. An attempt is given back only when
 // its worker was stopping, or the agent was too busy, before the agent began
-// (attempt.began): it did nothing and is charged nothing. Every other attempt
-// is counted, one that began and stopped before its result at its cap on a
-// priced model (at nothing on one priced free), so max_attempts bounds how
-// often a question is charged a cap, and what an earlier attempt's events
+// (attempt.began): it did nothing and spent nothing. Every other attempt is
+// counted and charged what it spent, so max_attempts bounds how often a
+// question is paid for again, and what an earlier attempt's events
 // showed a grantee stays with the question (runner.request reads q.Attempts).
 // The agent's internal error is Helix's bug: it is logged as an error, for
 // on-call, and gets engine.InternalAttempts attempts at most, so a
-// raised max_attempts can't charge a deterministic failure's cap more often.
+// raised max_attempts can't pay for a deterministic failure more often.
 func (t *Task) outcome(ctx context.Context, q *model.FoundryQuestion, a *attempt, err error, stopping bool) model.FoundryQuestionOutcome {
 	if err == nil {
 		return a.outcome

@@ -1315,12 +1315,12 @@
           "usd_micros": {
             "type": "integer",
             "format": "int64",
-            "description": "What its attempts were charged so far, in millionths of a US dollar, against the month's question budget where the workspace has one. On a priced model an attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd. 0 when nothing was charged, as on a model counted at no cost."
+            "description": "What its attempts were charged so far, in millionths of a US dollar, against the month's question budget where the workspace has one. On a priced model an attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged what it had spent, so this can exceed result.usage.usd. 0 when nothing was charged, as on a model counted at no cost."
           },
           "earlier_attempts_usd_micros": {
             "type": "integer",
             "format": "int64",
-            "description": "What attempts before the one that gave result were charged, in millionths of a US dollar: usd_micros less result.usage.usd. On a priced model an attempt that began and stopped before a result was charged the question's cap. Left out when none was charged, and when it has no result."
+            "description": "What attempts before the one that gave result were charged, in millionths of a US dollar: usd_micros less result.usage.usd. On a priced model an attempt that began and stopped before a result was charged what it had spent. Left out when none was charged, and when it has no result."
           },
           "result": {
             "type": "object",

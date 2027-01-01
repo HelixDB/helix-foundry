@@ -17161,7 +17161,7 @@
         "usdMicros": {
           "type": "string",
           "format": "int64",
-          "description": "What its attempts were charged, in millionths of a US dollar: on a priced\nmodel an attempt that began and stopped before its result is charged the\nquestion's cap, since what it spent is unknown, so this can be more than\nits result's usage. A model priced free is charged nothing."
+          "description": "What its attempts were charged, in millionths of a US dollar: each what it\nspent, one that stopped before its result included, as it last said, so\nthis can be more than its result's usage. A model priced free is charged\nnothing."
         },
         "lastSeq": {
           "type": "integer",

@@ -235,6 +235,8 @@ An install sells nothing and refuses `allowance_from`: its work is recorded and 
 - **`Record` and `Close`** go by the ledger's row, so a worker that lost its lease can still say what it spent, and a cancelled run's `Close` is still written.
 - **`Status`** is the same sum without the lock: what a usage page shows, and what refuses a person before anything is queued.
 
+Who opens one, so far: the ask worker for a question's attempt (`question`, or `agent_question` for an agent's; the agent's `spent` events are its running total), Founder's runner for a turn (`founder`, or `agent_step`), and Founder's chat titles and suggestions. A question or a turn ended by anyone but its worker (a cancel, a deletion, a lease that ran out) is charged what the ledger says its attempts spent, never its cap (`closeFoundryAISpendOf`).
+
 A plan is kept for a minute, which may only admit: a refusal reads it again first, so an upgrade counts at once in every process. A workspace whose plan can't be read goes on, recorded. Work that must not stop for money (`Run.Always`) is recorded and never refused. `UsedUp.Words` writes every refusal a person reads, by what the reader can do about it, and never says how much a plan includes.
 
 ## Subgraph drafting

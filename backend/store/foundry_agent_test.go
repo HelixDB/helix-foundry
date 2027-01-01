@@ -200,10 +200,12 @@ func TestFoundryAgentClaimDefersAndCancels(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, second, "the workspace runs one at a time")
 
+	runningSpend(t, f.db, f.workspaceID, first.ID, model.AIWorkFounder, 30_000)
 	cancelled, err := f.db.CancelFoundryAgentTurn(ctx, f.workspaceID, agentPerson, first.ID)
 	require.NoError(t, err)
 	assert.Equal(t, model.FoundryAgentTurnCancelled, cancelled.Status)
-	assert.EqualValues(t, 500_000, cancelled.Spend.USDMicros, "a cancelled run is charged its reservation")
+	assert.EqualValues(t, 30_000, cancelled.Spend.USDMicros, "a cancelled run is charged what it reported")
+	assert.False(t, holdsSpend(t, first.ID))
 	assert.ErrorIs(t, f.db.RenewFoundryAgentTurnLease(ctx, first.ID, "w1", time.Minute), store.ErrNotFound)
 	_, err = f.db.CancelFoundryAgentTurn(ctx, f.workspaceID, model.AgentPerson{UserID: "user-eve"}, f.turnID(2))
 	assert.ErrorIs(t, err, store.ErrNotFound)
@@ -511,27 +513,45 @@ VALUES (?, ?, ?, ?, 'api', 'message', 'message 2', 'queued', 'send-2', 1)`, f.tu
 	require.NoError(t, err)
 }
 
-// A turn whose attempt died is claimed again; the month pays the dead
-// reservation, which isn't the turn's own spend.
-func TestFoundryAgentReclaimCountsADeadReservationLost(t *testing.T) {
+// A turn whose attempt died is claimed again, charged what the dead attempt
+// last reported, which its cap counts.
+func TestFoundryAgentReclaimChargesADeadAttempt(t *testing.T) {
 	ctx := context.Background()
 	f := newAgentFixture(t, "lapse")
 	require.NoError(t, f.send(1, 0))
 	first := f.claimed(t)
-	assert.Zero(t, first.LostMicros)
+	runningSpend(t, f.db, f.workspaceID, first.ID, model.AIWorkFounder, 30_000)
 	_, err := testDB.Exec(`UPDATE foundry_agent_turns SET lease_until = NOW(6) - INTERVAL 1 SECOND WHERE id=?`, first.ID)
 	require.NoError(t, err)
 	again := f.claimed(t)
 	assert.Equal(t, first.ID, again.ID)
 	assert.Equal(t, 2, again.Attempts)
-	assert.EqualValues(t, 500_000, again.Spend.USDMicros, "the month pays the dead attempt's reservation")
-	assert.EqualValues(t, 500_000, again.LostMicros)
+	assert.EqualValues(t, 30_000, again.Spend.USDMicros)
+	assert.False(t, holdsSpend(t, first.ID))
 	assert.EqualValues(t, 500_000, again.ReservedMicros)
 	f.settle(t, again)
 	done, err := f.db.GetFoundryAgentTurn(ctx, f.workspaceID, first.ID)
 	require.NoError(t, err)
-	assert.EqualValues(t, 501_000, done.Spend.USDMicros)
-	assert.EqualValues(t, 500_000, done.LostMicros)
+	assert.EqualValues(t, 31_000, done.Spend.USDMicros)
+}
+
+// Deleting a thread charges its running turn what it reported, not its cap.
+func TestFoundryAgentThreadDeletionChargesItsRunningTurn(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "delspend")
+	require.NoError(t, f.send(1, 0))
+	live := f.claimed(t)
+	runningSpend(t, f.db, f.workspaceID, live.ID, model.AIWorkFounder, 30_000)
+	require.NoError(t, f.send(2, 1))
+	require.NoError(t, f.db.DeleteFoundryAgentThread(ctx, f.workspaceID, agentPerson, f.threadID(1)))
+	for id, spent := range map[string]int64{live.ID: 30_000, f.turnID(2): 0} {
+		turn, err := f.db.GetFoundryAgentTurn(ctx, f.workspaceID, id)
+		require.NoError(t, err)
+		assert.Equal(t, model.FoundryAgentTurnCancelled, turn.Status)
+		assert.Equal(t, spent, turn.Spend.USDMicros)
+		assert.Zero(t, turn.ReservedMicros)
+		assert.False(t, holdsSpend(t, id))
+	}
 }
 
 func TestFoundryAgentClaimTakesItsRuntimeOnly(t *testing.T) {

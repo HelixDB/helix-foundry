@@ -127,6 +127,40 @@ func (s *mysqlDB) CloseFoundryAISpend(ctx context.Context, id string, usdMicros 
 	return execOrNotFound(ctx, s.db, `UPDATE foundry_ai_spend SET usd_micros=GREATEST(usd_micros, ?), hold_micros=0 WHERE id=?`, usdMicros, id)
 }
 
+// closeFoundryAISpendOf ends what subjectID left open, its attempt's worker
+// having lost it, and returns what every attempt of it came to: what a
+// subject ended by anyone but its worker is charged. Read without a lock, as
+// OpenFoundryAISpend finds the one before.
+func (s *mysqlDB) closeFoundryAISpendOf(ctx context.Context, subjectID string) (usdMicros int64, err error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, usd_micros, hold_micros > 0 FROM foundry_ai_spend WHERE subject_id=?`, subjectID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var open []string
+	for rows.Next() {
+		var id string
+		var spent int64
+		var held bool
+		if err := rows.Scan(&id, &spent, &held); err != nil {
+			return 0, err
+		}
+		usdMicros += spent
+		if held {
+			open = append(open, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, id := range open {
+		if _, err := s.db.ExecContext(ctx, `UPDATE foundry_ai_spend SET hold_micros=0 WHERE id=?`, id); err != nil {
+			return 0, err
+		}
+	}
+	return usdMicros, nil
+}
+
 // foundryAISpent is a workspace's spend on Helix's key by kind of work, all of
 // it read from foundry_ai_spend_period_idx.
 const foundryAISpent = `SELECT work, SUM(usd_micros), SUM(IF(hold_until > NOW(6), GREATEST(usd_micros, hold_micros), usd_micros))

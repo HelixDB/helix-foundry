@@ -240,16 +240,21 @@ type Spend struct {
 // Record says the attempt has spent usdMicros in all so far; a figure below
 // an earlier one changes nothing. An attempt that reports nothing for ten
 // minutes stops holding what it hasn't spent, so a long one reports as it
-// goes.
-func (s *Spend) Record(ctx context.Context, usdMicros int64) error {
-	return s.db.RecordFoundryAISpend(ctx, s.id, usdMicros)
+// goes. A report that can't be written is logged and stops no work: the next
+// says it all again.
+func (s *Spend) Record(ctx context.Context, usdMicros int64) {
+	if err := s.db.RecordFoundryAISpend(ctx, s.id, usdMicros); err != nil && ctx.Err() == nil {
+		log.From(ctx).Warn("ai allowance: what an attempt spent so far wasn't recorded", "attempt", s.id, "usd_micros", usdMicros, "err", err)
+	}
 }
 
 // Close ends the attempt, which spent usdMicros in all, or what it last
 // recorded if that was more. It is written even when ctx has ended, as a
-// cancelled run's has.
-func (s *Spend) Close(ctx context.Context, usdMicros int64) error {
+// cancelled run's has; what can't be written is logged.
+func (s *Spend) Close(ctx context.Context, usdMicros int64) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	return s.db.CloseFoundryAISpend(ctx, s.id, usdMicros)
+	if err := s.db.CloseFoundryAISpend(ctx, s.id, usdMicros); err != nil {
+		log.From(ctx).Error("ai allowance: what an attempt spent wasn't recorded", "attempt", s.id, "usd_micros", usdMicros, "err", err)
+	}
 }

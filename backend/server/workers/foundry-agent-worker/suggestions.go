@@ -15,6 +15,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 const (
@@ -68,10 +69,12 @@ type resolver interface {
 // its cheapest task model, charged to Founder's monthly budget (package
 // suggest).
 type suggester struct {
-	db       suggestionStore
-	ai       resolver
-	models   func(r ai.Resolved, catalog *ai.Catalog, role ai.Role) (llm.Binding, error)
-	catalog  *ai.Catalog
+	db      suggestionStore
+	ai      resolver
+	models  func(r ai.Resolved, catalog *ai.Catalog, role ai.Role) (llm.Binding, error)
+	catalog *ai.Catalog
+	// meter admits each write, held at the most its calls can cost.
+	meter    *allowance.Meter
 	monthly  model.Cap
 	workerID string
 	now      func() time.Time
@@ -171,7 +174,19 @@ func (s *suggester) write(ctx context.Context, row *model.FoundryAutomationSugge
 			return
 		}
 	}
+	opened, err := s.meter.Open(ctx, allowance.Run{WorkspaceID: row.WorkspaceID, SubjectID: row.VersionID, Work: model.AIWorkSuggestions,
+		Payer: resolved.Source.Payer(), HoldMicros: worst})
+	if err != nil {
+		logger.Warn("read the workspace's AI allowance failed; the lease lapses and it is claimed again", "err", err)
+		return
+	}
+	admitted, ok := opened.(allowance.Admitted)
+	if !ok {
+		s.finish(ctx, row, model.FoundryAutomationSuggestionsEnd{Failure: "the workspace's AI allowance is used up or held"})
+		return
+	}
 	end, cost := s.call(ctx, binding, req, timeout)
+	admitted.Close(ctx, cost)
 	s.charge(ctx, row, cost)
 	if ctx.Err() != nil && len(end.Suggestions) == 0 {
 		// The worker is stopping before the model answered: the row is

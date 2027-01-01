@@ -70,6 +70,24 @@ func (f aiFixture) died(t *testing.T, a model.AISpend) {
 	require.NoError(t, err)
 }
 
+// runningSpend is a running attempt of subjectID's that asked Helix's key for
+// half a dollar and has reported micros so far.
+func runningSpend(t *testing.T, db store.Store, workspaceID, subjectID string, work model.AIWork, micros int64) {
+	t.Helper()
+	a := model.AISpend{ID: id.New(), WorkspaceID: workspaceID, SubjectID: subjectID, Work: work, Payer: model.AIPayerHelix, AskMicros: 500_000}
+	_, err := db.OpenFoundryAISpend(context.Background(), a, nil)
+	require.NoError(t, err)
+	require.NoError(t, db.RecordFoundryAISpend(context.Background(), a.ID, micros))
+}
+
+// holdsSpend reports whether an attempt of subjectID's still holds something.
+func holdsSpend(t *testing.T, subjectID string) bool {
+	t.Helper()
+	var open int
+	require.NoError(t, testDB.QueryRow(`SELECT COUNT(*) FROM foundry_ai_spend WHERE open_subject=?`, subjectID).Scan(&open))
+	return open > 0
+}
+
 // What an attempt is granted for what the allowance has left: all it asked
 // while anything is left, no more than that for one that can go on with less,
 // and nothing once it is spent, or held by what runs.

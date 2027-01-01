@@ -1,4 +1,4 @@
-package allowance
+package allowance_test
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/pressly/goose/v3"
 
+	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/host/local"
 	"github.com/helixdb/helix-foundry/backend/host/local/directory/migrations"
 	"github.com/helixdb/helix-foundry/backend/host/ports/plan"
@@ -18,6 +19,7 @@ import (
 	foundrymigrations "github.com/helixdb/helix-foundry/backend/store/migrations"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // realLedger is the store on a database of its own on HELIX_TEST_ROOT_DSN,
@@ -67,53 +69,59 @@ func realLedger(t *testing.T) (store.Store, string) {
 	return store.NewMySQL(db, local.Workspaces{}), workspace
 }
 
+// held is the plan the workspace holds.
+type held struct{ status plan.Status }
+
+func (h *held) Status(context.Context, string) (plan.Status, error) { return h.status, nil }
+
 // Two processes share one ledger: what either admits holds in both, what a
 // cancelled run spent is kept, and an upgrade lets both go on at once.
 func TestMetersShareTheLedger(t *testing.T) {
 	db, workspace := realLedger(t)
-	b, catalog := selling(t)
 	period := plan.Paid{Start: time.Now().Add(-time.Hour), End: time.Now().Add(time.Hour)}
-	b.AllowanceFrom = period.Start
-	h := &host{status: plan.Status{Plan: catalog.Get("pro"), State: period}}
-	one, two := NewMeter(b, db, ai.NewPlans(h)), NewMeter(b, db, ai.NewPlans(h))
-	open := func(m *Meter, subject string, hold int64, partial bool) Opened {
+	b := config.Billing{Plans: config.DefaultPlans(), AllowanceFrom: period.Start}
+	b.Plans[1].AutumnPlanID, b.Plans[2].AutumnPlanID = "foundry-pro", "foundry-max"
+	b.Plans[1].AIAllowanceUSD, b.Plans[2].AIAllowanceUSD = 10, 50
+	catalog, err := plan.NewCatalog(b.Plans)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &held{status: plan.Status{Plan: catalog.Get("pro"), State: period}}
+	one, two := allowance.NewMeter(b, db, ai.NewPlans(h)), allowance.NewMeter(b, db, ai.NewPlans(h))
+	open := func(m *allowance.Meter, subject string, hold int64, partial bool) allowance.Opened {
 		t.Helper()
-		opened, err := m.Open(t.Context(), Run{WorkspaceID: workspace, SubjectID: strings.Repeat("0", 25) + subject,
+		opened, err := m.Open(t.Context(), allowance.Run{WorkspaceID: workspace, SubjectID: strings.Repeat("0", 25) + subject,
 			Work: model.AIWorkLoad, Payer: model.AIPayerHelix, HoldMicros: hold, Partial: partial})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return opened
 	}
-	first := open(one, "1", 7_000_000, true).(Admitted)
-	second := open(two, "2", 7_000_000, true).(Admitted)
+	first := open(one, "1", 7_000_000, true).(allowance.Admitted)
+	second := open(two, "2", 7_000_000, true).(allowance.Admitted)
 	if first.GrantMicros != 7_000_000 || second.GrantMicros != 3_000_000 {
 		t.Fatalf("granted %d and %d of 10 dollars", first.GrantMicros, second.GrantMicros)
 	}
-	if opened := open(one, "3", 1, false); opened != (Held{}) {
+	if opened := open(one, "3", 1, false); opened != (allowance.Held{}) {
 		t.Fatalf("all held: %+v", opened)
 	}
-	if err := first.Record(t.Context(), 6_000_000); err != nil {
-		t.Fatal(err)
-	}
+	first.Record(t.Context(), 6_000_000)
 	// Both runs are cancelled: their contexts are over as they close.
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	for run, usd := range map[*Spend]int64{first.Spend: 0, second.Spend: 4_000_000} {
-		if err := run.Close(cancelled, usd); err != nil {
-			t.Fatal(err)
-		}
+	for run, usd := range map[*allowance.Spend]int64{first.Spend: 0, second.Spend: 4_000_000} {
+		run.Close(cancelled, usd)
 	}
 	s, err := two.Status(t.Context(), workspace)
 	if err != nil || s.SpentMicros != 10_000_000 || s.ByWork[model.AIWorkLoad] != 10_000_000 || s.UsedUp == nil {
 		t.Fatalf("Status = %+v, %v", s, err)
 	}
-	if opened, ok := open(one, "3", 1, false).(UsedUp); !ok || opened.Upgrade != "Max" {
+	if opened, ok := open(one, "3", 1, false).(allowance.UsedUp); !ok || opened.Upgrade != "Max" {
 		t.Fatalf("used up: %+v", opened)
 	}
 	h.status.Plan = catalog.Get("max")
-	for name, m := range map[string]*Meter{"4": one, "5": two} {
-		if opened, ok := open(m, name, 1, false).(Admitted); !ok {
+	for name, m := range map[string]*allowance.Meter{"4": one, "5": two} {
+		if opened, ok := open(m, name, 1, false).(allowance.Admitted); !ok {
 			t.Fatalf("upgraded: %+v", opened)
 		}
 	}

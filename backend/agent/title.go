@@ -15,13 +15,14 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // A chat's title: once its first turn, a message, ends done, the
 // workspace's cheapest task model (its extraction model) names it in one
 // tool call (TitlePrompt, then CleanTitle), in place of the first line of the
 // message (Title) it starts with. It is best effort: no usable model, a
-// spent budget, a slow or unusable answer, or a title changed meanwhile
+// spent budget or AI allowance, a slow or unusable answer, or a title changed meanwhile
 // keeps the title it has.
 
 const (
@@ -176,6 +177,8 @@ type Titler struct {
 	AI      Resolver
 	Models  func(r ai.Resolved, catalog *ai.Catalog, role ai.Role) (llm.Binding, error)
 	Catalog *ai.Catalog
+	// Meter admits each title, held at the most its calls can cost.
+	Meter *allowance.Meter
 	// Monthly is Founder's monthly budget (foundry.agent), in millionths of
 	// a dollar.
 	Monthly model.Cap
@@ -222,8 +225,18 @@ func (w *Titler) Write(ctx context.Context, turn *model.FoundryAgentTurn) bool {
 	}
 	prompt := int64((len(system)+len(user)+len(titleToolSchema))/3 + 1)
 	room := binding.Room(titleMaxOutput)
-	if !w.Monthly.Allows(spent + titleCalls*binding.Pricer.Micros(llm.Usage{In: prompt, Out: int64(room)})) {
+	worst := titleCalls * binding.Pricer.Micros(llm.Usage{In: prompt, Out: int64(room)})
+	if !w.Monthly.Allows(spent + worst) {
 		logger.Info("thread title: Founder's monthly budget is spent; the first line stays")
+		return false
+	}
+	// The thread is the subject: the turn's own row is what the turn is
+	// charged.
+	opened, err := w.Meter.Open(ctx, allowance.Run{WorkspaceID: turn.WorkspaceID, SubjectID: thread.ID, Work: model.AIWorkChatTitle,
+		Payer: resolved.Source.Payer(), HoldMicros: worst})
+	admitted, ok := opened.(allowance.Admitted)
+	if !ok {
+		logger.Info("thread title: the workspace's AI allowance admits none; the first line stays", "err", err)
 		return false
 	}
 	timeout := titleTimeout
@@ -239,6 +252,7 @@ func (w *Titler) Write(ctx context.Context, turn *model.FoundryAgentTurn) bool {
 			InputSchema: titleToolSchema}},
 	}, titleTool, titleCalls, titleRetryWait, parseTitle)
 	cancel()
+	admitted.Close(ctx, cost)
 	if cost > 0 {
 		chargeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), titleChargeTimeout)
 		if err := w.DB.ChargeFoundryAutomationSuggestions(chargeCtx, turn.WorkspaceID, cost); err != nil {

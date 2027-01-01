@@ -18,6 +18,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // suggestionDB is one workspace's ontologies, one per row, each the row's
@@ -25,6 +26,7 @@ import (
 // sets; it hands out its rows once each and records how they ended, the
 // leases renewed and what was charged.
 type suggestionDB struct {
+	ledger     allowancetest.Ledger
 	mu         sync.Mutex
 	pending    []*model.FoundryAutomationSuggestions
 	ended      map[string]model.FoundryAutomationSuggestionsEnd
@@ -212,7 +214,7 @@ func newSuggester(db *suggestionDB, m llm.Model) (*suggester, *[]ai.Role) {
 			*roles = append(*roles, role)
 			return llm.Binding{Model: m, Pricer: llm.Pricer{Input: 1000, Output: 2000}}, nil
 		},
-		monthly: 1_000_000, workerID: "w1", now: time.Now, writers: 1, retryWait: time.Millisecond,
+		meter: db.ledger.Meter(), monthly: 1_000_000, workerID: "w1", now: time.Now, writers: 1, retryWait: time.Millisecond,
 	}, roles
 }
 
@@ -567,4 +569,36 @@ func TestSuggestionsWrittenAFewAtATime(t *testing.T) {
 	}
 	assert.Len(t, db.ended, 6)
 	assert.EqualValues(t, 6*2000, db.charged)
+}
+
+// A write has a row of the ledger, held at the most its calls can cost; one
+// the workspace's allowance refuses calls nothing, and one the ledger can't
+// answer for is left to its lease.
+func TestSuggestionsRecordTheirSpend(t *testing.T) {
+	db, m := newSuggestionDB("ver-1"), &scriptedModel{answers: []answer{toolCall(badAnswer), toolCall(goodAnswer)}}
+	s, _ := newSuggester(db, m)
+	s.drain(context.Background())
+	runs := db.ledger.Runs()
+	require.Len(t, runs, 1)
+	assert.Equal(t, []int64{4000}, runs[0].Reports, "both calls")
+	assert.True(t, runs[0].Closed)
+	assert.Equal(t, model.AIWorkSuggestions, runs[0].Work)
+	assert.Equal(t, "ver-1", runs[0].SubjectID)
+	assert.Greater(t, runs[0].AskMicros, int64(24_000))
+
+	for _, refusal := range []error{foundrystore.ErrAIUsedUp, foundrystore.ErrAIHeld} {
+		db, m := newSuggestionDB("ver-1"), &scriptedModel{answers: []answer{toolCall(goodAnswer)}}
+		db.ledger.Refuse(refusal)
+		s, _ := newSuggester(db, m)
+		s.drain(context.Background())
+		assert.Empty(t, m.requests)
+		assert.NotEmpty(t, db.ended["ver-1"].Failure, "the page shows its own examples")
+	}
+
+	db, m = newSuggestionDB("ver-1"), &scriptedModel{answers: []answer{toolCall(goodAnswer)}}
+	db.ledger.Fail(errors.New("connection reset"))
+	s, _ = newSuggester(db, m)
+	s.drain(context.Background())
+	assert.Empty(t, m.requests)
+	assert.Empty(t, db.ended)
 }

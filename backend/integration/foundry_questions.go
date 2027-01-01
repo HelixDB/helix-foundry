@@ -277,8 +277,7 @@ func FoundryQuestion(q *foundryv1.FoundryQuestion) FoundryQuestionOutput {
 // earlierAttemptsMicros is what q's attempts before the one that gave its result were charged:
 // its usd_micros less what the result says it spent. Only the settle that stores a result adds
 // the result's usage (the ask worker's round of usage.usd), so the rest is earlier attempts':
-// a cap for one that began and stopped before a result, or what a result that wasn't kept
-// said. 0 without a result or its usage, and for a difference under 2 micros: a rounding of
+// what one that stopped before a result had spent, or what a result that wasn't kept said. 0 without a result or its usage, and for a difference under 2 micros: a rounding of
 // the stored number, not a charge.
 func earlierAttemptsMicros(q *foundryv1.FoundryQuestion) int64 {
 	var result struct {

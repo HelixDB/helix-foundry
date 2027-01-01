@@ -18601,10 +18601,10 @@ type FoundryQuestion struct {
 	// holds it back, "waiting: ...". Unset while an attempt claimed from the
 	// queue runs.
 	Error string `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
-	// What its attempts were charged, in millionths of a US dollar: on a priced
-	// model an attempt that began and stopped before its result is charged the
-	// question's cap, since what it spent is unknown, so this can be more than
-	// its result's usage. A model priced free is charged nothing.
+	// What its attempts were charged, in millionths of a US dollar: each what it
+	// spent, one that stopped before its result included, as it last said, so
+	// this can be more than its result's usage. A model priced free is charged
+	// nothing.
 	UsdMicros int64 `protobuf:"varint,10,opt,name=usd_micros,json=usdMicros,proto3" json:"usd_micros,omitempty"`
 	// The seq of its newest event; 0 before any.
 	LastSeq       int32                  `protobuf:"varint,11,opt,name=last_seq,json=lastSeq,proto3" json:"last_seq,omitempty"`

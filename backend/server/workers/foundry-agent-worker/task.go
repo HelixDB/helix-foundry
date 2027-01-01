@@ -37,6 +37,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 const Name = "foundry-agent-worker"
@@ -153,11 +154,12 @@ func New(d Deps) (*Task, error) {
 		return nil, fmt.Errorf("foundry-agent-worker: %w", err)
 	}
 	t.queue, t.held = d.DB, d.DB
-	t.suggestions = &suggester{db: d.DB, ai: resolver, models: llm.NewFor, catalog: catalog, monthly: cfg.MonthlyMicros(),
+	meter := allowance.NewMeter(d.Cfg.Billing, d.DB, resolver.Plans)
+	t.suggestions = &suggester{db: d.DB, ai: resolver, models: llm.NewFor, catalog: catalog, meter: meter, monthly: cfg.MonthlyMicros(),
 		workerID: t.workerID, now: time.Now, writers: suggestionWriters, retryWait: suggestionRetryWait}
-	t.titles = &agent.Titler{DB: d.DB, AI: resolver, Models: llm.NewFor, Catalog: catalog, Monthly: cfg.MonthlyMicros(), Now: time.Now}
+	t.titles = &agent.Titler{DB: d.DB, AI: resolver, Models: llm.NewFor, Catalog: catalog, Meter: meter, Monthly: cfg.MonthlyMicros(), Now: time.Now}
 	runner := &agent.Runner{
-		DB: d.DB, Sessions: d.Sessions, AI: resolver, Models: llm.New, Catalog: catalog, Keys: resolver.Keyring, Databases: d.Databases,
+		DB: d.DB, Sessions: d.Sessions, AI: resolver, Models: llm.New, Catalog: catalog, Meter: meter, Keys: resolver.Keyring, Databases: d.Databases,
 		Cfg: cfg, WorkerID: t.workerID, Now: time.Now, ProposalTTL: d.Cfg.Foundry.Slack.Bot.ProposalTTL,
 		MaxWorkflows: d.Cfg.Host.Hold(model.FoundryWorkflowsMax),
 	}
@@ -313,7 +315,8 @@ func (t *Task) process(ctx context.Context, turn *model.FoundryAgentTurn) {
 
 // fail settles an attempt that failed: for good when its failure is
 // permanent or its attempts are spent, after it says why; else a retry, which
-// gives its attempt back when the worker is stopping. The error of a turn whose
+// gives its attempt back when the worker is stopping or the failure is
+// Uncounted. The error of a turn whose
 // thread read mail is logged by its class (agent.LogError).
 func (t *Task) fail(ctx context.Context, turn *model.FoundryAgentTurn, a *agent.Attempt, spent model.FoundryAgentTurnOutcome, err error, stopping bool) {
 	var f *agent.Failure
@@ -328,7 +331,7 @@ func (t *Task) fail(ctx context.Context, turn *model.FoundryAgentTurn, a *agent.
 	switch {
 	case f.Permanent:
 		t.end(ctx, turn, spent, f.Message)
-	case stopping:
+	case stopping || f.Uncounted:
 		spent.Status, spent.RetryAt, spent.Uncounted, spent.Error = model.FoundryAgentTurnQueued, &retryAt, true, f.Message
 		t.settle(ctx, turn, spent)
 	case turn.Attempts < t.cfg.MaxAttempts:

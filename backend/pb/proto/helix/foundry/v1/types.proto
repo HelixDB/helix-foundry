@@ -3240,10 +3240,10 @@ message FoundryQuestion {
   // holds it back, "waiting: ...". Unset while an attempt claimed from the
   // queue runs.
   string error = 9;
-  // What its attempts were charged, in millionths of a US dollar: on a priced
-  // model an attempt that began and stopped before its result is charged the
-  // question's cap, since what it spent is unknown, so this can be more than
-  // its result's usage. A model priced free is charged nothing.
+  // What its attempts were charged, in millionths of a US dollar: each what it
+  // spent, one that stopped before its result included, as it last said, so
+  // this can be more than its result's usage. A model priced free is charged
+  // nothing.
   int64 usd_micros = 10;
   // The seq of its newest event; 0 before any.
   int32 last_seq = 11;
