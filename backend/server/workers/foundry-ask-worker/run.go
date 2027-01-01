@@ -681,9 +681,13 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 		if err != nil {
 			return err
 		}
-		if started, ok := event.(engine.AskStartedEvent); ok {
+		switch event := event.(type) {
+		case engine.AskStartedEvent:
 			log.From(ctx).Info("foundry-ask-worker: asking", "question", q.ID, "attempt", q.Attempts,
-				"model", started.Model.Name, "provider", started.Model.Provider)
+				"model", event.Model.Name, "provider", event.Model.Provider)
+		case engine.AskSpentEvent:
+			// Helix's books, not a step of the question's.
+			return nil
 		}
 		events.add(e)
 		return nil

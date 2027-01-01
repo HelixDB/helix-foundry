@@ -5276,6 +5276,8 @@ export type OntologyQuery = {
  * `finished` last. A call's `tool_result` has `evidence_id` for a read
  * recorded as evidence, `error` for a call that failed or was refused, and
  * neither for the `answer` or `cannot_answer` call that ended the question.
+ * The engine's `spent` events (contract 4.52.0) are the worker's alone: none
+ * is stored, so none is served.
  */
 export type AskEvent =
   // `provider` is the kind that serves `model` (contract 4.0.0); an engine

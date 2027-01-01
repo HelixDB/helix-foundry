@@ -269,7 +269,7 @@
       ]
     },
     "ExtractTotals": {
-      "description": "The sums of one Extract's `document` events.",
+      "description": "The sums of one Extract's `document` events, and what all its model calls spent, those of\ndocuments that never finished too: its last `spent` event's.",
       "type": "object",
       "properties": {
         "already_ingested": {
