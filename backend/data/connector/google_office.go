@@ -627,14 +627,17 @@ func sheetText(ctx context.Context, z *zip.Reader, out *officeOutput) error {
 				s := int64(math.Round(n * 86400))
 				return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
 			}
-			if !show.date {
+			// mm:ss shows neither hours nor days: from a day on, the number says more.
+			if !show.date || show.seconds && !show.day && n >= 1 {
 				break
 			}
 			days, part := math.Modf(n)
 			early := epoch.Year() == 1899 && days > 0 && days <= 60
-			at := epoch.AddDate(0, 0, int(days)).Add(time.Duration(part * float64(24*time.Hour))).Round(time.Second)
+			at := epoch.AddDate(0, 0, int(days)).Add(time.Duration(part * float64(24*time.Hour)))
 			clock := "15:04"
-			if at.Second() != 0 {
+			if show.fraction {
+				at, clock = at.Round(time.Millisecond), "15:04:05.999"
+			} else if at = at.Round(time.Second); at.Second() != 0 || show.seconds { // 00:02 for mm:ss would read as seconds
 				clock = "15:04:05"
 			}
 			date := at.Format(time.DateOnly)
@@ -739,17 +742,24 @@ func officeClean(s string) string {
 }
 
 // officeShows is what a number format shows a number as: a duration, a date
-// or time, and if that has a day.
-type officeShows struct{ elapsed, date, day bool }
+// or time, if that has a day, if it is minutes and seconds with no hour, and
+// if its seconds have a fraction.
+type officeShows struct{ elapsed, date, day, seconds, fraction bool }
 
 func officeShowsOf(id int, formats map[int]string) officeShows {
-	return officeShows{elapsed: officeElapsed(id, formats), date: officeDate(id, formats), day: officeHasDay(id, formats)}
+	letters := officeLetters(formats[id])
+	return officeShows{elapsed: officeElapsed(id, formats), date: officeDate(id, formats), day: officeHasDay(id, formats),
+		seconds:  id == 45 || id == 47 || strings.Contains(letters, "s") && !strings.Contains(letters, "h"),
+		fraction: id == 47 || strings.Contains(letters, "s.0")}
 }
 
 // officeHasDay reports a date format that shows a day or a year.
 func officeHasDay(id int, formats map[int]string) bool {
+	letters := officeLetters(formats[id])
 	return id >= 14 && id <= 17 || id == 22 || officeEastAsian(id, formats) && id != 32 && id != 33 ||
-		strings.ContainsAny(officeLetters(formats[id]), "dy")
+		strings.ContainsAny(letters, "dy") ||
+		// With no hour or second beside it, an m is a month.
+		strings.Contains(letters, "m") && !strings.ContainsAny(letters, "hs")
 }
 
 // officeCode is a number format in lower case without its literals: quoted
@@ -799,10 +809,13 @@ func officeElapsed(id int, formats map[int]string) bool {
 }
 
 // officeDate reports a number format that shows a date or time: a built-in
-// one, or a custom one with a day, year or hour.
+// one, or a custom one with a day, year, hour, month or minute and second.
 func officeDate(id int, formats map[int]string) bool {
+	letters := officeLetters(formats[id])
 	return id >= 14 && id <= 22 || id >= 45 && id <= 47 || officeEastAsian(id, formats) ||
-		strings.ContainsAny(officeLetters(formats[id]), "dyh")
+		strings.ContainsAny(letters, "dyh") ||
+		// Beside a digit an m is a unit, as in 0 mm, unless seconds follow, as in mm:ss.0.
+		strings.Contains(letters, "m") && (!strings.ContainsAny(letters, "0#?") || strings.Contains(letters, "ss"))
 }
 
 // officeEastAsian reports a built-in date or time format whose code depends on

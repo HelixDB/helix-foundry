@@ -1067,7 +1067,9 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 	revision := "1"
 	switch f["mimeType"] {
 	case googleExcelType:
-		revision = "2" // 1 showed the dates of officeEastAsian as numbers
+		revision = "3" // 2 showed months alone, and minutes with seconds, as numbers
+	case googleSheetType: // read as the Excel file Drive exports
+		revision = "2" // as Excel's 3
 	case googleWordType:
 		revision = "2" // 1 dropped non-breaking hyphens and kept moved text twice
 	}
