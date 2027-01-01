@@ -81,12 +81,11 @@ const (
 	// actionTimeout bounds one action step's call; a run's lease, renewed
 	// before each step, outlasts it (config.MinAutomationLease).
 	actionTimeout = config.AutomationActionTimeout
-	// syncWait and loadWait bound how long an action step waits for the sync
-	// or the load it started to end: a load may take hours, a sync seldom
-	// more than minutes. The run is handed back between reads, so no lease
-	// is held meanwhile; it reads again after a tenth of the time the work has
-	// taken so far, between foundry.automations.step_wait and jobPollMax.
-	syncWait   = time.Hour
+	// loadWait bounds how long an action step waits for the load it started to
+	// end, as Task.syncWait does for a sync. The run is handed back between
+	// reads, so no lease is held meanwhile; it reads again after a tenth of the
+	// time the work has taken so far, between foundry.automations.step_wait and
+	// jobPollMax.
 	loadWait   = 6 * time.Hour
 	jobPollMax = time.Minute
 	// maxChainDepth is how many automation runs in a row may each set off the
@@ -164,9 +163,13 @@ type Task struct {
 	// maxWorkflows is how many use cases an ontology holds, its automations'
 	// among them.
 	maxWorkflows model.Cap
-	workerID     string
-	now          func() time.Time
-	worker       kit.Worker
+	// syncWait bounds how long an action step waits for the sync it started to
+	// start, then to end: every attempt the sync gets
+	// (foundry.sync.max_attempts), each running out its foundry.sync.timeout.
+	syncWait time.Duration
+	workerID string
+	now      func() time.Time
+	worker   kit.Worker
 	// pruneAt is when the worker next deletes runs past runRetention.
 	pruneAt time.Time
 }
@@ -174,7 +177,8 @@ type Task struct {
 func New(d Deps) (*Task, error) {
 	cfg := d.Cfg.Foundry.Automations
 	t := &Task{deps: d, cfg: cfg, sessions: d.Sessions, assistant: d.Cfg.Foundry.Agent.Enabled, email: d.Cfg.Host.SendsMail(),
-		assess: d.Cfg.Foundry.Workflows.Assess.Enabled, maxWorkflows: d.Cfg.Host.Hold(model.FoundryWorkflowsMax), workerID: id.NewWorkerID(), now: time.Now}
+		assess: d.Cfg.Foundry.Workflows.Assess.Enabled, maxWorkflows: d.Cfg.Host.Hold(model.FoundryWorkflowsMax),
+		syncWait: time.Duration(d.Cfg.Foundry.Sync.MaxAttempts) * d.Cfg.Foundry.Sync.Timeout, workerID: id.NewWorkerID(), now: time.Now}
 	if !cfg.Enabled {
 		return t, nil
 	}
@@ -872,10 +876,11 @@ func (t *Task) wait(ctx context.Context, st *runState, nodeID string) (pause tim
 }
 
 // waitJob reads the sync or the load (jobID) an action step started: still
-// live, the step waits on, until syncWait or loadWait after the work was
-// queued, when it fails saying so (the work goes on); ended, the step ends as
-// it did: a sync that succeeded, or a load ready or partial, succeeds; a sync
-// or a load that failed fails it, with why.
+// live, the step waits on, until loadWait after the load was queued, or
+// syncWait after the sync started, or was queued while it hasn't (behind other
+// syncs, or the one it follows), when it fails saying so (the work goes on);
+// ended, the step ends as it did: a sync that succeeded, or a load ready or
+// partial, succeeds; a sync or a load that failed fails it, with why.
 func (t *Task) waitJob(ctx context.Context, st *runState, nodeID, jobID string) (time.Duration, error) {
 	node, _ := st.spec.Node(nodeID)
 	step, ok := node.Config.(automation.ActionNode)
@@ -883,11 +888,11 @@ func (t *Task) waitJob(ctx context.Context, st *runState, nodeID, jobID string) 
 		return 0, fmt.Errorf("%w: step %s waits for work it can't have started", errBroken, nodeID)
 	}
 	started := st.states[nodeID].Output.Result
-	// pending waits on for the work, queued at created, unless it took longer than limit.
-	pending := func(what string, created time.Time, limit time.Duration, within string) (time.Duration, error) {
-		took := t.now().Sub(created)
+	// pending waits on for the work, unless it took limit since.
+	pending := func(what string, since time.Time, limit time.Duration) (time.Duration, error) {
+		took := t.now().Sub(since)
 		if took >= limit {
-			return 0, t.fail(ctx, st, nodeID, fmt.Sprintf("Its %s didn't end within %s, so the step stopped waiting; the %s may still finish.", what, within, what))
+			return 0, t.fail(ctx, st, nodeID, fmt.Sprintf("Its %s didn't end within %s, so the step stopped waiting; the %s may still finish.", what, hoursText(limit), what))
 		}
 		return min(max(took/10, t.cfg.StepWait), jobPollMax), nil
 	}
@@ -917,7 +922,11 @@ func (t *Task) waitJob(ctx context.Context, st *runState, nodeID, jobID string) 
 		case model.ConnectorSyncCancelled:
 			return 0, t.fail(ctx, st, nodeID, "Its sync was cancelled.")
 		}
-		return pending("sync", sync.CreatedAt, syncWait, "an hour")
+		since := sync.CreatedAt
+		if sync.StartedAt != nil {
+			since = *sync.StartedAt // its first attempt's, which a retry keeps
+		}
+		return pending("sync", since, t.syncWait)
 	case automation.CreateLoad:
 		load, err := t.db.GetFoundryLoad(ctx, a.OntologyID, jobID)
 		switch {
@@ -928,7 +937,7 @@ func (t *Task) waitJob(ctx context.Context, st *runState, nodeID, jobID string) 
 		}
 		switch load.Status {
 		case model.FoundryLoadWriting:
-			return pending("load", load.CreatedAt, loadWait, "6 hours")
+			return pending("load", load.CreatedAt, loadWait)
 		case model.FoundryLoadReady:
 			return 0, t.endWith(ctx, st, nodeID, automation.Output{Summary: "Loaded its ontology's current version: the load is ready.", Result: started}, 0)
 		case model.FoundryLoadPartial:
@@ -948,6 +957,19 @@ func (t *Task) waitJob(ctx context.Context, st *runState, nodeID, jobID string) 
 		return 0, t.fail(ctx, st, nodeID, "Its load was deleted before the step saw it end.")
 	}
 	return 0, fmt.Errorf("%w: step %s waits for work its action doesn't start", errBroken, nodeID)
+}
+
+// hoursText is d in words: "an hour", "6 hours", "90 minutes".
+func hoursText(d time.Duration) string {
+	switch {
+	case d == time.Hour:
+		return "an hour"
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%d hours", d/time.Hour)
+	case d%time.Minute == 0:
+		return fmt.Sprintf("%d minutes", d/time.Minute)
+	}
+	return d.String()
 }
 
 // reported is a turn's step's output: its newest report, else its last words;

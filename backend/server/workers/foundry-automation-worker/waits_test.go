@@ -8,7 +8,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/integration"
+	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -196,17 +198,115 @@ func TestAWaitTimesOut(t *testing.T) {
 	assert.Empty(t, f.actions.published)
 	assert.Equal(t, 1, f.actions.loads)
 
-	// A sync waits an hour.
+	// A sync that never starts is waited for as long as its attempts could take.
 	f = publishing(t)
 	run = f.queue(refresh)
 	f.task.advance(ctx, run)
-	f.task.now = func() time.Time { return started.Add(syncWait - time.Second) }
+	f.task.now = func() time.Time { return started.Add(f.task.syncWait - time.Second) }
 	f.task.advance(ctx, run)
 	assert.Equal(t, model.FoundryAutomationNodeRunning, f.status(run.ID, "sync"))
-	f.task.now = func() time.Time { return started.Add(syncWait) }
+	f.task.now = func() time.Time { return started.Add(f.task.syncWait) }
 	f.task.advance(ctx, run)
-	assert.Equal(t, "Its sync didn't end within an hour, so the step stopped waiting; the sync may still finish.", *f.db.nodes[run.ID]["sync"].Error)
+	assert.Equal(t, "Its sync didn't end within 6 hours, so the step stopped waiting; the sync may still finish.", *f.db.nodes[run.ID]["sync"].Error)
 	assert.Zero(t, f.actions.loads)
+}
+
+// A sync_connector step waits for a sync through every attempt it gets, from
+// when it started; its failure, its cancellation and the cutoff fail the step.
+func TestSyncWait(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("live sync past one hour stays pending and succeeds within configured timeout", func(t *testing.T) {
+		f := publishing(t)
+		f.task.syncWait = 90 * time.Minute
+		started := f.task.now()
+		run := f.queue(refresh)
+		f.task.advance(ctx, run)
+
+		f.db.syncs["sync1"].Status = model.ConnectorSyncRunning
+		f.task.now = func() time.Time { return started.Add(75 * time.Minute) }
+		f.task.advance(ctx, run)
+		assert.Equal(t, model.FoundryAutomationNodeRunning, f.status(run.ID, "sync"))
+		assert.Zero(t, f.actions.loads)
+
+		f.task.now = func() time.Time { return started.Add(80 * time.Minute) }
+		f.endSync("sync1", model.ConnectorSyncSucceeded, 12)
+		f.task.advance(ctx, run)
+		assert.Equal(t, model.FoundryAutomationNodeSucceeded, f.status(run.ID, "sync"))
+		assert.Equal(t, "Synced its connector: it wrote 12 rows.", f.output(t, run.ID, "sync").Summary)
+		assert.Equal(t, 1, f.actions.loads)
+	})
+
+	t.Run("terminal failure and cancellation past one hour still fail the step", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			status model.ConnectorSyncStatus
+			errMsg *string
+			want   string
+		}{
+			"failed":    {model.ConnectorSyncFailed, ptr("upstream quota exhausted"), "The sync failed: Upstream quota exhausted."},
+			"cancelled": {model.ConnectorSyncCancelled, nil, "Its sync was cancelled."},
+		} {
+			f := publishing(t)
+			f.task.syncWait = 90 * time.Minute
+			started := f.task.now()
+			run := f.queue(refresh)
+			f.task.advance(ctx, run)
+
+			f.task.now = func() time.Time { return started.Add(75 * time.Minute) }
+			f.db.syncs["sync1"].Status = tc.status
+			f.db.syncs["sync1"].Error = tc.errMsg
+			f.task.advance(ctx, run)
+			assert.Equal(t, model.FoundryAutomationNodeFailed, f.status(run.ID, "sync"), name)
+			assert.Equal(t, tc.want, *f.db.nodes[run.ID]["sync"].Error, name)
+			assert.Equal(t, model.FoundryAutomationRunFailed, f.db.finished[run.ID].Status, name)
+			assert.Zero(t, f.actions.loads, name)
+		}
+	})
+
+	t.Run("stops waiting at the configured cutoff", func(t *testing.T) {
+		f := publishing(t)
+		f.task.syncWait = 90 * time.Minute
+		started := f.task.now()
+		run := f.queue(refresh)
+		f.task.advance(ctx, run)
+
+		f.task.now = func() time.Time { return started.Add(90*time.Minute - time.Second) }
+		f.task.advance(ctx, run)
+		assert.Equal(t, model.FoundryAutomationNodeRunning, f.status(run.ID, "sync"))
+
+		f.task.now = func() time.Time { return started.Add(90 * time.Minute) }
+		f.task.advance(ctx, run)
+		assert.Equal(t, model.FoundryAutomationNodeFailed, f.status(run.ID, "sync"))
+		assert.Equal(t, "Its sync didn't end within 90 minutes, so the step stopped waiting; the sync may still finish.", *f.db.nodes[run.ID]["sync"].Error)
+		assert.Equal(t, model.FoundryAutomationRunFailed, f.db.finished[run.ID].Status)
+		assert.Zero(t, f.actions.loads)
+	})
+
+	t.Run("counts from the start of a sync that was queued behind another", func(t *testing.T) {
+		f := publishing(t)
+		queued := f.task.now()
+		run := f.queue(refresh)
+		f.task.advance(ctx, run)
+
+		started := queued.Add(f.task.syncWait - time.Minute)
+		f.db.syncs["sync1"].Status, f.db.syncs["sync1"].StartedAt = model.ConnectorSyncRunning, &started
+		f.task.now = func() time.Time { return started.Add(f.task.syncWait - time.Second) }
+		f.task.advance(ctx, run)
+		assert.Equal(t, model.FoundryAutomationNodeRunning, f.status(run.ID, "sync"))
+
+		f.task.now = func() time.Time { return started.Add(f.task.syncWait) }
+		f.task.advance(ctx, run)
+		assert.Equal(t, model.FoundryAutomationNodeFailed, f.status(run.ID, "sync"))
+	})
+
+	t.Run("is every attempt's timeout together", func(t *testing.T) {
+		cfg := config.Defaults()
+		cfg.Foundry.Automations.Enabled = true
+		cfg.Foundry.Sync.MaxAttempts, cfg.Foundry.Sync.Timeout = 2, 45*time.Minute
+		task, err := New(Deps{Cfg: &cfg, DB: struct{ foundrystore.Unimplemented }{}, Sessions: &sessions{}})
+		require.NoError(t, err)
+		assert.Equal(t, 90*time.Minute, task.syncWait)
+	})
 }
 
 // An action whose answer names no work fails its step: it can't be waited

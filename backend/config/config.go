@@ -785,6 +785,9 @@ func (c *Config) validateAutomationWorker() error {
 	case a.PollInterval <= 0 || a.Lease < MinAutomationLease || a.MaxAttempts < 1 || a.RetryBackoff <= 0 || a.Settle <= 0 || a.WatchEvery <= 0 ||
 		a.WatchBatch < 1 || a.FailureBackoff <= 0 || a.StepWait <= 0:
 		return fmt.Errorf("foundry.automations poll_interval, max_attempts, retry_backoff, settle, watch_every, watch_batch, failure_backoff and step_wait must be positive, and lease at least %s (twice an action step's timeout)", MinAutomationLease)
+	case f.Sync.Timeout <= 0 || f.Sync.MaxAttempts < 1:
+		// How long a step waits for the sync it started.
+		return fmt.Errorf("foundry.sync timeout and max_attempts must be positive when 'foundry-automation-worker' is in tasks")
 	}
 	return nil
 }
