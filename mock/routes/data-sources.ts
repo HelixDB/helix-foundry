@@ -3930,10 +3930,10 @@ function m365Documents(
             link = `https://contoso.sharepoint.com/${f.drive === "b!mockAdaOneDrive" ? "personal/ada" : "sites/sales"}${f.path}`;
           return {
             externalId: `${f.drive}:${item}`,
-            // microsoft365.go's version: "1|", the item's eTag, its
-            // modified time, then 16 hex digits of a hash of what a text
-            // document shows beside its bytes.
-            version: `1|"{${item}},${i + 2}"|${f.modifiedAt}|${sha(`${name}\0${f.path}\0${f.editor}\0${link}`, 16)}`,
+            // microsoft365.go's version: "1|" ("2|" for a text file), the
+            // item's eTag, its modified time, then 16 hex digits of a hash
+            // of what a text document shows beside its bytes.
+            version: `${f.pages ? 1 : 2}|"{${item}},${i + 2}"|${f.modifiedAt}|${sha(`${name}\0${f.path}\0${f.editor}\0${link}`, 16)}`,
             at: f.modifiedAt,
             title: name,
             url: link,

@@ -22,6 +22,8 @@ import (
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 	"golang.org/x/time/rate"
 
 	"github.com/helixdb/helix-foundry/backend/config"
@@ -723,7 +725,11 @@ func m365DocOf(drive m365Drive, it m365Item, filePath any) *m365Doc {
 		}, s)
 		return s[:min(len(s), n)]
 	}
-	doc.version = "1|" + printable(it.ETag, 70) + "|" + printable(it.Modified, 30) + "|" + hex.EncodeToString(shown[:8])
+	revision := "1"
+	if doc.stream == text {
+		revision = "2" // 1 read UTF-16 as bytes
+	}
+	doc.version = revision + "|" + printable(it.ETag, 70) + "|" + printable(it.Modified, 30) + "|" + hex.EncodeToString(shown[:8])
 	if doc.withheld {
 		return doc
 	}
@@ -1481,7 +1487,8 @@ func (f *m365Fetcher) offer(ctx context.Context, doc m365Doc) error {
 }
 
 // m365Text is a text file's document: its name, path, editor and last
-// modified time, then its text, as valid UTF-8 with LF line ends.
+// modified time, then its text, as valid UTF-8 with LF line ends. A file that
+// starts with a UTF-16 byte order mark is read as UTF-16.
 func m365Text(doc m365Doc, body []byte) []byte {
 	var text strings.Builder
 	fmt.Fprintf(&text, "# %s\n\n", cmp.Or(doc.name, "Untitled file"))
@@ -1492,6 +1499,8 @@ func m365Text(doc m365Doc, body []byte) []byte {
 		fmt.Fprintf(&text, "Last modified by: %s\n", doc.editor)
 	}
 	fmt.Fprintf(&text, "Last modified: %s\n", doc.modified.UTC().Format("2006-01-02 15:04 UTC"))
+	// The decoder replaces what it can't read rather than fail.
+	body, _, _ = transform.Bytes(unicode.BOMOverride(transform.Nop), body)
 	content := strings.ReplaceAll(strings.TrimPrefix(strings.ToValidUTF8(string(body), "\uFFFD"), "\uFEFF"), "\r\n", "\n")
 	if content = strings.TrimSpace(content); content != "" {
 		text.WriteString("\n" + content + "\n")
