@@ -35,7 +35,9 @@ type klaviyoMembersServer struct {
 
 func (s *klaviyoMembersServer) start(tb testing.TB) *klaviyoKind {
 	tb.Helper()
-	s.met = make(chan struct{})
+	if s.met = make(chan struct{}); s.together == 0 {
+		close(s.met)
+	}
 	server := httptest.NewServer(s)
 	tb.Cleanup(server.Close)
 	s.url = server.URL
@@ -66,7 +68,7 @@ func (s *klaviyoMembersServer) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		defer s.now.Add(-1)
 		for most := s.most.Load(); n > most && !s.most.CompareAndSwap(most, n); most = s.most.Load() {
 		}
-		if n >= s.together {
+		if s.together > 0 && n >= s.together {
 			// One too many has this long to show.
 			s.meet.Do(func() { time.AfterFunc(200*time.Millisecond, func() { close(s.met) }) })
 		}
