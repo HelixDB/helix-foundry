@@ -2847,9 +2847,9 @@ export function ConnectionForm({
               </label>
             ))}
             <p className="span2 muted small">
-              A refresh token lasts about 90 days and Foundry can’t renew it.
-              Enter a new one before then, with the client secret and developer
-              token, or syncs stop.
+              Foundry renews the refresh token at every sync. Enter a new one,
+              with the client secret and developer token, only if it was revoked
+              or no sync has run for about 90 days.
             </p>
           </>
         )}
