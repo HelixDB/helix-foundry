@@ -276,7 +276,10 @@ func (s *Syncer) Run(ctx context.Context, sync *model.ConnectorSync) (res Result
 	if !s.Catalog.Offers(kind.Name()) {
 		return res, &Failure{Message: kind.DisplayName() + " connections are switched off here", Permanent: true, NotOffered: true}
 	}
-	plan := s.plan(ctx, c.WorkspaceID)
+	plan, err := s.plan(ctx, c.WorkspaceID)
+	if err != nil {
+		return res, retryable(fmt.Errorf("read the plan of workspace %s: %w", c.WorkspaceID, err))
+	}
 	res.Plan = plan
 	credentials := s.credentials()
 	src, err := credentials.Source(ctx, c)
@@ -631,18 +634,15 @@ func (s *Syncer) ReleaserKinds() []string {
 	return kinds
 }
 
-// plan is the workspace's plan, Free's while it can't be read, so a billing
-// outage stops no sync.
-func (s *Syncer) plan(ctx context.Context, workspaceID string) *foundryplan.Plan {
+// plan is the workspace's plan. One that can't be read is an error, never
+// Free: a sync on Free's rules reads every table in full, drops what follows
+// the source's changes, and comes again a day later.
+func (s *Syncer) plan(ctx context.Context, workspaceID string) (*foundryplan.Plan, error) {
 	if s.Plans == nil {
-		return s.PlanCatalog.Free()
+		return s.PlanCatalog.Free(), nil
 	}
 	status, err := s.Plans.Status(ctx, workspaceID)
-	if err != nil {
-		log.From(ctx).Warn("read a workspace's plan failed: its sync runs on Free's rules", "workspace", workspaceID, "err", err)
-		return s.PlanCatalog.Free()
-	}
-	return status.Plan
+	return status.Plan, err
 }
 
 // run is one attempt's state: what it read, and the tables it wrote.

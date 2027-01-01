@@ -358,7 +358,10 @@ func TestReadModeOfAnUnfinishedRead(t *testing.T) {
 	}
 	f := newFixture(t, "http://unused", "stripe", `{"mode":"test"}`, plan{code: "pro"})
 	tables, previous, followed := []connector.Table{{Name: "t"}}, map[string]*model.ConnectorTable{"t": {ContentDigest: []byte("x")}}, map[string]bool{"t": true}
-	pro := f.syncer.plan(context.Background(), "ws-1")
+	pro, err := f.syncer.plan(context.Background(), "ws-1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for cursor, want := range map[string]model.ConnectorSyncMode{string(part): model.ConnectorSyncFull, string(cursor): model.ConnectorSyncChanges} {
 		if got := f.syncer.readMode(newSync("sync-2"), &model.Connector{ChangeCursor: json.RawMessage(cursor)}, pro, tables, previous, followed, false, false); got != want {
 			t.Errorf("%s: mode = %s, want %s", cursor, got, want)
