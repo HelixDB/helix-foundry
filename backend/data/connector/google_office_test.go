@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"maps"
@@ -492,10 +493,47 @@ func TestGoogleOfficeEastAsianFormats(t *testing.T) {
 	}
 }
 
+// A format of months, or of minutes and seconds, has no d, y or h. Excel saves
+// its own mm:ss as 45 and mm:ss.0 as 47, without a code.
+func TestGoogleOfficeCustomDateFormats(t *testing.T) {
+	for _, c := range []struct{ format, value, want string }{
+		{"45", "0.00138888888888889", "00:02:00"},
+		{"47", "0.00138888888888889", "00:02:00"},
+		{"mmm", "46023", "2026-01-01"},
+		{"mmmm", "46023", "2026-01-01"},
+		{"[$-411]mmm", "46023", "2026-01-01"},
+		{"mm:ss", "0.00104166666666667", "00:01:30"},
+		{"mm:ss", "0.00138888888888889", "00:02:00"},
+		{`mm\:ss.0`, "0.00138888888888889", "00:02:00"},
+		{"h:mm", "0.0625", "01:30"},
+		{"General", "46023", "46023"},
+		{`0 "m"`, "46023", "46023"},
+		{`0\m`, "46023", "46023"},
+		{"0.0,,m", "46023", "46023"},
+		{"[$USD] #,##0;[Magenta]-#,##0", "46023", "46023"},
+	} {
+		var code strings.Builder
+		xml.EscapeText(&code, []byte(c.format))
+		id, formats := c.format, ""
+		if id != "45" && id != "47" {
+			id, formats = "164", `<numFmts><numFmt numFmtId="164" formatCode="`+code.String()+`"/></numFmts>`
+		}
+		got, err := officeRead(t, map[string]string{
+			"xl/workbook.xml":            `<workbook><sheets><sheet name="S" id="rId1"/></sheets></workbook>`,
+			"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="s.xml"/></Relationships>`,
+			"xl/styles.xml":              `<styleSheet>` + formats + `<cellXfs><xf numFmtId="` + id + `"/></cellXfs></styleSheet>`,
+			"xl/s.xml":                   `<worksheet><row><c s="0"><v>` + c.value + `</v></c></row></worksheet>`,
+		}, sheetText)
+		if want := "## S\n\n" + c.want; err != nil || got != want {
+			t.Errorf("%s shows %s as %q, %v, want %q", c.format, c.value, got, err, want)
+		}
+	}
+}
+
 // An Excel or Word file read before a fix to its text is offered at a new
 // version, so the next full read replaces it; other files keep theirs.
 func TestGoogleOfficeRevision(t *testing.T) {
-	for mimeType, want := range map[string]string{googleExcelType: "2|", googleSheetType: "1|", googleWordType: "2|", googlePDFType: "1|"} {
+	for mimeType, want := range map[string]string{googleExcelType: "3|", googleSheetType: "2|", googleWordType: "2|", googlePDFType: "1|"} {
 		_, doc, err := googleFile("f", map[string]any{"mimeType": mimeType, "size": "9", "modifiedTime": "2026-11-01T08:00:00Z", "version": "1"}, nil)
 		if err != nil {
 			t.Fatal(err)
