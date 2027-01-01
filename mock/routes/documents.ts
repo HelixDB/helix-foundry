@@ -621,7 +621,9 @@ function deepReadQuote(d: StoredDocument): FoundryDeepReadQuote {
       model: aiModel(d.workspaceId, "extract") ?? "",
       estimateUsdMicros: String(pages * DEEP_PAGE_MICROS),
       maxUsdMicros: String(max),
-      ...(!LOCAL_TOKEN && { monthLeftUsdMicros: String(left) }),
+      ...(LOCAL_TOKEN
+        ? { unmetered: true }
+        : { monthLeftUsdMicros: String(left) }),
     }),
     ...(existing && { existing }),
   };

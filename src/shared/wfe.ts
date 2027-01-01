@@ -4153,9 +4153,11 @@ export type FoundryDeepReadQuote = {
   // int64, millionths of a US dollar: typical pages, and at most.
   estimateUsdMicros?: string;
   maxUsdMicros?: string;
-  // int64: what the month's budget has left after live deep reads, "0" once
-  // nothing is; unset where no month's budget binds them.
+  // int64: what the month's budget has left after live deep reads; nothing
+  // where unmetered.
   monthLeftUsdMicros?: string;
+  // No month's budget binds deep reads.
+  unmetered?: boolean;
   // The workspace's extraction model, which reads it.
   model?: string;
   // The deep read already there: READING, READY or FAILED.

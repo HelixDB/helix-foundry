@@ -1328,7 +1328,7 @@ export function deepReadOffer(
         text: `${quote.model || "The workspace’s model"} reads ${
           quote.pages ? `its ${plural(quote.pages, "page")}` : "each page"
         } as pictures. ${deepReadCost(quote.estimateUsdMicros, quote.maxUsdMicros)}${
-          quote.monthLeftUsdMicros === undefined
+          quote.unmetered
             ? ""
             : `; this month has ${formatUsd(quote.monthLeftUsdMicros)} left for reading PDFs with AI`
         }.`,

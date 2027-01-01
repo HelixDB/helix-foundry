@@ -2568,14 +2568,16 @@ message FoundryDeepReadQuote {
   int64 estimate_usd_micros = 5;
   int64 max_usd_micros = 6;
   // What the month's deep read budget has left, after what live deep reads
-  // hold back: 0 once nothing is. Unset where no month's budget binds deep
-  // reads, as on a self-hosted install, and with no model.
-  optional int64 month_left_usd_micros = 7;
+  // hold back: 0 once nothing is, and where unmetered or with no model.
+  int64 month_left_usd_micros = 7;
   // The model that reads it: the workspace's extraction model.
   string model = 8;
   // The deep read already there: READING, READY or FAILED (asking again
   // after a failure reads it again).
   FoundryFileReadState existing = 9;
+  // No month's budget binds deep reads, as on a self-hosted install unless
+  // its owner sets one. Unset is metered.
+  bool unmetered = 10;
 }
 
 // FoundryFileReadError is why a file can't be read.
