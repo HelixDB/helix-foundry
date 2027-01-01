@@ -502,6 +502,37 @@ var slackTables = []string{"foundry_slack_installs", "foundry_slack_install_toke
 	"connector_replaced_snapshots", "foundry_slack_thread_people", "foundry_relay_links", "foundry_relay_codes", "foundry_relay_deliveries",
 	"foundry_relay_feed", "foundry_relay_channels", "foundry_relay_users", "foundry_relay_usage", "foundry_slack_access_requests", "workspaces"}
 
+// testUpdateGap stands in for updateGap and relayedUpdateGap, so a test
+// doesn't wait seconds between two updates of a reply.
+const testUpdateGap = 50 * time.Millisecond
+
+// newClient is a Slack client whose Limiter uses all of Slack's limits.
+func newClient(t *testing.T, o slack.ClientOptions) *slack.Client {
+	t.Helper()
+	limiter, err := slack.NewLimiter(1)
+	require.NoError(t, err)
+	o.Limiter = limiter
+	client, err := slack.NewClient(o)
+	require.NoError(t, err)
+	return client
+}
+
+// spacedOut is a clock that gains two seconds at every read. The Limiter
+// reads it once a call, so to it no two calls come closer than Slack allows
+// (a message a second in a channel, 50 updates a minute), and a test's calls
+// go at once. A Retry-After of 30 still holds the next dozen calls.
+func spacedOut() func() time.Time {
+	var reads atomic.Int64
+	return func() time.Time { return time.Now().Add(time.Duration(reads.Add(1)) * 2 * time.Second) }
+}
+
+// realClock paces the bot's calls as the worker's are. It is for the tests of
+// the Limiter and for the tests whose work it stops partway: together they
+// hold back a call at each step of a message, a click and a follow.
+func realClock(t *testing.T) func(*Options) {
+	return func(o *Options) { o.Slack = newClient(t, slack.ClientOptions{BaseURL: o.WebAPI}) }
+}
+
 // newWorld is a workspace with an install of team, Ada and Grace linked,
 // and a bot on it; with mutates its options first.
 func newWorld(t *testing.T, with ...func(*Options)) *world {
@@ -528,19 +559,19 @@ func newWorld(t *testing.T, with ...func(*Options)) *world {
 	s := &sessions{founder: f, refused: map[string]error{}}
 
 	fake := newFakeSlack(t)
-	limiter, err := slack.NewLimiter(1)
-	require.NoError(t, err)
-	client, err := slack.NewClient(slack.ClientOptions{BaseURL: fake.URL + "/api", Limiter: limiter})
-	require.NoError(t, err)
 	cfg := config.Defaults().Foundry.Slack
 	cfg.Enabled, cfg.SiteURL, cfg.ClientID, cfg.ClientSecret = true, siteURL, "1.2", "client secret"
 	cfg.PollInterval, cfg.RetryBackoff, cfg.Lease = 20*time.Millisecond, 50*time.Millisecond, 30*time.Second
-	o := Options{DB: db, Sessions: s, Slack: client, Keys: keys, Cfg: cfg, WebAPI: fake.URL + "/api"}
+	o := Options{DB: db, Sessions: s, Slack: newClient(t, slack.ClientOptions{BaseURL: fake.URL + "/api", Now: spacedOut()}), Keys: keys, Cfg: cfg,
+		WebAPI: fake.URL + "/api"}
 	for _, w := range with {
 		w(&o)
 	}
 	b, err := New(o)
 	require.NoError(t, err)
+	if o.Relayed == nil { // newLocalWorld checks a relayed bot's gap first
+		b.updateGap = testUpdateGap
+	}
 
 	install, _, err := db.InstallFoundrySlack(ctx, &model.SlackInstall{ID: id.New(), WorkspaceID: ws, TeamID: team, TeamName: "Acme", AppID: "A0FOUNDRY",
 		BotUserID: botUser, Scopes: slack.Scopes, InstalledByUserID: adaID, InstalledBySlackUserID: ada},
