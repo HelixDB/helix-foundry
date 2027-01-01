@@ -35,7 +35,7 @@ function checkoutTiers(page: Page) {
 const dollars = async (page: Page) =>
   (await page.getByRole("main").innerText()).match(/\$[\d.,]+/g) ?? [];
 
-test("Settings › Usage shows one bar, when it resets and each kind of work's part, never an amount", async ({
+test("Settings > Usage shows one bar, when it resets and each kind of work's part, never an amount", async ({
   page,
 }) => {
   await mock.configure({ aiUsedPermille: 620 });

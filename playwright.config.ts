@@ -13,26 +13,53 @@ import {
 // hosted site runs tests/e2e; a local build (src/shared/deployment.ts), with
 // its own mock as its API, runs tests/e2e/local, and a team build, with its
 // own mock as its install's API, tests/e2e/team.
-// A local build stars helixdb/helix-foundry with the shell's GitHub token
-// (src/server/github-star.ts): the tests' site has none, whatever this
-// shell has.
-const env = { ...mockEnv(e2ePorts), NEXT_DIST_DIR: ".next-e2e" },
-  local = {
-    ...localMockEnv(e2eLocalPorts),
-    NEXT_DIST_DIR: ".next-e2e-local",
-    GH_TOKEN: "",
-    GITHUB_TOKEN: "",
+const builds = [
+  {
+    name: "hosted",
+    tests: { testIgnore: ["support/**", "local/**", "team/**"] },
+    ports: e2ePorts,
+    page: "/login",
+    env: { ...mockEnv(e2ePorts), NEXT_DIST_DIR: ".next-e2e" },
   },
-  team = { ...teamMockEnv(e2eTeamPorts), NEXT_DIST_DIR: ".next-e2e-team" };
+  {
+    name: "local",
+    tests: { testMatch: "local/**/*.spec.ts" },
+    ports: e2eLocalPorts,
+    page: "/",
+    // A local build stars helixdb/helix-foundry with the shell's GitHub token
+    // (src/server/github-star.ts): the tests' site has none, whatever this
+    // shell has.
+    env: {
+      ...localMockEnv(e2eLocalPorts),
+      NEXT_DIST_DIR: ".next-e2e-local",
+      GH_TOKEN: "",
+      GITHUB_TOKEN: "",
+    },
+  },
+  {
+    name: "team",
+    tests: { testMatch: "team/**/*.spec.ts" },
+    ports: e2eTeamPorts,
+    page: "/login",
+    env: { ...teamMockEnv(e2eTeamPorts), NEXT_DIST_DIR: ".next-e2e-team" },
+  },
+];
+
+// E2E_PROJECTS (hosted,local) builds and tests only those: unlike --project,
+// which starts every server whatever it tests. Each of CI's shards names its
+// own.
+const names = process.env.E2E_PROJECTS?.split(",") ?? builds.map((b) => b.name),
+  chosen = builds.filter((b) => names.includes(b.name));
+if (chosen.length !== names.length)
+  throw new Error(`E2E_PROJECTS names an unknown build: ${names.join(",")}`);
 
 export default defineConfig({
   testDir: "tests/e2e",
   timeout: 60_000,
   // The mock WFE holds one shared state, so one worker runs the tests in
-  // turn, each from a freshly reset mock (the `fresh` fixtures). Tests rather
-  // than whole files are split across CI's shards (--shard), so a long file
-  // no longer holds up one shard.
+  // turn, each from a freshly reset mock (the `fresh` fixtures).
   workers: 1,
+  // Lets CI split a file's tests across its shards (scripts/e2e-shard.ts).
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
@@ -42,62 +69,24 @@ export default defineConfig({
     trace: "retain-on-failure",
     actionTimeout: 15_000,
   },
-  projects: [
-    {
-      name: "hosted",
-      testIgnore: ["support/**", "local/**", "team/**"],
-      use: { baseURL: `http://localhost:${e2ePorts.app}` },
-    },
-    {
-      name: "local",
-      testMatch: "local/**/*.spec.ts",
-      use: { baseURL: `http://localhost:${e2eLocalPorts.app}` },
-    },
-    {
-      name: "team",
-      testMatch: "team/**/*.spec.ts",
-      use: { baseURL: `http://localhost:${e2eTeamPorts.app}` },
-    },
-  ],
-  webServer: [
+  projects: chosen.map(({ name, tests, ports }) => ({
+    name,
+    ...tests,
+    use: { baseURL: `http://localhost:${ports.app}` },
+  })),
+  webServer: chosen.flatMap(({ ports, page, env }) => [
     {
       command: "tsx mock/server.ts",
-      url: `http://127.0.0.1:${e2ePorts.mock}/__mock/stats`,
+      url: `http://127.0.0.1:${ports.mock}/__mock/stats`,
       env,
       reuseExistingServer: false,
     },
     {
-      command: `next build && next start --port ${e2ePorts.app}`,
-      url: `http://localhost:${e2ePorts.app}/login`,
+      command: `next build && next start --port ${ports.app}`,
+      url: `http://localhost:${ports.app}${page}`,
       env,
       timeout: 240_000,
       reuseExistingServer: false,
     },
-    {
-      command: "tsx mock/server.ts",
-      url: `http://127.0.0.1:${e2eLocalPorts.mock}/__mock/stats`,
-      env: local,
-      reuseExistingServer: false,
-    },
-    {
-      command: `next build && next start --port ${e2eLocalPorts.app}`,
-      url: `http://localhost:${e2eLocalPorts.app}/`,
-      env: local,
-      timeout: 240_000,
-      reuseExistingServer: false,
-    },
-    {
-      command: "tsx mock/server.ts",
-      url: `http://127.0.0.1:${e2eTeamPorts.mock}/__mock/stats`,
-      env: team,
-      reuseExistingServer: false,
-    },
-    {
-      command: `next build && next start --port ${e2eTeamPorts.app}`,
-      url: `http://localhost:${e2eTeamPorts.app}/login`,
-      env: team,
-      timeout: 240_000,
-      reuseExistingServer: false,
-    },
-  ],
+  ]),
 });
