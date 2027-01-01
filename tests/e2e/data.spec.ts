@@ -3014,6 +3014,24 @@ test("connects an Amazon seller with a private app's credentials, keeping the pa
   await expect(details).toContainText(
     "fba_returns: Amazon cancelled the report, as it does when it has no data (2026-11-02 to 2026-12-01)",
   );
+  await page.keyboard.press("Escape");
+  await expect(details).toHaveCount(0);
+  // An edit takes new secrets of the same app, never another region or app.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", {
+    name: "Edit Amazon Seller Central (EU)",
+  });
+  await expect(edit.getByRole("combobox", { name: "Region" })).toBeDisabled();
+  await expect(
+    edit.getByLabel("LWA client identifier", { exact: true }),
+  ).toHaveAttribute("readonly");
+  await expect(edit).toContainText(
+    "For another seller, region or app, make a new connection",
+  );
+  await expect(
+    edit.getByLabel("LWA client secret", { exact: true }),
+  ).toBeEnabled();
   for (const body of bodies) {
     expect(body).not.toContain("e2eAmazonSecret");
     expect(body).not.toContain("nodataE2eAmazonToken");

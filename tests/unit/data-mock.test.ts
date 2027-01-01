@@ -3453,8 +3453,8 @@ describe("testing and creating", () => {
     expect(c.secretHint).toBe("Atzr|…9f2a");
     const patch = (config: unknown) =>
       call("PATCH", `${base()}/connectors/${c.id}`, { name: c.name, config });
-    // Both blank keep the pair; one alone is refused; another app's or
-    // region's settings take the pair again.
+    // Both blank keep the pair; one alone is refused; another region or app
+    // takes a new connection, its own pair entered or not.
     expect(
       ok<{ connector: Connector }>(
         patch(
@@ -3474,18 +3474,24 @@ describe("testing and creating", () => {
     expect(refusal(patch(seller({ refreshToken: "" }))).message).toBe(
       "enter the client secret and the refresh token together: a change to either needs both",
     );
-    expect(
-      refusal(
-        patch(
-          seller({
-            region: "na",
-            clientSecret: "",
-            refreshToken: "",
-          }),
-        ),
-      ).message,
-    ).toBe(
-      "these settings connect to a different server; enter the credential again",
+    for (const other of [
+      { region: "na", clientSecret: "", refreshToken: "" },
+      { region: "na" },
+      { clientId: clientId + "ef" },
+    ])
+      expect(refusal(patch(seller(other)))).toEqual({
+        status: 400,
+        message: "create a new connection to change the Amazon region or app",
+      });
+    vi.advanceTimersByTime(3000);
+    // A rotated secret of the same app goes through.
+    ok(
+      patch(
+        seller({
+          marketplaceIds: ["A13V1IB3VIYZZH", "A1PA6795UKMFR9"],
+          clientSecret: secret("rotated"),
+        }),
+      ),
     );
     vi.advanceTimersByTime(3000);
     const read = ok<{ connector: Connector }>(
