@@ -1937,3 +1937,22 @@ func (d *slackHeld) Held(_, id string) (string, bool) {
 type pausedDocs struct{ *granolaDocs }
 
 func (pausedDocs) Paused(string) bool { return true }
+
+// An app that posts its card as blocks inside an attachment, as ClickUp
+// does, may leave the attachment's own fields empty: Slack's fallback for it
+// is only "[no preview available]". What those fields say too is kept once.
+func TestSlackAttachmentBlocks(t *testing.T) {
+	for fields, want := range map[string]string{
+		`"fallback":"[no preview available]"`:                              "*Fix login*\nTo Do",
+		`"title":"Fix login","text":"To Do","fallback":"Fix login"`:        "*Fix login*\nTo Do",
+		`"pretext":"Ann moved a task","title":"Fix login","fallback":"No"`: "Ann moved a task\n*Fix login*\nTo Do",
+	} {
+		var m slackMessage
+		m.attach(json.RawMessage(`{"attachments":[{` + fields + `,"blocks":[` +
+			`{"type":"section","text":{"type":"mrkdwn","text":"*Fix login*"}},{"type":"divider"},` +
+			`{"type":"context","elements":[{"type":"mrkdwn","text":"To Do"}]}]}]}`))
+		if shown, _ := m.content(); shown != want {
+			t.Errorf("%s: content = %q, want %q", fields, shown, want)
+		}
+	}
+}

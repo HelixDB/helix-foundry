@@ -19,6 +19,9 @@ type slackAttachment struct {
 		Title string `json:"title,omitempty"`
 		Value string `json:"value,omitempty"`
 	} `json:"fields,omitempty"`
+	// Blocks are the card of an app that lays it out in Block Kit, often
+	// all it says beside a Fallback of "[no preview available]".
+	Blocks []json.RawMessage `json:"blocks,omitempty"`
 	// FromURL is a link's preview, of a link the text already holds,
 	// unless it is a message's: IsMsgUnfurl, or IsShare, a message shared
 	// from another channel.
@@ -111,6 +114,10 @@ func (m *slackMessage) attach(raw json.RawMessage) {
 				said = append(said, strings.TrimPrefix(title+": ", ": ")+value)
 			}
 		}
+		if text := slackBlocksText(slackBlocksOf(a.Blocks)); text != "" {
+			// An app may say the same in the older fields, for older clients.
+			said = append(slices.DeleteFunc(said, func(s string) bool { return strings.Contains(text, s) }), text)
+		}
 		if fallback := strings.TrimSpace(a.Fallback); len(said) == 0 && fallback != "" {
 			said = append(said, fallback)
 		}
@@ -125,17 +132,23 @@ func (m *slackMessage) attach(raw json.RawMessage) {
 			more = append(more, "[File: "+name+"]")
 		}
 	}
+	m.blocks, m.more = "", strings.Join(more, "\n")
+	if text := slackBlocksText(slackBlocksOf(parts.Blocks)); len(text) > len(strings.TrimSpace(m.Text)) {
+		m.blocks = text
+	}
+}
+
+// slackBlocksOf decodes parts, each on its own, leaving out one that isn't
+// a block.
+func slackBlocksOf(parts []json.RawMessage) []slackBlock {
 	var blocks []slackBlock
-	for _, part := range parts.Blocks {
+	for _, part := range parts {
 		var b slackBlock
 		if json.Unmarshal(part, &b) == nil {
 			blocks = append(blocks, b)
 		}
 	}
-	m.blocks, m.more = "", strings.Join(more, "\n")
-	if text := slackBlocksText(blocks); len(text) > len(strings.TrimSpace(m.Text)) {
-		m.blocks = text
-	}
+	return blocks
 }
 
 // content is m as its document shows it, in Slack's mrkdwn: its text, or
