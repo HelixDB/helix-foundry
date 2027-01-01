@@ -383,8 +383,8 @@ func TestAskFoundryQuestion(t *testing.T) {
 	// past the hour's count, a limit that lifts.
 	t.Run("maps the workspace's refusals", func(t *testing.T) {
 		s, store := questionService(t)
-		store.refusal = foundrymodel.FoundryQuestionRefusal{Budget: true, Reason: "the workspace has spent this month's $30.00 of questions"}
-		if _, err := ask(s, "c1", "Who?"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "$30.00") {
+		store.refusal = foundrymodel.FoundryQuestionRefusal{Budget: true, Reason: "the workspace has spent this month's budget for questions"}
+		if _, err := ask(s, "c1", "Who?"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "this month's budget for questions") {
 			t.Fatalf("budget: %v", err)
 		}
 		store.refusal = foundrymodel.FoundryQuestionRefusal{Reason: "the workspace has asked 200 questions in the last hour"}

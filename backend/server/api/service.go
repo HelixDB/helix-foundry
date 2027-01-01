@@ -31,6 +31,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai/detect"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // Service implements FoundryService and FoundryEventsService.
@@ -69,9 +70,13 @@ type runtimeDeps struct {
 	ConnectorKeys *secretbox.Keyring
 	// AI is the deployment's foundry.ai: the default and the kinds offered.
 	AI *ai.Deployment
-	// AIPlans is Plans' answer to whether a workspace may bring its own
-	// model key, kept a while for the AI settings page, which polls.
+	// AIPlans is workspaces' plans as Plans says them, each kept a while:
+	// whether one may bring its own model key, which the AI settings page
+	// polls, and how much AI it includes.
 	AIPlans *ai.Plans
+	// Allowance records what the API's own model calls cost, and says
+	// whether a workspace has any AI left.
+	Allowance *allowance.Meter
 	// AIResolver resolves the hosts of model endpoints owners type, which a
 	// save refuses when they resolve inward; nil is the system's.
 	AIResolver *net.Resolver
@@ -179,9 +184,10 @@ func New(d Deps) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("api: %w", err)
 	}
+	aiPlans := ai.NewPlans(d.Plans)
 	s := &Service{routes: lru.New[keptRoutes](keptVersionRoutes, nil), definitions: lru.New(keptDefinitionBytes, readDefinition.size), deps: &runtimeDeps{
 		Cfg: cfg, DB: d.DB, Plans: d.Plans, Catalog: catalog, ConnectorCatalog: connectorCatalog, ConnectorKeys: connectorKeys,
-		AI: aiDeployment, AIPlans: ai.NewPlans(d.Plans), Databases: d.Databases, Graph: d.Graph, People: d.People, Accounts: d.Accounts,
+		AI: aiDeployment, AIPlans: aiPlans, Allowance: allowance.NewMeter(cfg.Billing, d.DB, aiPlans), Databases: d.Databases, Graph: d.Graph, People: d.People, Accounts: d.Accounts,
 		LocalAI: d.LocalAI, AgentSessions: d.AgentSessions, AgentHosts: d.AgentHosts, AgentHostURL: d.AgentHostURL,
 		Slack: slackClient, SlackURL: slackURL, Emails: d.Emails, BotCredentials: d.BotCredentials, Relay: d.Relay,
 		Gmail: gmail.New(cfg.Foundry.Gmail.ClientID, cfg.Foundry.Gmail.ClientSecret, cfg.Foundry.Gmail.SiteURL),
@@ -209,10 +215,11 @@ func New(d Deps) (*Service, error) {
 }
 
 // Register serves FoundryService and FoundryEventsService on srv, every call
-// through the access check (authorize). Install ActorInterceptor on srv, and
+// through the access check (authorize), and its answer without what work cost
+// where a plan includes it (costless). Install ActorInterceptor on srv, and
 // keep srv off any public network: every call is trusted as its Actor.
 func (s *Service) Register(srv *grpc.Server) {
-	srv.RegisterService(guarded(&foundryv1.FoundryService_ServiceDesc, s.authorize), s)
+	srv.RegisterService(guarded(guarded(&foundryv1.FoundryService_ServiceDesc, s.costless), s.authorize), s)
 	srv.RegisterService(guarded(&foundryv1.FoundryEventsService_ServiceDesc, s.authorize), s)
 }
 

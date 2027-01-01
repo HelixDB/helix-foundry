@@ -62,7 +62,10 @@ type Failure struct {
 	// Uncounted is an attempt the agent was too busy to start: it did
 	// nothing, so it is retried in seconds and its attempt given back.
 	Uncounted bool
-	Err       error
+	// After is how long an Uncounted attempt waits to be retried; 0 is
+	// those seconds.
+	After time.Duration
+	Err   error
 }
 
 func (f *Failure) Error() string {

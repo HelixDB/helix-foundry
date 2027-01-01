@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, CreditCard, Gem, LoaderCircle, Sparkles } from "lucide-react";
 import type { FoundryPlan } from "../../../shared/wfe";
@@ -13,6 +14,7 @@ import {
   plural,
 } from "../../kit";
 import { trackBeforeLeaving } from "../../analytics";
+import { paths } from "../../paths";
 import {
   LoadFailed,
   canManage,
@@ -45,6 +47,8 @@ import {
   type PlanSummary,
   type Tier,
 } from "./plan";
+import { useAllowance } from "./allowance";
+import { aiUsage, usageKey } from "./usage";
 import { errorText } from "../../api";
 
 // Settings › Plan: where the workspace stands with its Foundry plan (a trial
@@ -103,10 +107,15 @@ async function purchase(
   }
 }
 
-/** The plan's name, how it stands in a word, and in a sentence. */
+/**
+ * The plan's name, how it stands in a word, and in a sentence. A trial whose
+ * AI is used up (`usedUp`) still syncs, and answers nothing until it is paid
+ * for.
+ */
 function standing(
   s: PlanSummary,
   ws: Pick<ShellWorkspace, "role" | "name">,
+  usedUp: boolean,
 ): { title: string; tag?: ReactNode; text: string } {
   switch (s.state) {
     case "free":
@@ -125,7 +134,9 @@ function standing(
       return {
         title: `Foundry Pro, ${plural(daysLeft(s.endsAt), "day")} left`,
         tag: <Tag tone="accent">Trial</Tag>,
-        text: `Your trial ends on ${planDay(s.endsAt)}.${canManage(ws.role) ? " Add a card to keep syncing and answering." : ""}`,
+        text: usedUp
+          ? `Your trial ends on ${planDay(s.endsAt)}, and its AI is used up. Syncing goes on, but questions, Founder, loads, drafts and agents have stopped${canManage(ws.role) ? " until you add a card" : ""}.`
+          : `Your trial ends on ${planDay(s.endsAt)}.${canManage(ws.role) ? " Add a card to keep syncing and answering." : ""}`,
       };
     case "ended":
       return endedNotice(s.why, ws);
@@ -403,12 +414,13 @@ export function BillingTab() {
     ...planQuery(id),
     ...(checking && { staleTime: 0, refetchInterval: 2000 }),
   });
+  const { ai, words: usedUp } = useAllowance();
   const s = planSummary(plan.data),
     known = !plan.isPending && !plan.error,
     // The plan it pays for; none while it is tried, ended or Free.
     paid = "tier" in s ? s : null,
     held = paid ? TIER_NAME[paid.tier] : "",
-    now = standing(s, ws);
+    now = standing(s, ws, !!usedUp);
 
   // Runs per state change, not per render, so the timer runs once.
   useEffect(() => {
@@ -416,6 +428,8 @@ export function BillingTab() {
     if (paid?.tier === confirm.tier || paid?.next === confirm.tier) {
       forgetCheckout();
       setConfirm({ step: "idle" });
+      // The plan bought includes AI of its own.
+      void qc.invalidateQueries({ queryKey: usageKey(id) });
       notify(
         paid.tier === confirm.tier
           ? `${name} is on Foundry ${TIER_NAME[confirm.tier]}`
@@ -570,6 +584,14 @@ export function BillingTab() {
                 {now.title} {now.tag}
               </h2>
               <p>{now.text}</p>
+              {ai && (
+                <p>
+                  {ai.ownKey
+                    ? "Runs on your own model key."
+                    : `${aiUsage(ai).used} of its AI used.`}{" "}
+                  <Link to={paths.settings("usage")}>See usage</Link>
+                </p>
+              )}
               {checking && (
                 <p role="status" className="wk-plan-confirming">
                   <LoaderCircle size={14} className="hf-spin" aria-hidden />

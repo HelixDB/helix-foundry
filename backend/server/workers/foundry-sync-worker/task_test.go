@@ -27,6 +27,8 @@ import (
 	foundryplan "github.com/helixdb/helix-foundry/backend/host/ports/plan"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // queue hands out its syncs in order and records what each attempt ended with.
@@ -55,8 +57,14 @@ type queue struct {
 	// those QueueFoundryReread queues, and reread what it was offered.
 	rereads    []*model.FoundryOntology
 	rereadable map[string]bool
-	reread     []rereadOffer
-	queueable  map[string]bool
+	// waits are the ontologies with a load that waits for its workspace's AI,
+	// in id order; wakeable those QueueFoundryAllowanceWake goes on with, and
+	// woken what it was offered.
+	waits     []*model.FoundryOntology
+	wakeable  map[string]bool
+	woken     []string
+	reread    []rereadOffer
+	queueable map[string]bool
 	// offered are the ontologies a refresh was offered to the queue for, and
 	// kinds the job each was offered as.
 	offered  []string
@@ -302,6 +310,25 @@ func (q *queue) QueueFoundryReread(_ context.Context, _, ontologyID string, clas
 	return q.rereadable[ontologyID], nil
 }
 
+// ListFoundryAllowanceWaits pages q.waits by id.
+func (q *queue) ListFoundryAllowanceWaits(_ context.Context, afterID string, limit int) ([]*model.FoundryOntology, error) {
+	var out []*model.FoundryOntology
+	for _, o := range q.waits {
+		if o.ID > afterID && len(out) < limit {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+func (q *queue) QueueFoundryAllowanceWake(_ context.Context, _, ontologyID, jobID string, _ model.FoundryGraphBudget) (bool, error) {
+	if jobID == "" {
+		return false, errors.New("a wake needs a job id")
+	}
+	q.woken = append(q.woken, ontologyID)
+	return q.wakeable[ontologyID], nil
+}
+
 // objects is a bucket recording deletes.
 type objects struct{ deleted []string }
 
@@ -375,6 +402,15 @@ func (r runner) Run(ctx context.Context, sync *model.ConnectorSync) (syncer.Resu
 
 var now = time.Date(2026, time.October, 17, 12, 0, 0, 0, time.UTC)
 
+// hosted is the configuration a hosted worker needs: whose key new work runs
+// on without one of the workspace's own.
+func hosted() config.Config {
+	cfg := config.Defaults()
+	cfg.Foundry.AI.Default = config.AIDefault{Provider: "anthropic", Models: config.AIModels{
+		Draft: "claude-opus-5-5", Ask: "claude-sonnet-5-5", Extract: "claude-haiku-5-5", Verify: "claude-sonnet-5-5"}}
+	return cfg
+}
+
 func newTask(q *queue, r runner) *Task {
 	return &Task{
 		cfg: config.SyncConfig{Lease: 30 * time.Millisecond, Timeout: time.Minute, MaxAttempts: 3, ScheduleBatch: 2,
@@ -384,6 +420,7 @@ func newTask(q *queue, r runner) *Task {
 		snapshots: &objects{}, documents: &prefixes{}, lag: &observed{},
 		spacing: model.EventSyncSpacing{After: time.Minute, PerMillionRows: 10 * time.Minute},
 		slots:   make(chan struct{}, 1),
+		meter:   (&allowancetest.Ledger{}).Meter(), models: allowancetest.Key(ai.SourceHelix),
 	}
 }
 
@@ -791,7 +828,7 @@ func TestReclaimedByItsOwnWorker(t *testing.T) {
 // and the events kind the window of each API source's newest pieces: the
 // syncer pauses an API source's set by the one, and the kind keeps the other.
 func TestNewWiresAPISourceExtraction(t *testing.T) {
-	cfg := config.Defaults()
+	cfg := hosted()
 	cfg.Foundry.Events.MaxExtracted = 7
 	task, err := New(Deps{Cfg: &cfg, DB: store.Unimplemented{}})
 	if err != nil {
@@ -801,8 +838,8 @@ func TestNewWiresAPISourceExtraction(t *testing.T) {
 	if !ok {
 		t.Fatalf("runner = %T", task.runner)
 	}
-	if want := cfg.Foundry.SetAllowances(); len(want) == 0 || !maps.Equal(s.Allowances, want) {
-		t.Fatalf("allowances = %v, want %v", s.Allowances, want)
+	if want := cfg.Foundry.SetAllowances(); len(want) == 0 || !maps.Equal(s.Allowances(now), want) {
+		t.Fatalf("allowances = %v, want %v", s.Allowances(now), want)
 	}
 	kind, err := s.Catalog.Kind(model.ConnectorKindEvents)
 	if err != nil {
@@ -1581,4 +1618,58 @@ func TestFoundrySyncReread(t *testing.T) {
 			t.Fatalf("offered = %+v", q.reread)
 		}
 	})
+}
+
+// A load the workspace's AI stopped goes on once there is enough of it again:
+// the period started over or the plan includes more, which both leave some, or
+// new work runs on a key of its own.
+func TestFoundrySyncGoOn(t *testing.T) {
+	const half = allowancetest.Allowance / 2
+	for name, c := range map[string]struct {
+		used int64
+		key  ai.Source
+		goes bool
+	}{
+		"there is AI again":                     {used: 0, key: ai.SourceHelix, goes: true},
+		"just enough for a document":            {used: half, key: ai.SourceHelix, goes: true},
+		"too little to get anywhere":            {used: half + 1, key: ai.SourceHelix},
+		"used up":                               {used: allowancetest.Allowance, key: ai.SourceHelix},
+		"used up, and it brought a key instead": {used: allowancetest.Allowance, key: ai.SourceWorkspace, goes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := newQueue()
+			q.waits = []*model.FoundryOntology{{ID: "o1", WorkspaceID: "w"}, {ID: "o2", WorkspaceID: "w"}, {ID: "o3", WorkspaceID: "w"}}
+			q.wakeable = map[string]bool{"o2": true}
+			ledger := &allowancetest.Ledger{}
+			ledger.Use(c.used)
+			task := newTask(q, nil)
+			task.meter, task.models = ledger.Meter(), allowancetest.Key(c.key)
+			before := testutil.ToFloat64(allowanceWakes)
+			task.goOn(context.Background())
+			want, wakes := []string(nil), 0.0
+			if c.goes {
+				want, wakes = []string{"o1", "o2", "o3"}, 1
+			}
+			if !slices.Equal(q.woken, want) || testutil.ToFloat64(allowanceWakes)-before != wakes {
+				t.Fatalf("offered %v", q.woken)
+			}
+		})
+	}
+}
+
+// No document is read again for a workspace whose AI is used up; on its own
+// key, they are.
+func TestFoundrySyncRereadsNothingUsedUp(t *testing.T) {
+	for key, offered := range map[ai.Source]int{ai.SourceHelix: 0, ai.SourceWorkspace: 1} {
+		q := newQueue()
+		q.rereads = []*model.FoundryOntology{{ID: "o1", WorkspaceID: "w", CurrentLoadID: new("l1")}}
+		ledger := &allowancetest.Ledger{}
+		ledger.Use(allowancetest.Allowance)
+		task := newTask(q, nil)
+		task.meter, task.models = ledger.Meter(), allowancetest.Key(key)
+		task.reread(context.Background())
+		if len(q.reread) != offered {
+			t.Errorf("key %d: offered = %+v", key, q.reread)
+		}
+	}
 }

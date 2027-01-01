@@ -23,7 +23,7 @@ const referenceFile = "reference.yaml"
 
 const referenceHeader = `# Every setting this module reads, at the key a deployment sets it under,
 # with its default. A setting with no default is shown empty ("", 0, false,
-# [] or {}): set it where the feature it belongs to is used.
+# null, [] or {}): set it where the feature it belongs to is used.
 #
 # These are the settings every deployment has. A standalone or team install
 # has more of its own (its database, its site, sign-in, mail, storage) and a

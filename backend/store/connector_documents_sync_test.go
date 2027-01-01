@@ -111,6 +111,7 @@ func TestSyncerConnectorDocuments(t *testing.T) {
 		DB: f.db, Catalog: connector.NewCatalogOf(kind), Keys: keys, PlanCatalog: planCatalog, Refresh: f.db, Snapshots: bucket,
 		MaxRows: 100, MaxBytes: 1 << 20, TempDir: t.TempDir(), Documents: bucket, MaxDocumentBytes: 1 << 20, MaxPDFBytes: 3 << 20, MaxPerStream: 1000,
 		PurgeGrace: time.Hour, MonthBudget: func(time.Time) model.FoundryGraphBudget { return noBudget },
+		Allowances: func(time.Time) map[string]model.FoundrySetAllowance { return nil },
 	}
 	rows := int64(0)
 	// run claims a sync of the connector and runs it as worker, which may not

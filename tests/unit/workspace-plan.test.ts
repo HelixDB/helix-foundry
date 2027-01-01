@@ -4,7 +4,7 @@ import {
   api,
   clearCsrfToken,
   errorText,
-  onPlanEnded,
+  onRefused,
   refusedFor,
 } from "@/web/api";
 import { canManage } from "@/web/ui";
@@ -30,7 +30,12 @@ import {
   resumePlan,
   startCheckout,
 } from "@/web/areas/workspace/plan";
-import type { FoundryPlanEndedWhy, FoundryTier } from "@/shared/wfe";
+import {
+  FOUNDRY_AI_ALLOWANCE_USED,
+  FOUNDRY_PLAN_ENDED,
+  type FoundryPlanEndedWhy,
+  type FoundryTier,
+} from "@/shared/wfe";
 
 // The workspace area's plan logic: reading the WFE's FoundryPlan (Free, Pro
 // or Max), the Pro gate's error check, one purchase per client token, and the
@@ -142,13 +147,13 @@ describe("endingText", () => {
     const ending = { state: "ending", tier: "max" } as const,
       periodEnd = new Date(2020, 0, 31, 12);
     expect(endingText({ ...ending, periodEnd, next: null })).toBe(
-      "Max stays on until Jan 31, 2020. After that Foundry stops working on new data. You can still read everything.",
+      "Max stays on until 31 January. After that Foundry stops working on new data. You can still read everything.",
     );
     expect(endingText({ ...ending, periodEnd: null, next: "free" })).toBe(
       "Max stays on until the end of this period. After that its faster syncs stop, and everything stays readable.",
     );
     expect(endingText({ ...ending, periodEnd, next: "pro" })).toBe(
-      "Max stays on until Jan 31, 2020. After that it switches to Pro.",
+      "Max stays on until 31 January. After that it switches to Pro.",
     );
   });
 });
@@ -285,14 +290,14 @@ describe("a trial and its end", () => {
     const at = new Date(2020, 2, 3, 12);
     expect(endedNotice({ kind: "trialOver", at }, owner)).toEqual({
       title: "Foundry has stopped working on new data",
-      text: `Your free trial ended on Mar 3, 2020. ${stays}`,
+      text: `Your free trial ended on 3 March. ${stays}`,
     });
     expect(endedNotice({ kind: "trialOver", at: null }, member).text).toBe(
       `${stays} Ask an owner or admin of Acme to add a card.`,
     );
     expect(endedNotice({ kind: "paidOver", at }, admin)).toEqual({
       title: "Foundry has stopped working on new data",
-      text: `Your Foundry plan ended on Mar 3, 2020. ${stays}`,
+      text: `Your Foundry plan ended on 3 March. ${stays}`,
     });
     expect(endedNotice({ kind: "paidOver", at: null }, owner).text).toBe(stays);
     // The same for every reader: a second owner never had it.
@@ -323,7 +328,7 @@ describe("work refused because the plan has ended", () => {
       vi.fn(async () => Response.json(refusal, { status: 400 })),
     );
     const heard: string[] = [],
-      stop = onPlanEnded((message) => heard.push(message));
+      stop = onRefused(FOUNDRY_PLAN_ENDED, (message) => heard.push(message));
     const error = await api("/v1/x").catch((e) => e);
     expect(refusedFor(error, "FOUNDRY_PLAN_ENDED")).toBe(true);
     expect(errorText(error)).toBe(
@@ -339,6 +344,40 @@ describe("work refused because the plan has ended", () => {
     expect(heard).toHaveLength(1);
   });
 
+  it("tells who listens for a workspace's AI being used up which route said so, and no one else", async () => {
+    const message =
+      "This workspace has used its AI for this period. Ask an owner.";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          {
+            ...refusal,
+            message,
+            details: [{ reason: FOUNDRY_AI_ALLOWANCE_USED }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const heard = vi.fn(),
+      ended = vi.fn(),
+      stops = [
+        onRefused(FOUNDRY_AI_ALLOWANCE_USED, heard),
+        onRefused(FOUNDRY_PLAN_ENDED, ended),
+      ];
+    const error = await api("/v1/workspaces/w/foundry/agent/turns").catch(
+      (e) => e,
+    );
+    expect(heard.mock.calls).toEqual([
+      [message, "/v1/workspaces/w/foundry/agent/turns"],
+    ]);
+    expect(ended).not.toHaveBeenCalled();
+    // Its words say what to do next, so the page shows all of them.
+    expect(errorText(error)).toBe(message);
+    stops.forEach((stop) => stop());
+  });
+
   it("hears nothing of any other refusal", async () => {
     vi.stubGlobal(
       "fetch",
@@ -350,7 +389,7 @@ describe("work refused because the plan has ended", () => {
       ),
     );
     const heard = vi.fn(),
-      stop = onPlanEnded(heard);
+      stop = onRefused(FOUNDRY_PLAN_ENDED, heard);
     const error = await api("/v1/x").catch((e) => e);
     expect(heard).not.toHaveBeenCalled();
     expect(errorText(error)).toBe(refusal.message);

@@ -571,10 +571,11 @@ func TestFoundrySlackThreadPurge(t *testing.T) {
 	assert.Equal(t, fresh.AgentThreadID, threads[0].ID)
 
 	// A revoked install's threads are due at once, a live turn cancelled
-	// with what it reserved charged.
+	// and charged what it had spent.
 	require.NoError(t, f.send(4, 2))
 	live := f.claimed(t)
 	require.Equal(t, f.turnID(4), live.ID)
+	runningSpend(t, f.db, f.workspaceID, live.ID, model.AIWorkFounder, 120_000)
 	require.NoError(t, f.db.RevokeFoundrySlackInstall(ctx, f.workspaceID, i.ID, true))
 	n, err = f.db.PurgeFoundrySlackThreads(ctx, model.SlackThreadIdle, 10)
 	require.NoError(t, err)
@@ -584,7 +585,7 @@ func TestFoundrySlackThreadPurge(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, model.FoundryAgentTurnCancelled, cancelled.Status)
 	assert.Zero(t, cancelled.ReservedMicros)
-	assert.EqualValues(t, 500_000, cancelled.Spend.USDMicros, "its reservation is charged")
+	assert.EqualValues(t, 120_000, cancelled.Spend.USDMicros, "what it spent, not its reservation")
 	assert.ErrorIs(t, f.db.AppendFoundryAgentEvents(ctx, live.ID, "w1", []json.RawMessage{json.RawMessage(`{}`)}), store.ErrNotFound,
 		"its worker lost it")
 	n, err = f.db.PurgeFoundrySlackThreads(ctx, model.SlackThreadIdle, 10)

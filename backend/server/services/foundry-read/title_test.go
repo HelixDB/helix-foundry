@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	foundryreadv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundryread/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
+	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
@@ -149,6 +151,36 @@ func TestTitle(t *testing.T) {
 			if got := strings.Contains(logs.String(), `"level":"ERROR"`); got != loud {
 				t.Errorf("%s: logged an error %v, want %v: %s", failure, got, loud, logs.String())
 			}
+		}
+	})
+
+	// A title is a spend of its own beside its generation's, whatever its
+	// model said; one the allowance refuses calls no model.
+	t.Run("records what it spends", func(t *testing.T) {
+		h := newHarness(t)
+		if _, err := h.reader.Title(ctx, titleRequest()); err != nil {
+			t.Fatal(err)
+		}
+		h.agent.title = func(string) (string, error) {
+			return `{"outcome":{"failed":{"failure":"truncated"}},"usage":{"input":90,"cache_read":0,"cache_write":0,"output":32,"usd":0.0002}}`, nil
+		}
+		if _, err := h.reader.Title(ctx, titleRequest()); err == nil {
+			t.Fatal("a cut-off title was relayed")
+		}
+		runs := h.ledger.Runs()
+		if len(runs) != 2 || runs[0].SubjectID != "gen-1" || runs[0].Work != model.AIWorkDraftTitle || runs[0].Payer != model.AIPayerHelix ||
+			runs[0].Spent() != 100 || runs[1].Spent() != 200 || !runs[0].Closed || !runs[1].Closed {
+			t.Fatalf("runs = %+v", runs)
+		}
+		for _, refusal := range []error{foundrystore.ErrAIUsedUp, foundrystore.ErrAIHeld} {
+			h.ledger.Refuse(refusal)
+			if _, err := h.reader.Title(ctx, titleRequest()); status.Code(err) != codes.FailedPrecondition || len(h.agent.titles) != 2 {
+				t.Fatalf("%v: Title = %v after %d calls", refusal, err, len(h.agent.titles))
+			}
+		}
+		h.ledger.Fail(errors.New("the store is away"))
+		if _, err := h.reader.Title(ctx, titleRequest()); status.Code(err) != codes.Unavailable || len(h.agent.titles) != 2 {
+			t.Fatalf("Title = %v after %d calls", err, len(h.agent.titles))
 		}
 	})
 

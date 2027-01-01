@@ -206,7 +206,7 @@ test("loads: video", async ({ browser, page: setup }) => {
   await click(
     page.getByRole("main").getByRole("button", { name: "Load data" }).first(),
   );
-  await caption(page, "It says what it reads, and what it may spend");
+  await caption(page, "It says what it reads before it starts");
   await page.waitForTimeout(2200);
   await click(page.getByRole("dialog").getByRole("button", { name: "Load" }));
   await caption(

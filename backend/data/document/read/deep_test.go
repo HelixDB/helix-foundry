@@ -12,7 +12,9 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/data/document"
+	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // pageReader answers each page with text(page) at usd a call, after
@@ -39,14 +41,18 @@ func (r *pageReader) ReadPage(_ context.Context, image []byte, page, _ int) (str
 }
 
 func deep(s *store, r PageReader, pagesErr error) *DeepPDFs {
+	return deepMetered(s, r, pagesErr, &allowancetest.Ledger{})
+}
+
+func deepMetered(s *store, r PageReader, pagesErr error, ledger *allowancetest.Ledger) *DeepPDFs {
 	return &DeepPDFs{
-		Store: s, PDFium: documentPDFium,
+		Store: s, PDFium: documentPDFium, Meter: ledger.Meter(),
 		Limits: DeepLimits{MaxPages: 150, MaxTextBytes: 1 << 20, Concurrency: 2, MaxPageOutput: 4096},
-		Pages: func(context.Context, string) (PageReader, error) {
+		Pages: func(context.Context, string) (PageModel, error) {
 			if pagesErr != nil {
-				return nil, pagesErr
+				return PageModel{}, pagesErr
 			}
-			return r, nil
+			return PageModel{PageReader: r, Payer: model.AIPayerHelix, WorstPageMicros: 2_000}, nil
 		},
 	}
 }
@@ -78,6 +84,71 @@ func TestDeepReadJoinsPagesByFormFeeds(t *testing.T) {
 		if !bytes.HasPrefix(image, []byte{0xFF, 0xD8, 0xFF}) {
 			t.Fatalf("page %d is not a JPEG", i+1)
 		}
+	}
+}
+
+// What a read cost is recorded page by page, and stays recorded whatever
+// became of the read: its document's deletion, a refusal, its time running out.
+func TestDeepReadRecordsWhatItSpends(t *testing.T) {
+	refused := &llm.Error{Kind: llm.ErrAuth, Err: errors.New("bad key")}
+	limited := &llm.Error{Kind: llm.ErrRateLimited, Err: errors.New("slow down")}
+	for name, tc := range map[string]struct {
+		reader *pageReader
+		spent  int64
+	}{
+		"read":                {&pageReader{text: func(int) string { return "x" }, usd: 1_500}, 4_500},
+		"refused for good":    {&pageReader{text: func(int) string { return "x" }, usd: 1_500, fail: 1, err: refused}, 1_500},
+		"refused for now":     {&pageReader{text: func(int) string { return "x" }, usd: 1_500, fail: 1, err: limited}, 1_500},
+		"nothing on any page": {&pageReader{text: func(int) string { return "" }, usd: 700}, 2_100},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, ledger := newStore(), &allowancetest.Ledger{}
+			p := deepMetered(s, tc.reader, nil, ledger)
+			p.Limits.Concurrency = 1
+			_, _ = p.Read(context.Background(), s.upload("scan.pdf", model.FoundryMediaPDF, textPDF("", scanned, scanned, scanned)))
+			runs := ledger.Runs()
+			if len(runs) != 1 {
+				t.Fatalf("%d runs recorded", len(runs))
+			}
+			r := runs[0]
+			if r.Work != model.AIWorkDocumentRead || r.SubjectID != "doc-1" || r.WorkspaceID != "ws-1" || r.Payer != model.AIPayerHelix || r.AskMicros != 6_000 {
+				t.Fatalf("recorded as %+v", r.AISpend)
+			}
+			if r.Spent() != tc.spent || !r.Closed {
+				t.Fatalf("recorded %v, closed %v, want %d", r.Reports, r.Closed, tc.spent)
+			}
+		})
+	}
+}
+
+// A read refused for the allowance calls no model: it fails in its words when
+// the AI is used up, and is read again once running work lets go of it.
+func TestDeepReadWithoutAllowance(t *testing.T) {
+	r := &pageReader{text: func(int) string { return "x" }}
+	s, ledger := newStore(), &allowancetest.Ledger{}
+	doc := s.upload("scan.pdf", model.FoundryMediaPDF, textPDF("", scanned))
+	p := deepMetered(s, r, nil, ledger)
+
+	ledger.Refuse(foundrystore.ErrAIUsedUp)
+	out, err := p.Read(context.Background(), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad, ok := out.(model.FoundryFileUnreadable)
+	if !ok || !strings.Contains(bad.Error.Message, "This workspace has used its AI for this period") || bad.Pages != 1 || bad.USDMicros != 0 {
+		t.Fatalf("outcome = %#v", out)
+	}
+	ledger.Refuse(foundrystore.ErrAIHeld)
+	if _, err := p.Read(context.Background(), doc); err == nil {
+		t.Fatal("a held read ended")
+	}
+	ledger.Refuse(nil)
+	ledger.Fail(errors.New("database away"))
+	if _, err := p.Read(context.Background(), doc); err == nil {
+		t.Fatal("a read with no ledger ended")
+	}
+	if r.calls != 0 || len(ledger.Runs()) != 0 {
+		t.Fatalf("%d model calls, %d runs", r.calls, len(ledger.Runs()))
 	}
 }
 

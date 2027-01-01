@@ -3397,15 +3397,26 @@ describe("the Analyst", () => {
     expect(hour.said).toBe(
       "This workspace has asked as many questions of the data as it may this hour: that limit is on questions, not on me. Ask again later.",
     );
-    // The month's question budget, a dashboard asked for: nothing is made.
+    // The workspace's AI is used up as the question is asked, a dashboard
+    // asked for: nothing is made, and Founder says why in the refusal's words.
     later(3_600_000);
-    Object.assign(config, { askSpentUsdMicros: 29_600_000 });
-    const month = await card(ASKED);
-    expect(resultOf(month.events, ASK)).toMatchObject({ is_error: true });
-    expect(month.said).toBe(
-      "This workspace has used the month's budget for questions of the data: that limit is on questions, not on me. It starts again next month.",
-    );
-    expect(month.action).toBeUndefined();
+    const sent = await send(ASKED);
+    later(400);
+    expect(
+      (await call("GET", `${A}/turns/${sent.body.turn.id}/events`)).body.status,
+    ).toBe("running");
+    Object.assign(config, { aiUsedPermille: 1000 });
+    const { events: used } = await events(sent.body.turn.id);
+    const words =
+      "This workspace has used its AI for this period, so questions, Founder, loads, drafts and agents have stopped.";
+    expect(resultOf(used, ASK)).toMatchObject({
+      is_error: true,
+      error: expect.stringContaining(words),
+    });
+    expect(
+      used.flatMap((e) => (e.type === "text" ? [e.text] : [])).join(" "),
+    ).toContain(words);
+    expect(used.some((e) => e.type === "action_card")).toBe(false);
     expect((await call("GET", D)).body.dashboards).toEqual([]);
   });
 });

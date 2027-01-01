@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -786,6 +787,42 @@ WHERE trx_state='LOCK WAIT' AND trx_query LIKE '%foundry_ontologies%'`).Scan(&wa
 		assert.EqualValues(t, 4600, got.SpentUSDMicros)
 		assert.Nil(t, got.PlanID)
 		assert.Nil(t, got.Proposal)
+	})
+
+	// A plan that holds for the workspace's AI waits for the allowance to
+	// start over, longer than one that waits for a person, and is listed for
+	// the sweep to go on with; any other hold isn't.
+	t.Run("lists the plans that wait for the workspace's AI", func(t *testing.T) {
+		f := newPlanFixture(t, "AIHOLD")
+		hold := func(p *model.OntologyPlan, reason model.HoldReason) *model.OntologyPlan {
+			require.NoError(t, f.db.CreateOntologyPlan(ctx, p))
+			held, err := f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: p.ID, From: []model.PlanState{model.PlanProposed},
+				Update: model.PlanUpdate{State: model.PlanHolding, Hold: &model.PlanHold{Reason: reason, Entry: 1}}})
+			require.NoError(t, err)
+			return held
+		}
+		first := hold(f.newPlan("A"), model.HoldAllowance)
+		second := hold(&model.OntologyPlan{ID: id26("PLAN-AIHOLD-B"), WorkspaceID: f.ws, OntologyID: f.other.ID, Plan: twoEntries(), CreatedByUserID: planUser}, model.HoldAllowance)
+		assert.WithinDuration(t, time.Now().Add(model.AllowanceHoldTTL), *first.ExpiresAt, time.Minute)
+		ids := func(after string, limit int) (out []string) {
+			list, err := f.db.ListAllowanceHeldPlans(ctx, after, limit)
+			require.NoError(t, err)
+			for _, p := range list {
+				if p.WorkspaceID == f.ws {
+					out = append(out, p.ID)
+				}
+			}
+			return out
+		}
+		both := []string{first.ID, second.ID}
+		slices.Sort(both)
+		assert.Equal(t, both, ids("", 100))
+		assert.Equal(t, both[1:], ids(both[0], 100), "a page goes on after the last")
+		assert.Len(t, ids(both[0], 1), 1)
+		_, err := f.db.AdvanceOntologyPlan(ctx, model.AdvanceArgs{PlanID: first.ID, From: []model.PlanState{model.PlanHolding}, Revision: first.Revision,
+			Update: model.PlanUpdate{State: model.PlanHolding, Hold: &model.PlanHold{Reason: model.HoldReview, Entry: 1}}})
+		require.NoError(t, err)
+		assert.Equal(t, []string{second.ID}, ids("", 100))
 	})
 
 	// Proposed and holding plans expire past their time; nothing else does.

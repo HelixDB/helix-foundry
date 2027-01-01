@@ -25,6 +25,7 @@ import (
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // researchStore keeps company research's rows in memory, with the
@@ -41,6 +42,8 @@ type researchStore struct {
 	startErr  error
 	finishErr error
 	active    *foundrymodel.FoundryAIConfig
+	// ledger is the workspace's AI spend.
+	ledger allowancetest.Ledger
 }
 
 func (s *researchStore) CheckFoundryCompanyResearchHour(context.Context, string, foundrymodel.Cap) error {
@@ -61,8 +64,8 @@ func (s *researchStore) StartFoundryCompanyResearch(_ context.Context, r *foundr
 	if s.startErr != nil {
 		return s.startErr
 	}
+	r.USDMicros = limits.WorstUSDMicros
 	row := *r
-	row.USDMicros = limits.WorstUSDMicros
 	s.rows[r.ID] = &row
 	return nil
 }
@@ -181,7 +184,7 @@ func researchService(t *testing.T, answers ...researchAnswer) (*Service, *resear
 	store := &researchStore{rows: map[string]*foundrymodel.FoundryCompanyResearch{}}
 	model := &researchModelFake{answers: answers}
 	roles := &[]ai.Role{}
-	s := &Service{deps: &runtimeDeps{Cfg: &cfg, DB: store, AI: hostedAI(t),
+	s := &Service{deps: &runtimeDeps{Cfg: &cfg, DB: store, AI: hostedAI(t), Allowance: store.ledger.Meter(),
 		People: dashboardPeople{"user-ada": ports.RoleAdmin, "user-owner": ports.RoleOwner, "user-alan": ports.RoleMember},
 		Sites:  &fakeSites{sites: map[string]companyresearch.Site{"acme.com": {Pages: []companyresearch.Page{{URL: "https://acme.com/", Text: "Acme sells anvils."}}}}},
 		ResearchModels: func(_ ai.Resolved, _ *ai.Catalog, role ai.Role) (llm.Binding, error) {
@@ -381,6 +384,10 @@ func TestResearchFoundryCompanyCutShort(t *testing.T) {
 			require.Len(t, rows, 1)
 			assert.Equal(t, store.limits[0].WorstUSDMicros, rows[0].USDMicros, "the reservation, larger than the input reported")
 			assert.Nil(t, rows[0].Result)
+			runs := store.ledger.Runs()
+			require.Len(t, runs, 1)
+			assert.Equal(t, rows[0].USDMicros, runs[0].Spent(), "the workspace is charged the same")
+			assert.True(t, runs[0].Closed, "though its caller has gone")
 		})
 	}
 
@@ -395,6 +402,53 @@ func TestResearchFoundryCompanyCutShort(t *testing.T) {
 	assert.Equal(t, codes.Unavailable, status.Code(err))
 	assert.Contains(t, status.Convert(err).Message(), "Foundry couldn’t write a goal: the model")
 	assert.Equal(t, foundrymodel.FoundryCompanyResearchSpend{USDMicros: 1000, CutShort: true}, store.spends[1])
+}
+
+// A research and its goal record what they spent, each an attempt of its own,
+// and one refused by its own limits nothing.
+func TestResearchRecordsWhatItSpends(t *testing.T) {
+	s, store, _, _ := researchService(t, researchAnswer{tool: companyresearch.ResearchTool, input: acmeResearch},
+		researchAnswer{tool: companyresearch.GoalTool, input: acmeGoal})
+	r, err := research(s, site("user-ada"), "acme.com")
+	require.NoError(t, err)
+	_, err = draft(s, site("user-ada"), r.GetId(), nil, "")
+	require.NoError(t, err)
+	store.startErr = foundrystore.ErrBudgetSpent
+	_, err = draft(s, site("user-ada"), r.GetId(), nil, "")
+	assert.Equal(t, "FOUNDRY_RESEARCH_BUDGET", reasonOf(err))
+
+	runs := store.ledger.Runs()
+	require.Len(t, runs, 3)
+	for i, want := range []int64{2000, 2000, 0} {
+		assert.Equal(t, foundrymodel.AIWorkResearch, runs[i].Work)
+		assert.Equal(t, foundrymodel.AIPayerHelix, runs[i].Payer)
+		assert.Equal(t, store.limits[i].WorstUSDMicros, runs[i].AskMicros)
+		assert.Equal(t, want, runs[i].Spent())
+		assert.True(t, runs[i].Closed)
+	}
+	assert.Equal(t, r.GetId(), runs[0].SubjectID)
+}
+
+// Once the workspace's AI is used up, or held by what is running, no research
+// reaches the model, and its person reads what they can do.
+func TestResearchWithoutAllowance(t *testing.T) {
+	s, store, model, _ := researchService(t, researchAnswer{tool: companyresearch.ResearchTool, input: acmeResearch})
+	store.ledger.Refuse(foundrystore.ErrAIUsedUp)
+	for user, words := range map[string]string{"user-ada": "ask an owner to add a model key", "user-owner": "add your own model key"} {
+		_, err := research(s, site(user), "acme.com")
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+		assert.Equal(t, "FOUNDRY_AI_ALLOWANCE_USED", reasonOf(err))
+		assert.Contains(t, status.Convert(err).Message(), "This workspace has used its AI for this period")
+		assert.Contains(t, status.Convert(err).Message(), words)
+	}
+	store.ledger.Refuse(foundrystore.ErrAIHeld)
+	_, err := research(s, site("user-ada"), "acme.com")
+	assert.Equal(t, codes.Unavailable, status.Code(err))
+	store.ledger.Fail(foundrystore.ErrNotFound)
+	_, err = research(s, site("user-ada"), "acme.com")
+	assert.Equal(t, codes.NotFound, status.Code(err), "the workspace is gone")
+	assert.Empty(t, model.requests)
+	assert.Empty(t, store.rows, "nothing counts toward the hour")
 }
 
 func draft(s *Service, ctx context.Context, researchID string, answers map[string]string, data string) (*foundryv1.DraftFoundryGoalResponse, error) {

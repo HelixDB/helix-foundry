@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,7 +32,7 @@ import (
 // what is left stays owed, and the job's end queues the next resend behind
 // whatever else is due. Each Extract's budget is fillBudget's; one the fill
 // can't afford stops the fill (cap reached) or pauses it (the ontology's
-// day, or the workspace's month, spent), its documents still owed. A
+// day, or the workspace's month or AI, spent), its documents still owed. A
 // document that can't be sent ends refused; each that ends is recorded by
 // recordFill.
 func (r *runner) fill(ctx context.Context, job *model.FoundryGraphJob, def engine.Definition, binding graphproxy.Binding,
@@ -134,6 +135,13 @@ func (r *runner) fill(ctx context.Context, job *model.FoundryGraphJob, def engin
 		exhausted, err := r.send(ctx, job, def, binding, target, ontologyVersion, job.ID+":fill:"+strconv.Itoa(n), "fill:"+strconv.Itoa(n),
 			documents, nil, maxUSD, providers, a)
 		a.letGo()
+		var f *failure
+		if errors.As(err, &f) && f.Allowance {
+			// Paused, so no job follows another that fills nothing; it goes on
+			// as soon as the workspace has more AI (QueueFoundryAllowanceWake).
+			a.fillAwaits = true
+			return r.fillSpent(ctx, job, fill.ID, fillDay)
+		}
 		if err != nil {
 			return err
 		}
@@ -168,7 +176,7 @@ const (
 // fill's documents into the next fill's budget. Else the least of what the fill's cap leaves
 // (model.FoundryFillCapUSD), what the ontology's fills may still spend
 // today (model.FoundryFillDailyCapUSD, its resend jobs' spend over 24 hours,
-// this one's so far), and the job's and the workspace's month caps
+// this one's so far; no bound once the workspace's AI allowance decides), and the job's and the workspace's month caps
 // (budget). A fill that can't go on now is fillStopped: past its cap it
 // stops (model.FoundryFillCapReached), its documents no longer owed; past
 // the day's, or the month's, it pauses until a day later, still owed, and
@@ -193,6 +201,9 @@ func (r *runner) fillBudget(ctx context.Context, job *model.FoundryGraphJob, fil
 	// The job's row counts what its documents spent as each is recorded
 	// (store.RecordFoundryFillDocument), this attempt's included.
 	dayLeft := model.FoundryFillDailyCapUSD - float64(day)/1e6
+	if r.cfg.Billing.AllowanceDecides(r.now()) {
+		dayLeft = math.Inf(1)
+	}
 	jobLeft, spent, err := r.budget(ctx, job, a)
 	if err != nil {
 		return 0, fillStopped, err

@@ -2030,43 +2030,28 @@ export function versionRows(
 
 // ---------------------------------------------------------------- Loads
 
-// The stamp the site is built for (next.config.ts): prod's load caps are
-// half dev's.
-const PROD = process.env.NEXT_PUBLIC_APP_ENV?.trim().toLowerCase() === "prod";
-
 /**
- * What one hosted load may spend and hold: the backend's limits
- * (foundry.graph's max_job_usd and monthly_usd, $10 and $50 on prod, $20 and
- * $100 on dev; foundry.documents.max_per_workspace), shown before a load
- * starts. No route serves them. Null in a self-hosted build: an install
- * holds any number of documents, has no monthly limit unless its owner sets
- * one, and its settings say where one load stops, which the site can't read.
+ * How many uploaded documents a hosted workspace holds
+ * (foundry.documents.max_per_workspace), shown before a load starts. Null in
+ * a self-hosted build, whose install holds any number.
  */
-export const LOAD_LIMITS = SELF_HOSTED
-  ? null
-  : {
-      jobUsd: PROD ? 10 : 20,
-      monthUsd: PROD ? 50 : 100,
-      documents: 2_000,
-    };
+export const MAX_UPLOADED_DOCUMENTS = SELF_HOSTED ? null : 2_000;
 
 /** The most text of one document a load reads (foundry.documents.max_bytes). */
 export const DOCUMENT_BYTES = 1_048_576;
 
 /**
  * What a load that stopped at a spending cap (budget_exhausted) says of it:
- * the job's own error when it has one, which names the cap it reached (an
- * API source's allowance names the source, and says its newest pieces wait
- * for next month or a load a person starts), else the caps it may have
- * reached, with what it read and what waits.
+ * the job's own error when it has one, which says what ran out, else what it
+ * read and what waits.
  *
  * @example
- * budgetStopText({ id: "j", status: "budget_exhausted", error: "the load spent its $20.00 cap" });
- * // "The load spent its $20.00 cap."
+ * budgetStopText({ id: "j", status: "budget_exhausted", error: "the load reached its spending cap" });
+ * // "The load reached its spending cap."
  */
 export function budgetStopText(j: GraphJob): string {
   if (j.error) return sentence(j.error);
-  return `It read ${plural(j.progress?.documentsDone || 0, "document")} before reaching ${LOAD_LIMITS ? `a spending cap ($${LOAD_LIMITS.jobUsd} a load, $${LOAD_LIMITS.monthUsd} a workspace a month)` : "its spending cap"}. What it read is in the database; the documents it didn’t reach are read once it is current${LOAD_LIMITS ? " and the month has budget" : ""}.`;
+  return `It read ${plural(j.progress?.documentsDone || 0, "document")} before reaching its spending cap. What it read is in the database; the documents it didn’t reach are read once it is current.`;
 }
 
 /**
@@ -2080,12 +2065,9 @@ export function budgetStopText(j: GraphJob): string {
 export function continueText(
   l: Pick<FoundryLoad, "status" | "origin" | "current">,
 ): string {
-  const cost = LOAD_LIMITS
-    ? `at most $${LOAD_LIMITS.jobUsd} more, within the workspace’s $${LOAD_LIMITS.monthUsd} a month`
-    : "up to a load’s spending cap again";
   if (l.status === "partial")
-    return `It reads the documents it didn’t reach, for ${cost}. ${l.current ? "This load keeps serving meanwhile." : "The current load keeps serving."}`;
-  return `It goes on from where it stopped. What it wrote stays, and only the rest is written, from the tables as they were when it started. Reading documents costs ${cost}. ${l.origin === "staged" ? "The current load keeps serving until you make this one current." : "It becomes the current load once it’s ready."}`;
+    return `It reads the documents it didn’t reach, for up to a load’s spending cap again. ${l.current ? "This load keeps serving meanwhile." : "The current load keeps serving."}`;
+  return `It goes on from where it stopped. What it wrote stays, and only the rest is written, from the tables as they were when it started. Reading documents spends up to a load’s cap again. ${l.origin === "staged" ? "The current load keeps serving until you make this one current." : "It becomes the current load once it’s ready."}`;
 }
 
 /**

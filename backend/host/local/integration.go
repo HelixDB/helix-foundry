@@ -222,6 +222,8 @@ func LocalService(dir *directory.Store, conn *grpc.ClientConn, documents config.
 		Directory: localIntegrationDirectory{dir, directoryv1.NewDirectoryServiceClient(conn)}, Confirmations: directory.Confirmations{Store: dir},
 		Documents: documents, FoundryURL: strings.TrimRight(siteOrigin, "/"), ResourceURI: mcpAudience, Logger: logger, AgentHosts: true,
 		AutomationsOff: !automations,
+		// What work costs is the install's own money.
+		ShowsCosts: true,
 		// Its HTTP callers ask once and get the answer: the wait ends with the question. The MCP
 		// waits localMCPWait (IntegrationHandler).
 		QuestionWait: integration.MaxQuestionWait,

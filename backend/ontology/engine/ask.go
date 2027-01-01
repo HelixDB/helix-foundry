@@ -283,11 +283,13 @@ const (
 	AskStarted    AskEventKind = "started"
 	AskToolCall   AskEventKind = "tool_call"
 	AskToolResult AskEventKind = "tool_result"
+	AskSpent      AskEventKind = "spent"
 	AskFinished   AskEventKind = "finished"
 )
 
 // AskEvent is one event of an Ask stream (schema/ask_event.json): one of
-// AskStartedEvent, AskToolCallEvent, AskToolResultEvent and AskFinishedEvent.
+// AskStartedEvent, AskToolCallEvent, AskToolResultEvent, AskSpentEvent and
+// AskFinishedEvent.
 type AskEvent interface {
 	Kind() AskEventKind
 }
@@ -316,12 +318,20 @@ type AskToolResultEvent struct {
 	Error      *string
 }
 
+// AskSpentEvent follows each model call with what the question has spent in
+// this Ask so far (contract 4.52.0): each replaces the one before, and the
+// last is what an Ask that ends with no result cost.
+type AskSpentEvent struct {
+	Usage Usage
+}
+
 // AskFinishedEvent closes the events; the result follows.
 type AskFinishedEvent struct{}
 
 func (AskStartedEvent) Kind() AskEventKind    { return AskStarted }
 func (AskToolCallEvent) Kind() AskEventKind   { return AskToolCall }
 func (AskToolResultEvent) Kind() AskEventKind { return AskToolResult }
+func (AskSpentEvent) Kind() AskEventKind      { return AskSpent }
 func (AskFinishedEvent) Kind() AskEventKind   { return AskFinished }
 
 // DecodeAskEvent reads an event, refusing a kind this contract doesn't name
@@ -338,6 +348,10 @@ func DecodeAskEvent(data []byte) (AskEvent, error) {
 		EvidenceID *string         `json:"evidence_id"`
 		Summary    *string         `json:"summary"`
 		Error      *string         `json:"error"`
+		Usage      *struct {
+			Usage
+			USD *float64 `json:"usd"`
+		} `json:"usage"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("read ask event: %w", err)
@@ -367,6 +381,13 @@ func DecodeAskEvent(data []byte) (AskEvent, error) {
 			e.EvidenceID = *raw.EvidenceID
 		}
 		return e, nil
+	case AskSpent:
+		if raw.Usage == nil || raw.Usage.USD == nil || *raw.Usage.USD < 0 {
+			return nil, fmt.Errorf("spent event says no spend")
+		}
+		usage := raw.Usage.Usage
+		usage.USD = *raw.Usage.USD
+		return AskSpentEvent{Usage: usage}, nil
 	case AskFinished:
 		return AskFinishedEvent{}, nil
 	}

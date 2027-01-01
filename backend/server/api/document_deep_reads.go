@@ -39,8 +39,8 @@ type deepReadPlan struct {
 // prices a page on its extraction model: NO_MODEL where the setting can't
 // run now, PROVIDER where its wire takes no pictures.
 func (s *Service) deepReadPlanOf(ctx context.Context, workspaceID string) (deepReadPlan, error) {
-	cfg := s.deps.Cfg.Foundry.Documents
 	now := time.Now().UTC()
+	cfg := s.deps.Cfg.FoundryAt(now).Documents
 	plan := deepReadPlan{budget: foundrymodel.FoundryDeepReadBudget{
 		Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), CapMicros: cfg.DeepRead.MonthlyMicros(),
 		MaxPages: cfg.Worker.MaxPages,
@@ -138,7 +138,8 @@ func (s *Service) GetFoundryDeepReadQuote(ctx context.Context, req *foundryv1.Ge
 
 // StartFoundryDeepRead queues the document's deep read, requested by the
 // caller, within the month's budget where there is one
-// (FOUNDRY_DEEP_READ_BUDGET); one queued,
+// (FOUNDRY_DEEP_READ_BUDGET) and the AI its plan includes
+// (FOUNDRY_AI_ALLOWANCE_USED); one queued,
 // running or read already is the answer as it is. Refused: deep reads off
 // or the document no scan (FOUNDRY_DEEP_READ_UNAVAILABLE), and no model
 // that reads pictures (the same, saying why). Authz has checked the caller
@@ -167,6 +168,11 @@ func (s *Service) StartFoundryDeepRead(ctx context.Context, req *foundryv1.Start
 		return nil, unavailable("the workspace's AI provider can't read pictures here; choose Claude, OpenAI, Azure OpenAI or Amazon Bedrock in Settings › AI models")
 	default:
 		return nil, unavailable(fmt.Sprintf("no model can read it: %s", plan.detail))
+	}
+	if doc.Read == nil || doc.Read.Mode != foundrymodel.FoundryFileReadDeep || doc.Read.Status == foundrymodel.FoundryFileReadFailed {
+		if err := s.requireAllowance(ctx, doc.WorkspaceID); err != nil {
+			return nil, err
+		}
 	}
 	read, err := s.deps.DB.RequestFoundryDeepRead(ctx, doc.WorkspaceID, doc.ID, userID, plan.budget)
 	switch {

@@ -23,6 +23,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // Company research for a new ontology's goal (package companyresearch): the
@@ -50,10 +51,10 @@ type researchModel struct {
 // or admin's, checked in this order: the caller; the domain
 // (companyresearch.NormalizeDomain, INVALID_ARGUMENT in its words); a model
 // (requireAI); the caller's hour (CheckFoundryCompanyResearchHour); the
-// site's read; the caller's hour again and the workspace's month with the
-// prompt read (StartFoundryCompanyResearch); then the model's call, whose
-// spend is recorded whatever came of it, with the research when one was
-// made.
+// site's read; the workspace's AI allowance, the caller's hour again and the
+// workspace's month with the prompt read (startResearch); then the model's
+// call, whose spend is recorded whatever came of it, with the research when
+// one was made.
 func (s *Service) ResearchFoundryCompany(ctx context.Context, req *foundryv1.ResearchFoundryCompanyRequest) (*foundryv1.ResearchFoundryCompanyResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, researchDeadline)
 	defer cancel()
@@ -70,14 +71,15 @@ func (s *Service) ResearchFoundryCompany(ctx context.Context, req *foundryv1.Res
 	if err != nil {
 		return nil, err
 	}
-	cfg := s.deps.Cfg.Foundry.Onboarding.Research
+	cfg := s.deps.Cfg.FoundryAt(time.Now()).Onboarding.Research
 	if err := researchRefusal(ws, cfg, s.deps.DB.CheckFoundryCompanyResearchHour(ctx, userID, cfg.PerUserPerHour)); err != nil {
 		return nil, err
 	}
 	site := s.deps.Sites.Fetch(ctx, domain)
 	call := calls.Research(m.binding, domain, site)
 	row := &foundrymodel.FoundryCompanyResearch{ID: id.New(), WorkspaceID: ws, UserID: userID, Kind: foundrymodel.FoundryCompanyResearchOfSite, Domain: domain}
-	if err := s.startResearch(ctx, row, call.Worst(), cfg); err != nil {
+	spend, err := s.startResearch(ctx, row, m, call.Worst(), cfg)
+	if err != nil {
 		return nil, err
 	}
 	research, cost, failure := call.Run(ctx)
@@ -88,7 +90,7 @@ func (s *Service) ResearchFoundryCompany(ctx context.Context, req *foundryv1.Res
 		}
 	}
 	// The row holds the research a goal reads: one it couldn't keep fails.
-	if err := s.finishResearch(ctx, row, result, cost, failure); err != nil && failure == "" {
+	if err := s.finishResearch(ctx, row, spend, result, cost, failure); err != nil && failure == "" {
 		return nil, status.Errorf(codes.Unavailable, "store the research: %v", err)
 	}
 	if failure != "" {
@@ -108,9 +110,9 @@ func (s *Service) ResearchFoundryCompany(ctx context.Context, req *foundryv1.Res
 // workspace's, the person's answers and their data: an owner or admin's,
 // checked in this order: the caller; the research (NOT_FOUND unless the
 // workspace's and ended with one); the answers and the data
-// (INVALID_ARGUMENT); a model; the caller's hour and the workspace's month
-// with the prompt; then the model's call, whose spend is recorded whatever
-// came of it.
+// (INVALID_ARGUMENT); a model; the workspace's AI allowance, the caller's
+// hour and the workspace's month with the prompt; then the model's call,
+// whose spend is recorded whatever came of it.
 func (s *Service) DraftFoundryGoal(ctx context.Context, req *foundryv1.DraftFoundryGoalRequest) (*foundryv1.DraftFoundryGoalResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, researchDeadline)
 	defer cancel()
@@ -156,13 +158,14 @@ func (s *Service) DraftFoundryGoal(ctx context.Context, req *foundryv1.DraftFoun
 	}
 	call := calls.Goal(m.binding, stored.Domain, research, answers, req.GetData())
 	row := &foundrymodel.FoundryCompanyResearch{ID: id.New(), WorkspaceID: ws, UserID: userID, Kind: foundrymodel.FoundryCompanyResearchGoal, Domain: stored.Domain}
-	if err := s.startResearch(ctx, row, call.Worst(), s.deps.Cfg.Foundry.Onboarding.Research); err != nil {
+	spend, err := s.startResearch(ctx, row, m, call.Worst(), s.deps.Cfg.FoundryAt(time.Now()).Onboarding.Research)
+	if err != nil {
 		return nil, err
 	}
 	goal, cost, failure := call.Run(ctx)
 	// A goal's row holds its spend alone: one that couldn't be recorded is
 	// logged, its reservation still charged, and the goal paid for answered.
-	_ = s.finishResearch(ctx, row, nil, cost, failure)
+	_ = s.finishResearch(ctx, row, spend, nil, cost, failure)
 	if failure != "" {
 		return nil, researchFailed(ws, m.resolved, "Foundry couldn’t write a goal", failure)
 	}
@@ -209,16 +212,42 @@ func (s *Service) researchModelOf(ctx context.Context, workspaceID string) (rese
 	return researchModel{binding: binding, resolved: resolved}, nil
 }
 
-// startResearch records row's call before it is made, reserving worst, the
-// most it can cost (calls.Call.Worst), under cfg, its kind's limits
-// (research and goals foundry.onboarding.research, plan advice
-// foundry.ontology.plan_advice). It is refused as researchRefusal says.
-func (s *Service) startResearch(ctx context.Context, row *foundrymodel.FoundryCompanyResearch, worst int64, cfg config.CompanyResearchConfig) error {
+// startResearch records row's call, on m, before it is made, reserving
+// worst, the most it can cost (calls.Call.Worst): in the workspace's AI
+// allowance, FAILED_PRECONDITION, reason FOUNDRY_AI_ALLOWANCE_USED, once it is
+// used up and UNAVAILABLE while running work holds what is left of it; then
+// under cfg, its kind's limits (research and goals
+// foundry.onboarding.research, plan advice foundry.ontology.plan_advice), as
+// researchRefusal says. finishResearch ends what it returns.
+func (s *Service) startResearch(ctx context.Context, row *foundrymodel.FoundryCompanyResearch, m researchModel, worst int64,
+	cfg config.CompanyResearchConfig) (*allowance.Spend, error) {
+	work := foundrymodel.AIWorkResearch
+	if row.Kind == foundrymodel.FoundryCompanyResearchPlanAdvice {
+		work = foundrymodel.AIWorkPlanAdvice
+	}
+	opened, err := s.deps.Allowance.Open(ctx, allowance.Run{WorkspaceID: row.WorkspaceID, SubjectID: row.ID, Work: work,
+		Payer: m.resolved.Source.Payer(), HoldMicros: worst})
+	if err != nil {
+		return nil, researchRefusal(row.WorkspaceID, cfg, err)
+	}
+	var spend *allowance.Spend
+	switch opened := opened.(type) {
+	case allowance.Held:
+		return nil, status.Error(codes.Unavailable, "work that is running holds what is left of this workspace’s AI: try again in a few minutes")
+	case allowance.UsedUp:
+		return nil, s.allowanceUsed(ctx, row.WorkspaceID, opened)
+	case allowance.Admitted:
+		spend = opened.Spend
+	}
 	now := time.Now().UTC()
-	return researchRefusal(row.WorkspaceID, cfg, s.deps.DB.StartFoundryCompanyResearch(ctx, row, foundrymodel.FoundryCompanyResearchLimits{
+	if err := s.deps.DB.StartFoundryCompanyResearch(ctx, row, foundrymodel.FoundryCompanyResearchLimits{
 		PerUserPerHour: cfg.PerUserPerHour, Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC),
 		WorstUSDMicros: worst, MonthlyMicros: cfg.MonthlyMicros(),
-	}))
+	}); err != nil {
+		spend.Close(ctx, 0)
+		return nil, researchRefusal(row.WorkspaceID, cfg, err)
+	}
+	return spend, nil
 }
 
 // researchRefusal is the API's answer to a refusal of the store's, nil for
@@ -239,15 +268,22 @@ func researchRefusal(workspaceID string, cfg config.CompanyResearchConfig, err e
 	return status.Errorf(codes.Unavailable, "record the research: %v", err)
 }
 
-// finishResearch records what row's call spent, and its result, with a
-// bound of its own, so a call cut short by its caller still counts: a call
-// out of time (failure llm.FailureTimeout) keeps its reservation unless it
-// reported more. A record that fails is logged, the reservation charged.
-func (s *Service) finishResearch(ctx context.Context, row *foundrymodel.FoundryCompanyResearch, result json.RawMessage, cost int64, failure string) error {
+// finishResearch records what row's call spent, in spend too, and its
+// result, with a bound of its own, so a call cut short by its caller still
+// counts: a call out of time (failure llm.FailureTimeout) keeps its
+// reservation unless it reported more. A record that fails is logged, the reservation charged.
+func (s *Service) finishResearch(ctx context.Context, row *foundrymodel.FoundryCompanyResearch, spend *allowance.Spend, result json.RawMessage,
+	cost int64, failure string) error {
+	cutShort := failure == llm.FailureTimeout
+	charged := cost
+	if cutShort {
+		charged = max(cost, row.USDMicros)
+	}
+	spend.Close(ctx, charged)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishResearchTimeout)
 	defer cancel()
 	err := s.deps.DB.FinishFoundryCompanyResearch(ctx, row.WorkspaceID, row.ID, result,
-		foundrymodel.FoundryCompanyResearchSpend{USDMicros: cost, CutShort: failure == llm.FailureTimeout})
+		foundrymodel.FoundryCompanyResearchSpend{USDMicros: cost, CutShort: cutShort})
 	if err != nil {
 		log.From(ctx).Error("record company research failed: the budget keeps its reservation", "err", err, "usd_micros", cost, "kind", row.Kind)
 	}

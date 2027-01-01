@@ -21,12 +21,7 @@ import {
 } from "../../kit";
 import { liveRead } from "../documents/model";
 import { versionFormat } from "./format";
-import {
-  LOAD_LIMITS,
-  readAgentBundle,
-  scopeNames,
-  type AgentBundle,
-} from "./model";
+import { readAgentBundle, scopeNames, type AgentBundle } from "./model";
 import { Callout } from "./parts";
 import { subgraphHue } from "./plan-model";
 import { ontologyQueries } from "./queries";
@@ -405,7 +400,6 @@ export function ReloadChecklist({
       choices.rereads,
       // Until the sets are read, no name: never "a deleted set".
       sets.length ? scopeNames(plan.rereadSets, sets) : [],
-      LOAD_LIMITS?.jobUsd,
     );
   return (
     <div className="on-stack on-reload">
@@ -474,9 +468,7 @@ export function ReloadChecklist({
           </label>
         ))}
       </fieldset>
-      <p className="on-muted">
-        {reloadCostText(choices.rows, selected, LOAD_LIMITS?.jobUsd)}
-      </p>
+      <p className="on-muted">{reloadCostText(choices.rows, selected)}</p>
       {reread && (
         <p className="on-muted" role="note">
           <Ticked text={reread} />

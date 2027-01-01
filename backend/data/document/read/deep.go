@@ -16,6 +16,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/data/document"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // A deep read (model.FoundryFileReadDeep) reads a scanned PDF, one whose
@@ -67,6 +68,16 @@ type PageReader interface {
 	ReadPage(ctx context.Context, image []byte, page, pages int) (text string, usdMicros int64, err error)
 }
 
+// PageModel is the model a workspace's pages are read with.
+type PageModel struct {
+	PageReader
+	// Payer is whose key its calls run on.
+	Payer model.AIPayer
+	// WorstPageMicros is the most one page's call is estimated to cost, in
+	// millionths of a dollar: more than none on Helix's key.
+	WorstPageMicros int64
+}
+
 // DeepLimits bound a deep read.
 type DeepLimits struct {
 	// MaxPages and MaxTextBytes are the standard read's
@@ -87,10 +98,13 @@ type DeepPDFs struct {
 	Store  Store
 	PDFium *PDFium
 	Limits DeepLimits
-	// Pages is the workspace's page reader, or why it has none (no model,
+	// Meter records what a read spends, and refuses one past the
+	// workspace's AI allowance.
+	Meter *allowance.Meter
+	// Pages is the workspace's page model, or why it has none (no model,
 	// or one whose wire takes no images): ErrNoDeepModel's wrapping, which
 	// fails the read for good saying why.
-	Pages func(ctx context.Context, workspaceID string) (PageReader, error)
+	Pages func(ctx context.Context, workspaceID string) (PageModel, error)
 }
 
 // ErrNoDeepModel is a workspace whose model can't deep-read: what it wraps
@@ -112,21 +126,22 @@ func (e *SpentError) Unwrap() error { return e.Err }
 // the deep mode, as PDFs.Read stores a standard read's:
 //  1. Download its original whole, at most the size its upload or sync declared.
 //  2. Draw its pages (Images).
-//  3. Read each page with the workspace's model, Limits.Concurrency at once.
+//  3. Read each page with the workspace's model, Limits.Concurrency at once,
+//     recording what each cost (Meter) whatever becomes of the read.
 //  4. Store the text.
 //
 // The outcome is model.FoundryPDFRead with what the calls cost, or
 // model.FoundryFileUnreadable: a file Images refuses; the workspace with no
 // model to read it (ErrNoDeepModel), or one that refused for good (a key it
-// rejects, a model it lacks); no text on any page; or text past
+// rejects, a model it lacks); its AI used up; no text on any page; or text past
 // Limits.MaxTextBytes. A model that may answer later (rate limited,
-// unavailable), storage or ctx is an error, a *SpentError once anything was
-// spent.
+// unavailable), running work that holds what is left of the workspace's AI,
+// storage or ctx is an error, a *SpentError once anything was spent.
 func (p *DeepPDFs) Read(ctx context.Context, doc *model.FoundryDocument) (model.FoundryFileReadOutcome, error) {
 	if doc.MediaType.ReadKind() != model.FoundryReadPDF {
 		return nil, fmt.Errorf("read: %s is not a PDF but %s", doc.ID, doc.MediaType)
 	}
-	pageReader, err := p.Pages(ctx, doc.WorkspaceID)
+	pageModel, err := p.Pages(ctx, doc.WorkspaceID)
 	if errors.Is(err, ErrNoDeepModel) {
 		return unreadable(model.FoundryFileReadUnsupported, "Helix's AI can't read it: %v; change Settings › AI models, then read it with AI again", err), nil
 	}
@@ -155,7 +170,26 @@ func (p *DeepPDFs) Read(ctx context.Context, doc *model.FoundryDocument) (model.
 	if bad != nil {
 		return *bad, nil
 	}
-	texts, spent, err := p.readPages(ctx, pageReader, images)
+	opened, err := p.Meter.Open(ctx, allowance.Run{
+		WorkspaceID: doc.WorkspaceID, SubjectID: doc.ID, Work: model.AIWorkDocumentRead, Payer: pageModel.Payer,
+		HoldMicros: int64(len(images)) * pageModel.WorstPageMicros,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read: the workspace's AI allowance: %w", err)
+	}
+	var spend *allowance.Spend
+	switch opened := opened.(type) {
+	case allowance.Held:
+		return nil, errors.New("read: " + allowance.HeldWords)
+	case allowance.UsedUp:
+		bad := unreadable(model.FoundryFileReadUnsupported, "%s", opened.Words(allowance.ReaderMember))
+		bad.Pages = len(images)
+		return bad, nil
+	case allowance.Admitted:
+		spend = opened.Spend
+	}
+	texts, spent, err := p.readPages(ctx, pageModel, images, spend)
+	spend.Close(ctx, spent)
 	var refused *llm.Error
 	switch {
 	case errors.As(err, &refused) && !refused.Retryable() && ctx.Err() == nil:
@@ -201,9 +235,9 @@ func (p *DeepPDFs) Read(ctx context.Context, doc *model.FoundryDocument) (model.
 }
 
 // readPages reads each page, Limits.Concurrency at once, in page order in
-// the result; spent is what every call that answered cost. The first error
-// stops the pages not yet started.
-func (p *DeepPDFs) readPages(ctx context.Context, r PageReader, images [][]byte) (texts []string, spent int64, err error) {
+// the result; spent is what every call that answered cost, which spend hears
+// of as each does. The first error stops the pages not yet started.
+func (p *DeepPDFs) readPages(ctx context.Context, r PageReader, images [][]byte, spend *allowance.Spend) (texts []string, spent int64, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	texts = make([]string, len(images))
@@ -229,6 +263,7 @@ func (p *DeepPDFs) readPages(ctx context.Context, r PageReader, images [][]byte)
 			mu.Lock()
 			defer mu.Unlock()
 			spent += usd
+			spend.Record(ctx, spent)
 			if err != nil && first == nil {
 				first = err
 				cancel()

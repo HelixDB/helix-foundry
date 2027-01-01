@@ -1445,7 +1445,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         <Section
           title="Documents"
           id="dc-documents"
-          description={`What its syncs write as documents, a set each, newest first at the source. A generation reads them as it reads any set, and extracting them ${SELF_HOSTED ? "runs on your AI model" : "draws on the month’s budget"}.`}
+          description={`What its syncs write as documents, a set each, newest first at the source. A generation reads them as it reads any set, and extracting them ${SELF_HOSTED ? "runs on your AI model" : "uses your plan’s AI"}.`}
         >
           <ul className="dt-sets" aria-label="Document sets">
             {own.map((s) => {

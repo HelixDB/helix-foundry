@@ -33,6 +33,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 const (
@@ -1122,6 +1123,7 @@ type harness struct {
 	host    *sessions
 	runner  *Runner
 	keys    *secretbox.Keyring
+	ledger  allowancetest.Ledger
 	// picks are what the turns' attempts bound, in order.
 	picks []llm.Pick
 }
@@ -1140,7 +1142,7 @@ func newHarness(t *testing.T, steps ...[]llm.Chunk) *harness {
 	catalog, err := ai.VendoredCatalog()
 	require.NoError(t, err)
 	cfg := config.Defaults().Foundry.Agent
-	h.runner = &Runner{DB: h.db, Sessions: h.host, AI: fixedAI{}, Catalog: catalog, Keys: keys, Cfg: cfg, WorkerID: "w1", Now: time.Now, Databases: databases{},
+	h.runner = &Runner{DB: h.db, Sessions: h.host, AI: fixedAI{}, Catalog: catalog, Meter: h.ledger.Meter(), Keys: keys, Cfg: cfg, WorkerID: "w1", Now: time.Now, Databases: databases{},
 		MaxWorkflows: model.FoundryWorkflowsMax,
 		Models: func(r ai.Resolved, c *ai.Catalog, pick llm.Pick) (llm.Binding, error) {
 			h.picks = append(h.picks, pick)
@@ -1588,7 +1590,7 @@ func TestPromptKeepsWhatAModelNeeds(t *testing.T) {
 func TestPromptOffersEveryRuntimeAnOwnerMayChoose(t *testing.T) {
 	// An owner who confirmed Codex asks for it: the Assistant must know it is a runtime.
 	assert.Contains(t, systemPrompt, "{runtime}: api, claude_code or codex (codex only once the owner confirmed it in Settings › AI models")
-	assert.Equal(t, "assistant-30", PromptVersion)
+	assert.Equal(t, "assistant-31", PromptVersion)
 }
 
 // The limits on questions differ by deployment (an install has none), so
@@ -1672,19 +1674,6 @@ func TestATargetIsNamedByItsWholeName(t *testing.T) {
 			assert.Equal(t, c.named, h.db.actions[0].TargetNamedByUser)
 		})
 	}
-}
-
-// A turn whose attempt died is resumed: the reservation the month paid for
-// the dead attempt isn't spend against the turn's cap.
-func TestAReclaimedTurnCallsTheModel(t *testing.T) {
-	h := newHarness(t, say("Here."))
-	turn := message("Go")
-	turn.Attempts = 2
-	turn.Spend.USDMicros, turn.LostMicros = turn.MaxUSDMicros, turn.MaxUSDMicros
-	a, err := h.runner.Run(context.Background(), turn)
-	require.NoError(t, err)
-	assert.Equal(t, StopAnswered, a.Stop)
-	assert.Len(t, h.model.requests, 1)
 }
 
 func TestToolCallsAreBoundedPerReplyAndAsksPerTurn(t *testing.T) {

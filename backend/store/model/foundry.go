@@ -80,8 +80,8 @@ func MergeFoundryDocumentNames(earlier, later []FoundryDocumentName) []FoundryDo
 
 // Left is what work no person started may still spend this month on the
 // set under a: the least of what the set's and the workspace's allowances
-// have left. Zero or less means the month is spent; other sets of the kind
-// spending after the read lower it further.
+// have left, math.MaxInt64 with no caps. Zero or less means the month is
+// spent; other sets of the kind spending after the read lower it further.
 func (s FoundryDocumentSetSpend) Left(a FoundrySetAllowance) int64 {
-	return min(a.SetMicros-s.USDMicros, a.WorkspaceMicros-s.WorkspaceUSDMicros)
+	return min(a.SetMicros.Left(s.USDMicros), a.WorkspaceMicros.Left(s.WorkspaceUSDMicros))
 }

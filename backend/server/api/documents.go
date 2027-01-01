@@ -268,7 +268,7 @@ func (s *Service) foundryFanOut(ctx context.Context, workspaceID string) foundry
 	caller := actor(ctx)
 	_, write := caller.Scope(workspaceID)
 	fan := foundrymodel.FoundryDocumentFanOut{
-		NewJobID: id.New, Budget: s.deps.Cfg.Foundry.Graph.MonthBudget(time.Now()),
+		NewJobID: id.New, Budget: s.graphBudget(),
 		CanWrite: write.Allows,
 	}
 	if userID := caller.UserID; userID != "" {

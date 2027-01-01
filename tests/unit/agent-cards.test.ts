@@ -1450,7 +1450,7 @@ describe("cardView", () => {
   });
 
   it("says what running it costs, and what to check", () => {
-    expect(of("a load").cost).toMatch(/at most \$\d+ for this load/);
+    expect(of("a load").cost).toMatch(/up to a load’s spending cap/);
     expect(of("a sync").cost).toBeUndefined();
     expect(of("a link").caution).toBeUndefined();
     expect(of("a link to another entity").caution).toBe(

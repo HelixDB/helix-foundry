@@ -54,6 +54,19 @@ const (
 	SourceWorkspace
 )
 
+// Payer is whose key pays for a call on s. Only Helix's counts toward a
+// workspace's AI allowance.
+func (s Source) Payer() model.AIPayer {
+	switch s {
+	case SourceWorkspace:
+		return model.AIPayerWorkspace
+	case SourceInstall, SourceFound:
+		return model.AIPayerInstall
+	default:
+		return model.AIPayerHelix
+	}
+}
+
 // Resolved is the provider, models and key a workspace's model calls use.
 type Resolved struct {
 	Source   Source

@@ -16,9 +16,9 @@ import (
 // or goes back to Helix's Claude.
 var ErrProRequired = errors.New("ai: bringing your own model key needs Foundry Pro")
 
-// PlanTTL is how long a workspace's sold plan is trusted once read, as long
-// as the site caches it: a workspace that leaves Pro stops running on its
-// own key within it.
+// PlanTTL is how long a workspace's plan is kept once read, as long as the
+// site caches it: a workspace that leaves Pro stops running on its own key
+// within it.
 const PlanTTL = time.Minute
 
 // PlanReader reads a workspace's Foundry plan; the host's ports.PlanReader
@@ -27,46 +27,76 @@ type PlanReader interface {
 	Status(ctx context.Context, workspaceID string) (foundryplan.Status, error)
 }
 
-// Plans says whether hosted workspaces are on a plan that lets them bring
-// their own provider: any plan sold, Pro or above. A sold plan is kept for
-// PlanTTL, so a settings page polling a probe and every model call's
-// resolution don't each call Autumn. Free and a failed read are not kept, so
-// an upgrade counts at once. It holds only the workspaces found on a sold
-// plan within the last PlanTTL.
+// Plans reads workspaces' plans and keeps each answer for PlanTTL, so a
+// settings page polling a probe, and every model call's resolution and
+// admission, don't each ask the host. A kept plan may only let something
+// through: a caller about to refuse reads it again, so an upgrade counts at
+// once, in every process. A failed read isn't kept.
+//
+// A nil Plans, like one of a nil reader, is a deployment that sells no plan.
 type Plans struct {
-	// reader is nil where the deployment sells no plan: no workspace is on one.
 	reader PlanReader
 	now    func() time.Time
 	mu     sync.Mutex
-	// soldAt is when each workspace was last read on a sold plan.
-	soldAt map[string]time.Time
+	// kept holds only the plans read within the last PlanTTL.
+	kept map[string]keptPlan
+}
+
+type keptPlan struct {
+	status foundryplan.Status
+	at     time.Time
 }
 
 // NewPlans reads plans through reader; a nil reader sells none.
 func NewPlans(reader PlanReader) *Plans {
-	return &Plans{reader: reader, now: time.Now, soldAt: map[string]time.Time{}}
+	return &Plans{reader: reader, now: time.Now, kept: map[string]keptPlan{}}
 }
 
-// Sold reports whether workspaceID is on a sold plan. A nil Plans, like a
-// nil reader, sells none.
-func (p *Plans) Sold(ctx context.Context, workspaceID string) (bool, error) {
-	if p == nil || p.reader == nil {
-		return false, nil
-	}
-	now := p.now()
-	p.mu.Lock()
-	at, ok := p.soldAt[workspaceID]
-	p.mu.Unlock()
-	if ok && now.Sub(at) < PlanTTL {
-		return true, nil
-	}
-	status, err := p.reader.Status(ctx, workspaceID)
-	if err != nil || !status.Plan.Sold() {
-		return false, err
+// Sells reports whether workspaces have plans to read.
+func (p *Plans) Sells() bool { return p != nil && p.reader != nil }
+
+// Kept is workspaceID's plan as it was read within the last PlanTTL; ok is
+// false when it wasn't.
+func (p *Plans) Kept(workspaceID string) (status foundryplan.Status, ok bool) {
+	if !p.Sells() {
+		return foundryplan.Status{}, false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	maps.DeleteFunc(p.soldAt, func(_ string, at time.Time) bool { return now.Sub(at) >= PlanTTL })
-	p.soldAt[workspaceID] = now
-	return true, nil
+	kept, ok := p.kept[workspaceID]
+	if !ok || p.now().Sub(kept.at) >= PlanTTL {
+		return foundryplan.Status{}, false
+	}
+	return kept.status, true
+}
+
+// Read is workspaceID's plan as the host says it now, where the deployment
+// Sells any.
+func (p *Plans) Read(ctx context.Context, workspaceID string) (foundryplan.Status, error) {
+	now := p.now()
+	status, err := p.reader.Status(ctx, workspaceID)
+	if err != nil {
+		return foundryplan.Status{}, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	maps.DeleteFunc(p.kept, func(_ string, kept keptPlan) bool { return now.Sub(kept.at) >= PlanTTL })
+	p.kept[workspaceID] = keptPlan{status: status, at: now}
+	return status, nil
+}
+
+// Sold reports whether workspaceID is on a sold plan, Pro or above, which
+// lets it bring its own model provider.
+func (p *Plans) Sold(ctx context.Context, workspaceID string) (bool, error) {
+	if !p.Sells() {
+		return false, nil
+	}
+	if status, ok := p.Kept(workspaceID); ok && status.Plan.Sold() {
+		return true, nil
+	}
+	status, err := p.Read(ctx, workspaceID)
+	if err != nil {
+		return false, err
+	}
+	return status.Plan.Sold(), nil
 }

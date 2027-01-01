@@ -103,6 +103,9 @@ func (r *runner) extract(ctx context.Context, job *model.FoundryGraphJob, def en
 	if err := r.update(ctx, job, model.FoundryGraphJobDocuments, a); err != nil {
 		return err
 	}
+	if a.withdraws, err = r.db.FoundryLoadWithdraws(ctx, job.OntologyID, job.LoadID); err != nil {
+		return retry("could not read the load; Helix will retry", err)
+	}
 	pending, err := r.db.ListPendingFoundryDocuments(ctx, job.LoadID)
 	if err != nil {
 		return retry("could not list the documents; Helix will retry", err)
@@ -326,7 +329,7 @@ func (r *runner) partition(ctx context.Context, job *model.FoundryGraphJob, pend
 	if err != nil {
 		return nil, nil, retry("could not read the document sets' spend; Helix will retry", err)
 	}
-	allowances := r.cfg.Foundry.SetAllowances()
+	allowances := r.cfg.FoundryAt(r.now()).SetAllowances()
 	limited := map[string]*allowanceSet{}
 	for _, id := range setIDs {
 		owned, isOwned := spend[id]
@@ -376,7 +379,9 @@ func (r *runner) partition(ctx context.Context, job *model.FoundryGraphJob, pend
 
 // budget is what an Extract of the attempt may spend, in dollars: what is
 // left of the job's cap, less what the attempt recorded, and of the
-// workspace's month, whichever is less. A job no person started (a refresh,
+// workspace's month, whichever is less. Once the workspace's AI allowance
+// decides (config.Billing.AllowanceDecides) the month has no cap, and
+// sendOnce asks the allowance. A job no person started (a refresh,
 // or an extract no one asked for) has the month less a job's cap
 // (model.FoundryGraphBudget.CapFor), which a person's work keeps. It is the
 // attempt's grant of the month (monthGrants) until the attempt's next budget
@@ -389,8 +394,8 @@ func (r *runner) partition(ctx context.Context, job *model.FoundryGraphJob, pend
 // run's end, where the engine sweeps what an earlier attempt committed.
 func (r *runner) budget(ctx context.Context, job *model.FoundryGraphJob, a *attempt) (maxUSD float64, spent *failure, err error) {
 	a.letGo()
-	g := r.cfg.Foundry.Graph
 	for {
+		g := r.cfg.FoundryAt(r.now()).Graph
 		month := g.MonthBudget(r.now())
 		monthSpent, err := r.db.SumFoundryGraphJobSpend(ctx, job.WorkspaceID, month.Since)
 		if err != nil {
@@ -401,13 +406,12 @@ func (r *runner) budget(ctx context.Context, job *model.FoundryGraphJob, a *atte
 		monthLeft := monthCap.Left(monthSpent)
 		switch {
 		case jobLeft <= 0:
-			return 0, &failure{Budget: true, Message: fmt.Sprintf("the load spent its $%.2f cap", g.MaxJobUSD)}, nil
+			return 0, &failure{Budget: true, Message: "the load reached its spending cap"}, nil
 		case monthLeft <= 0 && job.RequestedByUserID == nil:
-			return 0, &failure{Budget: true, Message: fmt.Sprintf(
-				"the workspace spent the $%.2f of this month's $%.2f that work no one started may use; the rest is kept for loads people start",
-				float64(monthCap)/1e6, g.MonthlyUSD)}, nil
+			return 0, &failure{Budget: true, Message: "the workspace has spent the part of this month's budget for loads " +
+				"that work no one started may use; the rest is kept for loads people start"}, nil
 		case monthLeft <= 0:
-			return 0, &failure{Budget: true, Message: fmt.Sprintf("the workspace spent this month's $%.2f of loads", g.MonthlyUSD)}, nil
+			return 0, &failure{Budget: true, Message: "the workspace has spent this month's budget for loads"}, nil
 		}
 		want := min(jobLeft, monthLeft)
 		release, released := r.grants.take(job.WorkspaceID, want, monthLeft)

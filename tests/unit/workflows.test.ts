@@ -853,16 +853,6 @@ describe("the mock's assessments", () => {
     expect((await call("GET", `${W}/${wf}`)).body.workflow.verdicts).toEqual([
       { verdict: "helpful", runs: "1" },
     ]);
-    const usage = (await call("GET", "/v1/workspaces/ws_acme/foundry/usage"))
-      .body.usage;
-    expect(
-      usage.tasks.find(
-        (t: any) => t.task === "FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS",
-      ),
-    ).toMatchObject({
-      spentUsdMicros: String(ASSESSMENT_USD_MICROS),
-      capUsdMicros: "20000000",
-    });
 
     // Asked for again by a manager, once it ended; spend adds up.
     expect(
@@ -896,6 +886,19 @@ describe("the mock's assessments", () => {
     expect(
       (await call("GET", `${W}/${wf}`)).body.workflow.verdicts,
     ).toBeUndefined();
+  });
+
+  it("wait while the workspace's AI is used up", async () => {
+    Object.assign(config, { aiUsedPermille: 1000 });
+    const { wf, run } = await finishRun();
+    const status = async () =>
+      (await call("GET", `${W}/${wf}/runs/${run.id}`)).body.run.assessment
+        .status;
+    later(60_000);
+    expect(await status()).toBe("queued");
+    Object.assign(config, { aiUsedPermille: 0 });
+    later(60_000);
+    expect(await status()).toBe("done");
   });
 
   it("fail, skip, or aren't there, as the knobs say", async () => {

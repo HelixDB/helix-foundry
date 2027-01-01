@@ -301,7 +301,7 @@ test("shows the fill of the documents behind the finding", async ({ page }) => {
   );
   await page.reload();
   await expect(none().getByRole("status")).toHaveText(
-    /^Filling the current load \(version \d+\) with this link: 1 of 2 documents, \$0\.01 of \$5\.00\.$/,
+    /^Filling the current load \(version \d+\) with this link: 1 of 2 documents\.$/,
   );
   await page.clock.runFor(2_500);
   await expect(none().getByRole("status")).toHaveText(

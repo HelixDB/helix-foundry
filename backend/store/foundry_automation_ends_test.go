@@ -87,7 +87,7 @@ func TestFoundryAutomationRunOutlivesPassingFailures(t *testing.T) {
 		require.NoError(t, f.db.RetryFoundryAutomationRun(ctx, run.ID, "w1", due(), "the store was busy"))
 		claim()
 		require.Equal(t, 2, run.Attempts, "a retry counts its attempt")
-		require.NoError(t, f.db.YieldFoundryAutomationRun(ctx, run.ID, "w1", due()))
+		require.NoError(t, f.db.YieldFoundryAutomationRun(ctx, run.ID, "w1", due(), ""))
 		claim()
 	}
 }
@@ -266,9 +266,7 @@ func failsByItself(t *testing.T, f automationFixture) {
 	a := agentFixture(f)
 	claimed := func() *model.FoundryAgentTurn {
 		t.Helper()
-		c := a.claim()
-		c.Automations.CapMicros = 10_000_000 // Each cancelled turn is charged what it reserved.
-		turn, err := f.db.ClaimFoundryAgentTurn(ctx, "w1", c)
+		turn, err := f.db.ClaimFoundryAgentTurn(ctx, "w1", a.claim())
 		require.NoError(t, err)
 		require.NotNil(t, turn)
 		return turn
@@ -288,6 +286,7 @@ func failsByItself(t *testing.T, f automationFixture) {
 		waits, err := f.asks(run, "waits")
 		require.NoError(t, err)
 		assert.Positive(t, claimed().ReservedMicros, "its worker calls the model")
+		runningSpend(t, f.db, run.WorkspaceID, waits.ID, model.AIWorkAgentStep, 30_000)
 		require.NoError(t, f.db.StartFoundryAutomationNode(ctx, run.ID, "w1", "acts", model.FoundryAutomationNodeExecuting))
 
 		require.NoError(t, f.db.FinishFoundryAutomationRun(ctx, run.ID, "w1", end))
@@ -295,6 +294,7 @@ func failsByItself(t *testing.T, f automationFixture) {
 		ended := f.turn(t, waits.ID)
 		assert.Equal(t, model.FoundryAgentTurnCancelled, ended.Status)
 		assert.Zero(t, ended.ReservedMicros)
+		assert.EqualValues(t, 30_000, ended.Spend.USDMicros, "what it reported")
 		steps := f.steps(t, run.ID)
 		assert.Equal(t, model.FoundryAutomationNodeSucceeded, steps["done"].Status)
 		for id, why := range map[string]string{"waits": "The run ended before this step did.", "acts": model.FoundryAutomationActionUnknown} {

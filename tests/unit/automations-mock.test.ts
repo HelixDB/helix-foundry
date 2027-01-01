@@ -482,6 +482,48 @@ describe("runs", () => {
     expect(cards.body.actions.map((x: any) => x.status)).toEqual(["prepared"]);
   });
 
+  it("waits at a Founder step while the workspace's AI is used up, and goes on by itself", async () => {
+    const a = await active(
+      chain(
+        manual,
+        node("look", "assistant", {
+          instruction: "Which ontologies are there?",
+          allow: [],
+        }),
+      ),
+    );
+    const { run } = (await runNow(a.id)).body;
+    Object.assign(config, { aiUsedPermille: 1000 });
+    const waits = await ran(a.id, run.id),
+      why = expect.stringMatching(/^This workspace has used its AI for this /);
+    expect(waits).toMatchObject({ status: "queued", error: why });
+    expect(waits.nodes.find((n: any) => n.nodeId === "look").status).toBe(
+      "running",
+    );
+    // Every member may know why it waits.
+    expect(await getRun(a.id, run.id, "usr_alan")).toMatchObject({
+      status: "queued",
+      error: why,
+    });
+    Object.assign(config, { aiUsedPermille: 0 });
+    const done = await ran(a.id, run.id);
+    expect([done.status, done.error]).toEqual(["succeeded", undefined]);
+  });
+
+  it("runs none by hand that would only wait, and one without a Founder step", async () => {
+    const asks = await active(
+        chain(
+          manual,
+          node("look", "assistant", { instruction: "Look.", allow: [] }),
+        ),
+      ),
+      tells = await active(chain(manual, tell));
+    Object.assign(config, { aiUsedPermille: 1000 });
+    const refused = (await runNow(asks.id)).body;
+    expect(refused.details[0].reason).toBe("FOUNDRY_AI_ALLOWANCE_USED");
+    expect((await runNow(tells.id)).body.run.status).toBe("queued");
+  });
+
   it("stops at a failed step, holds the next run back, and pauses at the third", async () => {
     Object.assign(config, { agentOutcome: "fail" });
     const a = await active(

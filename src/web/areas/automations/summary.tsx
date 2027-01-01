@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, Trash2, Zap } from "lucide-react";
+import { SHOWS_COST } from "../../../shared/deployment";
 import type {
   AutomationNodeConfig,
   FoundryAutomation,
@@ -288,11 +289,15 @@ export function RunHead({
             value: run.createdAt ? formatDate(run.createdAt) : "—",
           },
           { label: "Took", value: took(run) },
-          {
-            label: "Cost",
-            value: usdText(run.usdMicros),
-            hint: "What its Founder steps spent.",
-          },
+          ...(SHOWS_COST
+            ? [
+                {
+                  label: "Cost",
+                  value: usdText(run.usdMicros),
+                  hint: "What its Founder steps spent.",
+                },
+              ]
+            : []),
         ]}
       />
     </>

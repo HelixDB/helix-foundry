@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
@@ -159,6 +160,9 @@ func (s *Service) ProposeOntologyPlan(ctx context.Context, req *foundryv1.Propos
 	if err := s.requireAI(ctx, ws); err != nil {
 		return nil, err
 	}
+	if err := s.requireAllowance(ctx, ws); err != nil {
+		return nil, err
+	}
 	if utf8.RuneCountInString(req.GetGoal()) > maxOntologyGoalChars {
 		return nil, status.Errorf(codes.InvalidArgument, "goal is longer than %d characters", maxOntologyGoalChars)
 	}
@@ -222,6 +226,9 @@ func (s *Service) ProposeOntologySubgraphs(ctx context.Context, req *foundryv1.P
 		return nil, err
 	}
 	if err := s.requireAI(ctx, ws); err != nil {
+		return nil, err
+	}
+	if err := s.requireAllowance(ctx, ws); err != nil {
 		return nil, err
 	}
 	v, err := s.loadOntologyVersion(ctx, o.ID, req.GetVersionId())
@@ -430,8 +437,9 @@ func (s *Service) UpdateOntologyPlan(ctx context.Context, req *foundryv1.UpdateO
 //     exports APPLY queues a partition revision of the head adding what the
 //     step wanted, and the entry's uses with it; failed queues the entry
 //     again; capped continues the stopped step's draft; ceiling needs
-//     max_usd_micros above what the run spent; the rest build the next
-//     step again. Continue is the resume: it clears a pause asked for. A
+//     max_usd_micros above what the run spent, or, once the AI the
+//     workspace's plan includes decides, goes up by half without one; the
+//     rest build the next step again. Continue is the resume: it clears a pause asked for. A
 //     move that leads to another hold (a review past the ceiling, say)
 //     writes that hold with what the continue settled; the same hold again,
 //     or a step that still can't be built, is FAILED_PRECONDITION and
@@ -441,8 +449,9 @@ func (s *Service) UpdateOntologyPlan(ctx context.Context, req *foundryv1.UpdateO
 //   - cancel (proposed, running or holding): the plan ends cancelled, and
 //     its live step is cancelled after.
 //
-// Confirm and continue need foundry.ontology.split_subgraphs; pause and
-// cancel don't, so a plan made while it was on can always be ended.
+// Confirm and continue need foundry.ontology.split_subgraphs, and the AI the
+// workspace's plan includes not used up (FOUNDRY_AI_ALLOWANCE_USED); pause
+// and cancel don't, so a plan made while it was on can always be ended.
 func (s *Service) RunOntologyPlan(ctx context.Context, req *foundryv1.RunOntologyPlanRequest) (*foundryv1.OntologyPlanResponse, error) {
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
@@ -470,6 +479,11 @@ func (s *Service) RunOntologyPlan(ctx context.Context, req *foundryv1.RunOntolog
 	}
 	if int(req.GetRevision()) != plan.Revision {
 		return nil, foundryPrecondition(ws, reasonPlanStale, planStaleMessage)
+	}
+	if drives {
+		if err := s.requireAllowance(ctx, ws); err != nil {
+			return nil, err
+		}
 	}
 	switch action := req.GetAction().(type) {
 	case *foundryv1.RunOntologyPlanRequest_Confirm:
@@ -631,8 +645,8 @@ func (s *Service) continuePlan(ctx context.Context, o *foundrymodel.FoundryOntol
 	working := *plan
 	working.DriverUserID, working.PauseRequested = &userID, false
 	if cont.MaxUsdMicros != nil {
-		if spent := run.Spent(); cont.GetMaxUsdMicros() <= spent {
-			return status.Errorf(codes.InvalidArgument, "max_usd_micros must exceed what the plan has spent (%d micro-USD)", spent)
+		if cont.GetMaxUsdMicros() <= run.Spent() {
+			return status.Error(codes.InvalidArgument, "max_usd_micros must exceed what the plan has spent")
 		}
 		ceiling := cont.GetMaxUsdMicros()
 		update.MaxUSDMicros, working.MaxUSDMicros = &ceiling, &ceiling
@@ -663,7 +677,16 @@ func (s *Service) continuePlan(ctx context.Context, o *foundrymodel.FoundryOntol
 		}
 	case foundrymodel.HoldCeiling:
 		if cont.MaxUsdMicros == nil {
-			return status.Error(codes.InvalidArgument, "raise max_usd_micros above what the plan has spent to continue")
+			if !s.deps.Cfg.Billing.AllowanceDecides(time.Now()) {
+				return status.Error(codes.InvalidArgument, "raise max_usd_micros above what the plan has spent to continue")
+			}
+			// Nobody is told what it spent (costless): half as much again.
+			ceiling := run.Spent()
+			if plan.MaxUSDMicros != nil {
+				ceiling = max(ceiling, *plan.MaxUSDMicros)
+			}
+			ceiling += ceiling/2 + 1
+			update.MaxUSDMicros, working.MaxUSDMicros = &ceiling, &ceiling
 		}
 	case foundrymodel.HoldFailed:
 		if gen, err = s.retryStep(ctx, &working, run, hold.Entry, last); err != nil {
@@ -903,8 +926,8 @@ func (s *Service) displayName(ctx context.Context, userID string) string {
 // on the workspace's extraction model, recorded in the research ledger as
 // plan_advice under its own caps (foundry.ontology.plan_advice), which
 // never count against research and goals. After the caller and the goal
-// are checked, any failure (no model, a cap, the budget, the model's
-// answer) suggests one draft with no reason: advice never stands in the
+// are checked, any failure (no model, a cap, the budget, the workspace's AI
+// used up, the model's answer) suggests one draft with no reason: advice never stands in the
 // way of a draft.
 func (s *Service) AdviseOntologyPlan(ctx context.Context, req *foundryv1.AdviseOntologyPlanRequest) (*foundryv1.AdviseOntologyPlanResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, researchDeadline)
@@ -940,11 +963,12 @@ func (s *Service) AdviseOntologyPlan(ctx context.Context, req *foundryv1.AdviseO
 	}
 	call := calls.Advice(m.binding, goal, inventory)
 	row := &foundrymodel.FoundryCompanyResearch{ID: id.New(), WorkspaceID: ws, UserID: userID, Kind: foundrymodel.FoundryCompanyResearchPlanAdvice}
-	if err := s.startResearch(ctx, row, call.Worst(), s.deps.Cfg.Foundry.Ontology.PlanAdvice); err != nil {
+	spend, err := s.startResearch(ctx, row, m, call.Worst(), s.deps.Cfg.FoundryAt(time.Now()).Ontology.PlanAdvice)
+	if err != nil {
 		return oneDraft, nil
 	}
 	advice, cost, failure := call.Run(ctx)
-	_ = s.finishResearch(ctx, row, nil, cost, failure)
+	_ = s.finishResearch(ctx, row, spend, nil, cost, failure)
 	if failure != "" {
 		logger.Info("plan advice failed", "failure", failure)
 		return oneDraft, nil

@@ -14,6 +14,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // The run sweep: each tick ends the plans left waiting past their expiry,
@@ -31,6 +32,7 @@ import (
 type planStore interface {
 	draftplan.RunStore
 	ListRunningPlans(ctx context.Context, limit int) ([]*model.OntologyPlan, error)
+	ListAllowanceHeldPlans(ctx context.Context, afterID string, limit int) ([]*model.OntologyPlan, error)
 	ExpireOntologyPlans(ctx context.Context, now time.Time) (int, error)
 	AdvanceOntologyPlan(ctx context.Context, args model.AdvanceArgs) (*model.OntologyPlan, error)
 	draftplan.RateStore
@@ -77,10 +79,36 @@ func (t *Task) advancePlans(ctx context.Context) {
 	}
 }
 
-// advancePlan reads plan's run and makes its next move (draftplan.Decide,
-// which checks the driver and builds the step): a hold, which waits for a
-// person (expiring after model.HoldingPlanTTL); the next step queued, as
-// its driver; or done, which frees the ontology and, with load_when_done,
+// resumePlans moves along the plans that hold for their workspace's AI
+// (model.HoldAllowance) wherever a step may run again: the allowance started
+// over, the plan went up, or the workspace brought its own key. It looks at
+// them once each allowanceRetry.
+func (t *Task) resumePlans(ctx context.Context) {
+	if t.now().Before(t.heldPlansAt) {
+		return
+	}
+	t.heldPlansAt = t.now().Add(allowanceRetry)
+	for after := ""; ctx.Err() == nil; {
+		plans, err := t.plans.ListAllowanceHeldPlans(ctx, after, planBatch)
+		if err != nil {
+			log.From(ctx).Error("list subgraph plans that wait for their workspace's AI failed", "err", err)
+			return
+		}
+		for _, plan := range plans {
+			t.advancePlan(ctx, plan)
+			after = plan.ID
+		}
+		if len(plans) < planBatch {
+			return
+		}
+	}
+}
+
+// advancePlan reads plan's run, running or holding for its workspace's AI,
+// and makes its next move (draftplan.Decide, which checks the driver and
+// builds the step): a hold, which waits for a person (expiring after
+// model.HoldingPlanTTL); the next step queued, as its driver, or, while the
+// workspace's AI is used up, a hold that resumePlans ends; or done, which frees the ontology and, with load_when_done,
 // makes the head current and loads it (planLoad). A move refused because
 // the plan moved on meanwhile (a person paused, continued or cancelled it,
 // or another worker moved it first) or its ontology went is no error: the
@@ -100,7 +128,22 @@ func (t *Task) advancePlan(ctx context.Context, plan *model.OntologyPlan) {
 	if d.Wait {
 		return
 	}
-	args := model.AdvanceArgs{PlanID: plan.ID, From: []model.PlanState{model.PlanRunning}, Revision: plan.Revision, Update: d.Update, Gen: d.Gen,
+	if d.Gen != nil {
+		stands, err := t.allowance(ctx, plan.WorkspaceID)
+		if err != nil {
+			logger.Warn("read whether a subgraph plan's workspace has AI left failed; the next sweep tries again", "err", err)
+			return
+		}
+		if stands != nil && stands.UsedUp != nil {
+			if plan.State == model.PlanHolding {
+				return
+			}
+			hold := model.PlanHold{Reason: model.HoldAllowance, Entry: d.Gen.Input.Plan.Entry,
+				Detail: model.HoldDetail(stands.UsedUp.Words(allowance.ReaderMember))}
+			d = draftplan.Decision{Update: model.PlanUpdate{State: model.PlanHolding, Hold: &hold}}
+		}
+	}
+	args := model.AdvanceArgs{PlanID: plan.ID, From: []model.PlanState{plan.State}, Revision: plan.Revision, Update: d.Update, Gen: d.Gen,
 		PerHour: t.cfg.PerHour}
 	if d.Done {
 		args.Update = model.PlanUpdate{State: model.PlanDone}

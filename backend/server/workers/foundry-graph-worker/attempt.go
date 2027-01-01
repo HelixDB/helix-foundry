@@ -71,12 +71,18 @@ type attempt struct {
 	fills  map[string]*model.FoundryLoadResend
 	filled map[string]engine.FilledEvent
 	fillID string
+	// fillAwaits means the workspace's AI allowance stopped the fill, whose
+	// documents wait for more of it (FoundryGraphJobOutcome.AwaitsAllowance).
+	fillAwaits bool
 	// moveSent means the attempt sent its load's move in place (move), so
 	// its failure counts against the move (FoundryGraphJobOutcome.MoveSent).
 	moveSent bool
 	// aliases are the load's aliases each staged document writes, by its id
 	// (documentAliases): an Extract sends those of its documents.
 	aliases map[string][]*model.FoundryReviewDecision
+	// withdraws means the load takes withdrawn People enrichment out of the
+	// graph, so the workspace's AI being used up never cuts it short.
+	withdraws bool
 	// replayed are the staged documents that went with their saved model
 	// work (stage): only such a send can settle a name in place, so only its
 	// word on a resolve is the decision's (recordDocument).

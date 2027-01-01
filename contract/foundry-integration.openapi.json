@@ -1259,7 +1259,6 @@
           "status",
           "done",
           "attempts",
-          "usd_micros",
           "created_at"
         ],
         "properties": {
@@ -1288,7 +1287,7 @@
           },
           "error": {
             "type": "string",
-            "description": "Why it failed, or, while it is queued, why it waits: why its last attempt stopped (attempts can still be 0: an attempt stopped before the agent began is given back), or, starting waiting:, the workspace's limit that holds it back (questions running at once, or a month's budget). For a budget stop, it names the cap that ended it (result.limit) and its value. Absent while an attempt claimed from the queue runs."
+            "description": "Why it failed, or, while it is queued, why it waits: why its last attempt stopped (attempts can still be 0: an attempt stopped before the agent began is given back), or, starting waiting:, the workspace's limit that holds it back, such as how many questions run at once. For a budget stop, it names the cap that ended it (result.limit), with its value for steps and time. Absent while an attempt claimed from the queue runs."
           },
           "content_trust": {
             "type": "string"
@@ -1315,17 +1314,17 @@
           "usd_micros": {
             "type": "integer",
             "format": "int64",
-            "description": "What its attempts were charged so far, in millionths of a US dollar, against the month's question budget where the workspace has one. On a priced model an attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd. 0 when nothing was charged, as on a model counted at no cost."
+            "description": "What its attempts were charged so far, in millionths of a US dollar, against the month's question budget where the workspace has one. On a priced model an attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged what it had spent, so this can exceed result.usage.usd. 0 when nothing was charged, as on a model counted at no cost. Absent on hosted Foundry, whose plans include the AI."
           },
           "earlier_attempts_usd_micros": {
             "type": "integer",
             "format": "int64",
-            "description": "What attempts before the one that gave result were charged, in millionths of a US dollar: usd_micros less result.usage.usd. On a priced model an attempt that began and stopped before a result was charged the question's cap. Left out when none was charged, and when it has no result."
+            "description": "What attempts before the one that gave result were charged, in millionths of a US dollar: usd_micros less result.usage.usd. On a priced model an attempt that began and stopped before a result was charged what it had spent. Left out when none was charged, and when it has no result."
           },
           "result": {
             "type": "object",
             "additionalProperties": true,
-            "description": "The ontology agent AskResult (contract/ontology_agent/ask_result.json), with queries[].output omitted, as on MCP. Includes answer, citations, queries and usage when available. A question that ran out of its caps has status failed and a result whose status is budget_exhausted, with limit naming the cap that ended it: spend, steps, wall_time or context (the model's context window); limit is absent for a question that ended before it was recorded. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with include_outputs=true for the rows its visuals showed (visual_outputs). POSTing a query (queries[].query) to reads with the question's load_id is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed since, so it can differ from what the answer read. For a cited row's values, POST to reads. A citation of a table row names the row, not its values, and its evidence_id is the step that showed the row: queries lists only typed queries, so it may not have that id. Read the entity the row is about on the question's load_id (the answer's entity citations usually name it): {\"evidence\": {\"entity\": {\"type\", \"id\"}, \"prop\"}} lists the rows that set that property, to match by source, mapping and row_key, and a query of that entity gives the property's value. Both show the load as it is now. A caller on source grants reads only the rows it holds, and only of the current load."
+            "description": "The ontology agent AskResult (contract/ontology_agent/ask_result.json), with queries[].output omitted, as on MCP. Includes answer, citations and queries when available, and on an install its usage. A question that ran out of its caps has status failed and a result whose status is budget_exhausted, with limit naming the cap that ended it: spend, steps, wall_time or context (the model's context window); limit is absent for a question that ended before it was recorded. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with include_outputs=true for the rows its visuals showed (visual_outputs). POSTing a query (queries[].query) to reads with the question's load_id is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed since, so it can differ from what the answer read. For a cited row's values, POST to reads. A citation of a table row names the row, not its values, and its evidence_id is the step that showed the row: queries lists only typed queries, so it may not have that id. Read the entity the row is about on the question's load_id (the answer's entity citations usually name it): {\"evidence\": {\"entity\": {\"type\", \"id\"}, \"prop\"}} lists the rows that set that property, to match by source, mapping and row_key, and a query of that entity gives the property's value. Both show the load as it is now. A caller on source grants reads only the rows it holds, and only of the current load."
           },
           "visual_outputs": {
             "type": "object",
@@ -1500,8 +1499,7 @@
           "version",
           "status",
           "current",
-          "created_at",
-          "usd_micros"
+          "created_at"
         ],
         "properties": {
           "id": {
@@ -1533,7 +1531,7 @@
           "usd_micros": {
             "type": "integer",
             "format": "int64",
-            "description": "What its jobs spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."
+            "description": "What its jobs spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost. Absent on hosted Foundry, whose plans include the AI."
           }
         },
         "additionalProperties": true
@@ -1730,7 +1728,6 @@
           "id",
           "kind",
           "status",
-          "usd_micros",
           "created_at"
         ],
         "properties": {
@@ -1754,7 +1751,7 @@
           "usd_micros": {
             "type": "integer",
             "format": "int64",
-            "description": "What it spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."
+            "description": "What it spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost. Absent on hosted Foundry, whose plans include the AI."
           },
           "created_at": {
             "type": "string"
@@ -1939,7 +1936,7 @@
           "budget": {
             "type": "object",
             "additionalProperties": true,
-            "description": "What limits the credential's questions: questions an hour, running at once, the steps and seconds one question may take, and the month's budget in millionths of a US dollar. A limit the workspace doesn't have is absent: hourly_limit with no hourly limit, and the money fields with unmetered: true, which says no monthly budget applies."
+            "description": "What limits the credential's questions: questions an hour, running at once, the steps and seconds one question may take and, on an install, the month's budget in millionths of a US dollar. A limit the workspace doesn't have is absent: hourly_limit with no hourly limit, and the money fields with unmetered: true, which says no monthly budget applies. Hosted Foundry, whose plans include the AI, says neither money nor unmetered."
           }
         },
         "additionalProperties": true

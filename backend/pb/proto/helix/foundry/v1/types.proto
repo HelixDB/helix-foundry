@@ -1832,9 +1832,10 @@ message OntologyPlan {
   optional int64 max_usd_micros = 10;
   bool load_when_done = 11;
   // Why it holds, set exactly while state is holding: review, failed,
-  // capped, exports_wanted, ceiling, driver_gone, refused, too_large or
-  // paused; the entry it is about, and what to say (a failed step's error,
-  // a refusal's words), which may be empty.
+  // capped, exports_wanted, ceiling, driver_gone, refused, too_large, paused
+  // or allowance (the AI its plan includes is used up: it goes on by itself
+  // once there is more); the entry it is about, and what to say (a failed
+  // step's error, a refusal's words), which may be empty.
   string hold_reason = 12;
   int32 hold_entry = 13;
   string hold_detail = 14;
@@ -3241,10 +3242,10 @@ message FoundryQuestion {
   // holds it back, "waiting: ...". Unset while an attempt claimed from the
   // queue runs.
   string error = 9;
-  // What its attempts were charged, in millionths of a US dollar: on a priced
-  // model an attempt that began and stopped before its result is charged the
-  // question's cap, since what it spent is unknown, so this can be more than
-  // its result's usage. A model priced free is charged nothing.
+  // What its attempts were charged, in millionths of a US dollar: each what it
+  // spent, one that stopped before its result included, as it last said, so
+  // this can be more than its result's usage. A model priced free is charged
+  // nothing.
   int64 usd_micros = 10;
   // The seq of its newest event; 0 before any.
   int32 last_seq = 11;
@@ -3412,6 +3413,62 @@ message FoundryUsageDay {
   FoundryUsageTask task = 2;
   // In millionths of a US dollar, a running job's spend so far included.
   int64 spent_usd_micros = 3;
+}
+
+// FoundryAIAllowance is how much of the AI a workspace's plan includes is
+// used, as a share of it: an amount is never said. What running work still
+// holds isn't counted until it is spent.
+message FoundryAIAllowance {
+  // 0 to 1000, and 1000 only once it is used up.
+  int32 used_permille = 1;
+  // When it starts over; unset when nothing says it will, as in a trial.
+  google.protobuf.Timestamp resets_at = 2;
+  FoundryAIPeriod period = 3;
+  // New work on Helix's key is refused (FOUNDRY_AI_ALLOWANCE_USED).
+  bool used_up = 4;
+  // What used it, largest first, adding up to used_permille: a kind of work
+  // that spent anything, were it under a thousandth. None when nothing was
+  // spent.
+  repeated FoundryAIShare shares = 5;
+  // New work runs on a key of the workspace's own, which isn't counted or
+  // refused.
+  bool own_key = 6;
+}
+
+// FoundryAIPeriod is what an allowance lasts.
+enum FoundryAIPeriod {
+  // Never sent.
+  FOUNDRY_AI_PERIOD_UNSPECIFIED = 0;
+  // The workspace's trial, once for all of it.
+  FOUNDRY_AI_PERIOD_TRIAL = 1;
+  // The billing period of the plan it pays for.
+  FOUNDRY_AI_PERIOD_BILLING = 2;
+  // A calendar month, UTC.
+  FOUNDRY_AI_PERIOD_MONTH = 3;
+}
+
+// FoundryAIShare is the part of the allowance one kind of work used.
+message FoundryAIShare {
+  FoundryAIWork work = 1;
+  // Of the whole allowance, as FoundryAIAllowance.used_permille is.
+  int32 used_permille = 2;
+}
+
+// FoundryAIWork is a kind of AI work as a person knows it.
+enum FoundryAIWork {
+  FOUNDRY_AI_WORK_UNSPECIFIED = 0;
+  // Questions people, their own agents and Founder ask.
+  FOUNDRY_AI_WORK_QUESTIONS = 1;
+  // Founder's replies, chat titles and suggestions, and company research.
+  FOUNDRY_AI_WORK_FOUNDER = 2;
+  // The steps of Foundry agents, and the questions they ask.
+  FOUNDRY_AI_WORK_AGENTS = 3;
+  // Documents read into ontologies, and scanned PDFs.
+  FOUNDRY_AI_WORK_LOADS = 4;
+  // Ontology drafts, subgraph plans, and their titles and advice.
+  FOUNDRY_AI_WORK_DRAFTS = 5;
+  // Use case runs' assessments, and review suggestions.
+  FOUNDRY_AI_WORK_CHECKS = 6;
 }
 
 // FoundryLimits are the fixed limits this deployment holds every workspace
@@ -5751,11 +5808,12 @@ message FoundryAutomationRun {
   // queued, running, succeeded, failed, cancelled or skipped (never
   // started: error says why).
   string status = 3;
-  // Why it failed, was cancelled or skipped, or why its last attempt failed
-  // while it is queued to try again (unset while an attempt claimed from the
-  // queue runs, and while it then waits on a step). Only its automation's
-  // owner, and owners and admins, see it; another member, how far it went
-  // and what it cost.
+  // Why it failed, was cancelled or skipped, or, while it is queued, why its
+  // last attempt failed or why the step it is at can't run yet (the
+  // workspace's AI is used up, or its model is away), unset while an attempt
+  // claimed from the queue runs. Only its automation's owner, and owners and
+  // admins, see it; another member, how far it went and what it cost, and
+  // that it waits for the workspace's AI.
   string error = 4;
   // What fired it: {"kind": the trigger's kind or "manual", "at", and the
   // ids of the work it found (sync_id, load_id, generation_id,

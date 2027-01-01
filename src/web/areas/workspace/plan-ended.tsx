@@ -4,7 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { CreditCard } from "lucide-react";
 import { SELF_HOSTED } from "../../../shared/deployment";
-import { onPlanEnded } from "../../api";
+import { FOUNDRY_PLAN_ENDED } from "../../../shared/wfe";
+import { onRefused } from "../../api";
 import { Button, ButtonLink, Dialog, EmptyState, Page, cx } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
@@ -125,7 +126,7 @@ export function PlanRefused() {
   const [refusal, setRefusal] = useState<string | null>(null);
   useEffect(
     () =>
-      onPlanEnded((message) => {
+      onRefused(FOUNDRY_PLAN_ENDED, (message) => {
         setRefusal(message);
         void qc.invalidateQueries({ queryKey: planKey(ws.id) });
       }),

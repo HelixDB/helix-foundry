@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "AskEvent",
-  "description": "One event of a question, as it happens: `started` first, `finished` last.",
+  "description": "One event of a question, as it happens: `started` first, `finished` last. A `spent` follows\nevery model call, before anything the call asked for runs, so what a question that is\ncancelled, or whose result never arrives, has cost is the last one's.",
   "oneOf": [
     {
       "description": "The question started, with this model.",
@@ -109,6 +109,24 @@
       ]
     },
     {
+      "description": "What the question has spent so far, all its model calls together: sent after each call\nthat was answered, or that failed or ran out of time once it could be billed. The last\none's `usage` is the result's; a question that ended before such a call sends none.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "spent"
+        },
+        "usage": {
+          "description": "The question's spend so far.",
+          "$ref": "#/$defs/Usage"
+        }
+      },
+      "required": [
+        "event",
+        "usage"
+      ]
+    },
+    {
       "description": "The question ended; the result follows.",
       "type": "object",
       "properties": {
@@ -160,6 +178,49 @@
           "type": "string",
           "const": "openai_compatible"
         }
+      ]
+    },
+    "Usage": {
+      "description": "What a turn spent.",
+      "type": "object",
+      "properties": {
+        "cache_read": {
+          "description": "Input tokens read from the cache.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cache_write": {
+          "description": "Input tokens written to the cache.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "input": {
+          "description": "Uncached input tokens.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output": {
+          "description": "Output tokens.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "usd": {
+          "description": "The cost, in US dollars.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "cache_read",
+        "cache_write",
+        "output",
+        "usd"
       ]
     }
   }
