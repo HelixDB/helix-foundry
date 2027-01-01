@@ -309,35 +309,53 @@ func paypalTransactionTable() Table {
 	}, paypalTransactionExtraColumns()...)}
 }
 
+// paypalMoved is a window whose transactions changed between two of its
+// pages, as when one is posted late: read again from its first, it is whole.
+type paypalMoved struct{ error }
+
+func (e *paypalMoved) Unwrap() error { return e.error }
+
+// paypalReads is how many times a window whose transactions move is read.
+const paypalReads = 4
+
 func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, auth *paypalAuth, w RowWriter) error {
 	// Inclusive windows overlap at their exact boundary. Only identical rows
 	// from successive windows may be collapsed.
 	var previous map[[2]string]string
-	width := 31 * 24 * time.Hour
+	width, read := 31*24*time.Hour, 1
 	for start.Before(end) {
 		stop := start.Add(width)
 		if end.Before(stop) {
 			stop = end
 		}
 		seen := make(map[[2]string]string)
-		var stopped error // The writer's own, such as Foundry's row limit: never PayPal's.
+		var rows []map[string]any // Written once the window is whole.
 		write := func(row map[string]any) error {
-			stopped = w.Write(row)
-			return stopped
+			rows = append(rows, row)
+			return nil
 		}
 		if err := k.transactionWindow(ctx, PayPalSettings{StartDate: start.Format(time.RFC3339), EndDate: stop.Format(time.RFC3339)}, auth, write, previous, seen); err != nil {
-			if stopped != nil {
-				return stopped
-			}
-			// Too many rows shows on the first page, before anything is written:
-			// read half the window instead.
-			var limit *TableLimitError
-			if !errors.As(err, &limit) || len(seen) > 0 || stop.Sub(start) < 2*time.Minute {
+			var (
+				limit *TableLimitError
+				moved *paypalMoved
+			)
+			switch {
+			case errors.As(err, &moved) && read < paypalReads:
+				read++
+			case errors.As(err, &limit) && stop.Sub(start) >= 2*time.Minute:
+				// Too many rows: read half the window instead.
+				width = (stop.Sub(start) / 2).Truncate(time.Second)
+			default:
 				return paypalFailure(ctx, paypalTransactions, err)
 			}
-			width = (stop.Sub(start) / 2).Truncate(time.Second)
 			continue
 		}
+		for _, row := range rows {
+			if err := w.Write(row); err != nil {
+				return err
+			}
+		}
+		read = 1
 		previous, start, width = seen, stop, 31*24*time.Hour
 	}
 	return nil
@@ -354,7 +372,7 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, au
 			total = *page.TotalItems
 		}
 		if *page.TotalItems != total {
-			return fmt.Errorf("PayPal transactions page %d changed the reported result size", n)
+			return &paypalMoved{fmt.Errorf("PayPal transactions page %d changed the reported result size", n)}
 		}
 		onPage := make(map[[2]string]bool)
 		for i, detail := range page.Transactions {
@@ -387,7 +405,10 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, au
 			// PayPal can list one entry twice; only an identical one is collapsed.
 			if first, ok := seen[key]; ok {
 				// From an earlier page it may be a shifted row hiding a missing one.
-				if first != string(encoded) || !onPage[key] {
+				if !onPage[key] {
+					return &paypalMoved{fmt.Errorf("PayPal transactions page %d repeated a transaction key", n)}
+				}
+				if first != string(encoded) {
 					return fmt.Errorf("PayPal transactions page %d repeated a transaction key", n)
 				}
 				continue

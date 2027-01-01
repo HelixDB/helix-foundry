@@ -39,6 +39,22 @@ func shopifyCursorAt(start time.Time) time.Time {
 	return start.Add(-shopifyOverlap).UTC().Truncate(time.Second)
 }
 
+// cursorFrom is the cursor time of a sync's attempt that starts reading at
+// now: no newer than the app's oldest bulk read still underway, which the
+// attempt may take up (bulk) and which holds nothing changed since it began.
+func (c *shopifyClient) cursorFrom(ctx context.Context, now time.Time) (time.Time, error) {
+	reads, err := c.underway(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	for _, r := range reads {
+		if r.CreatedAt.Before(now) {
+			now = r.CreatedAt
+		}
+	}
+	return shopifyCursorAt(now), nil
+}
+
 // Capture follows the tables of the reads with a change filter (orders
 // and their adjustments, customers, products, payouts and balance
 // transactions); the store, inventory, locations, discounts and disputes,
@@ -76,7 +92,10 @@ func (k *shopifyKind) Start(ctx context.Context, src Source, tables []Table) (St
 		return Start{}, err
 	}
 	cursor := shopifyCursor{Shop: shopifyString(shop["id"]), AllOrders: c.granted("read_all_orders")}
-	since := shopifyCursorAt(time.Now())
+	since, err := c.cursorFrom(ctx, time.Now())
+	if err != nil {
+		return Start{}, err
+	}
 	cursor.Tables = c.s.spaced(since)
 	for _, t := range tables {
 		cursor.Tables[t.Name] = since
@@ -118,7 +137,6 @@ func (s ShopifySettings) spaced(at time.Time) map[string]time.Time {
 // order's or product's updated_at leave or change at the daily reconcile.
 func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
 	now := time.Now()
-	next := shopifyCursorAt(now)
 	c, err := k.client(src)
 	if err != nil {
 		return nil, err
@@ -136,6 +154,10 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 		if now.Sub(at) > shopifyEventsKept {
 			return nil, fmt.Errorf("shopify change cursor at %s is older than Shopify keeps events: %w", at, ErrCursorExpired)
 		}
+	}
+	next, err := c.cursorFrom(ctx, now)
+	if err != nil {
+		return nil, err
 	}
 	all := c.granted("read_all_orders")
 	out := shopifyCursor{Shop: id, Tables: c.s.spaced(next), AllOrders: all}

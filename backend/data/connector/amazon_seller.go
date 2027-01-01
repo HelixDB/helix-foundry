@@ -5,12 +5,15 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/data/snapshot"
 )
 
 // The amazon_seller kind reads an Amazon seller account through the Selling
@@ -52,8 +55,9 @@ import (
 // a row that left the window as one.
 //
 // Amazon cancels a report it has no data for, and some fail: such a period
-// is unread (amazonRead.reports), never read as empty. Its stored rows stay,
-// the table's covered days leave it out and the sync names it. A retry of a
+// is unread (amazonRead.reports), never read as empty, and so is a marketplace
+// whose sales and traffic Amazon won't give (amazonRead.kiosk). Its stored rows
+// stay, the table's covered days leave it out and the sync names it. A retry of a
 // full read keeps the tables an earlier attempt read (KeepsFullRead) and
 // reads the reports it had accepted for the one it failed on.
 //
@@ -514,6 +518,9 @@ func (r *amazonRead) unreadRow(t amazonTable, row map[string]json.RawMessage) bo
 		return s
 	}
 	for _, spec := range r.unread {
+		if m := text("marketplace_id"); t.source == amazonFromKiosk && m != "" && !slices.Contains(spec.Marketplaces, m) {
+			continue // a query is one marketplace's
+		}
 		if spec.Start.IsZero() || t.span == amazonSnapshot {
 			if m := text("marketplace_id"); m == "" || slices.Contains(spec.Marketplaces, m) {
 				return true
@@ -718,7 +725,7 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 		return table, err
 	}
 	if keeper, ok := w.(UnreadKeeper); ok && t.name != "settlement_lines" &&
-		(t.source == amazonFromReport || t.source == amazonFromStream || t.source == amazonFromCatalog) {
+		(t.source == amazonFromReport || t.source == amazonFromStream || t.source == amazonFromCatalog || t.source == amazonFromKiosk) {
 		if err := keeper.KeepUnread(func(row map[string]json.RawMessage) bool { return r.unreadRow(t, row) }); err != nil {
 			return table, err
 		}
@@ -760,6 +767,13 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 		err = r.catalog(ctx, now, w.Write)
 	case amazonFromKiosk:
 		err = r.kiosk(ctx, t, r.historyStart, now, w.Write)
+	}
+	switch {
+	case errors.Is(err, errAmazonHeader):
+		err = tableAlone(ctx, t.name, err)
+	case (errors.Is(err, snapshot.ErrRowLimit) || errors.Is(err, snapshot.ErrByteLimit)) && t.windowed && t.span != amazonMonthly:
+		err = tableLimit(err, "table %s holds more since %s than one table may: choose a later history start, or leave the table out",
+			t.name, r.historyStart.Format(time.DateOnly))
 	}
 	if err != nil {
 		return table, err
@@ -805,6 +819,9 @@ func (r *amazonRead) fullReport(ctx context.Context, t amazonTable, now time.Tim
 	case "listings":
 		for _, m := range r.marketplaces {
 			err := r.reports(ctx, []amazonReportSpec{{Type: amazonListings, Marketplaces: []string{m.ID}}}, func(_ amazonReportSpec, row map[string]any) error {
+				if err := amazonListingsColumn(row, "seller_sku"); err != nil {
+					return err
+				}
 				row["marketplace_id"] = m.ID
 				return write(row)
 			})
