@@ -240,7 +240,11 @@ func planDay(at time.Time) string { return at.UTC().Format("2 January") }
 
 // trialDays is how many days of Pro trial t is.
 func trialDays(t foundryplan.Trialing) string {
-	return fmt.Sprintf("%.0f days", t.End.Sub(t.Start).Hours()/24)
+	days := fmt.Sprintf("%.0f", t.End.Sub(t.Start).Hours()/24)
+	if days == "1" {
+		return "1 day"
+	}
+	return days + " days"
 }
 
 // trialLaunch tells an owner their workspace has a trial, t, from a day to
@@ -255,8 +259,12 @@ func trialLaunch(t foundryplan.Trialing, page string) message {
 
 // trialEnding tells an owner the day trial t ends.
 func trialEnding(t foundryplan.Trialing, page string) message {
+	end := " of Pro end on "
+	if trialDays(t) == "1 day" {
+		end = " of Pro ends on "
+	}
 	return message{subject: "Your Foundry trial ends on " + planDay(t.End), paragraphs: []paragraph{
-		{Text: "Your " + trialDays(t) + " of Pro end on " + planDay(t.End) + ". Add a card to keep going:", Link: page},
+		{Text: "Your " + trialDays(t) + end + planDay(t.End) + ". Add a card to keep going:", Link: page},
 	}}
 }
 

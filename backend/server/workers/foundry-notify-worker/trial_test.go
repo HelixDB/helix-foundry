@@ -87,6 +87,17 @@ func TestTrialEmails(t *testing.T) {
 	}
 }
 
+// A trial of a day, as one cut short is, reads as one.
+func TestTrialOfADay(t *testing.T) {
+	day := foundryplan.Trialing{Start: now, End: now.AddDate(0, 0, 1)}
+	if got := trialLaunch(day, "").subject; got != "Your workspace gets 1 day of Foundry Pro" {
+		t.Error(got)
+	}
+	if got := trialEnding(day, "").paragraphs[0].Text; got != "Your 1 day of Pro ends on "+planDay(day.End)+". Add a card to keep going:" {
+		t.Error(got)
+	}
+}
+
 // An email queued about a trial that has since been paid for, moved, ended or
 // begun is never sent, and is skipped for good; nor is one where no plan is
 // sold, or of a self-hosted install. A plan that can't be read is asked again.
