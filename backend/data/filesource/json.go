@@ -340,6 +340,11 @@ type detection struct {
 	// candidates are the top-level keys of a first object whose value is an
 	// array starting with an object, in file order.
 	candidates []string
+	// empty are those whose value is an empty array.
+	empty []string
+	// fields is another key that describes no list (envelopeFields): the
+	// object holds something of its own.
+	fields bool
 	// more is another value after the first object.
 	more bool
 	// complete is the first value read to its end.
@@ -383,11 +388,16 @@ func (det *detection) walk(j *jsonRecords) error {
 		if err != nil {
 			return err
 		}
+		about := envelopeField(key)
 		if v != json.Delim('[') {
+			det.fields = det.fields || !about
 			if err := skipValue(dec, v); err != nil {
 				return err
 			}
 			continue
+		}
+		if !dec.More() && !about {
+			det.empty = append(det.empty, key)
 		}
 		var raw json.RawMessage
 		for i := 0; dec.More(); i++ {
@@ -397,6 +407,9 @@ func (det *detection) walk(j *jsonRecords) error {
 			}
 			if i == 0 && raw[0] == '{' && !slices.Contains(det.candidates, key) {
 				det.candidates = append(det.candidates, key)
+			}
+			if i == 0 && raw[0] != '{' {
+				det.fields = det.fields || !about
 			}
 			if slices.Contains(det.candidates, key) {
 				det.elements++
@@ -416,8 +429,21 @@ func (det *detection) walk(j *jsonRecords) error {
 }
 
 // layout chooses the shape a detection found. A cut first object (a sample
-// of a big envelope) reads its first list of records, else as lines.
-func (det detection) layout() (jsonLayout, error) {
+// of a big envelope) reads its first list of records, else as lines. With
+// whole, one object is a record of its own unless it is an API's answer.
+func (det detection) layout(whole bool) (jsonLayout, error) {
+	if whole && det.first == '{' && !det.lines && !det.more {
+		switch lists := det.lists(); {
+		case det.fields && det.complete:
+			return jsonLayout{shape: shapeSingle}, nil
+		case det.fields:
+			return jsonLayout{shape: shapeLines}, nil
+		case len(lists) > 0:
+			det.candidates = lists
+		case det.complete && len(det.empty) == 1:
+			return jsonLayout{shape: shapeEnvelope, key: det.empty[0]}, nil
+		}
+	}
 	switch {
 	case det.first == 0:
 		return jsonLayout{shape: shapeLines}, nil
@@ -437,6 +463,39 @@ func (det detection) layout() (jsonLayout, error) {
 		return jsonLayout{}, because(ErrAmbiguousJSON, "several lists of records (%s); Helix reads one list per file", strings.Join(det.candidates, ", "))
 	}
 	return jsonLayout{shape: shapeSingle}, nil
+}
+
+// lists are the candidates that hold the answer's records: not one that
+// describes them, such as its links, unless there is no other.
+func (det detection) lists() []string {
+	lists := slices.DeleteFunc(slices.Clone(det.candidates), envelopeField)
+	if len(lists) == 0 {
+		return det.candidates
+	}
+	return lists
+}
+
+// envelopeFields are the keys APIs put beside a list they answer with, in
+// lower case and without underscores and dashes: what it is, its pages and
+// counts, and how the call went. None says anything of a record.
+var envelopeFields = map[string]bool{
+	"object": true, "kind": true, "etag": true, "url": true, "self": true, "href": true, "version": true, "apiversion": true, "schema": true,
+	"meta": true, "metadata": true, "links": true, "included": true, "includes": true, "paging": true, "pagination": true, "pageinfo": true,
+	"page": true, "pages": true, "perpage": true, "pagesize": true, "pagecount": true, "totalpages": true, "pagenumber": true, "currentpage": true,
+	"lastpage": true, "firstpage": true, "next": true, "nextpage": true, "nextpagetoken": true, "nexttoken": true, "nextcursor": true,
+	"nexturl": true, "nextlink": true, "nextrecordsurl": true, "previous": true, "previouspage": true, "prev": true, "prevpage": true,
+	"first": true, "last": true, "from": true, "to": true, "cursor": true, "cursors": true, "hasmore": true, "more": true, "done": true, "istruncated": true,
+	"limit": true, "offset": true, "skip": true, "start": true, "startat": true, "maxresults": true, "count": true, "total": true,
+	"totalcount": true, "totalsize": true, "totalresults": true, "totalitems": true, "totalrecords": true, "recordcount": true, "size": true,
+	"status": true, "statuscode": true, "success": true, "ok": true, "code": true, "message": true, "error": true, "errors": true, "warnings": true,
+	"requestid": true, "timestamp": true, "generatedat": true, "exportedat": true, "query": true, "took": true, "timedout": true,
+}
+
+// envelopeField reports a key that describes a list beside it, or one a
+// standard reserves, as OData's "@odata.nextLink".
+func envelopeField(key string) bool {
+	return strings.HasPrefix(key, "@") || strings.HasPrefix(key, "$") ||
+		envelopeFields[strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(key))]
 }
 
 // jsonType is the type of one raw JSON value.

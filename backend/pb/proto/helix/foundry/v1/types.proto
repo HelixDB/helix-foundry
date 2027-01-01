@@ -169,6 +169,12 @@ message S3ConnectorConfig {
   }
   // Tables to sync; empty means every table.
   repeated string tables = 6;
+  // A JSON file that is one object is read as one record, the lists in it
+  // kept, unless it is an API's answer: a list, and fields that only
+  // describe it. False reads the object's one list of records and drops the
+  // rest of it, as every connection made before this choice does. Unset is
+  // true in a new connection, and in an update keeps what the connection has.
+  optional bool whole_records = 7;
 }
 
 message S3RoleAuth {
