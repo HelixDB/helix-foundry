@@ -17,10 +17,20 @@ services:
       MYSQL_DATABASE: helix_provision_test
       MYSQL_USER: helix
       MYSQL_PASSWORD: helix
+    # A throwaway server: its data lives in memory and nothing waits on a
+    # flush to disk. The binlog stays on, as the MySQL connector's change
+    # capture tests read it here; it is only no longer synced on each commit.
+    # Native AIO is off because tmpfs does not support it.
+    tmpfs:
+      - /var/lib/mysql
     command:
       - --default-authentication-plugin=mysql_native_password
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
+      - --innodb-flush-log-at-trx-commit=0
+      - --sync-binlog=0
+      - --innodb-doublewrite=OFF
+      - --innodb-use-native-aio=0
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uhelix", "-phelix"]
       interval: 2s

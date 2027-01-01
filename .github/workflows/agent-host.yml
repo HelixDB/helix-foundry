@@ -12,7 +12,10 @@
 #                      a token that may publish the package's scope.
 name: Agent host
 on:
+  # Pushes only to dev and main: a pull request's
+  # commits run once, on pull_request.
   push:
+    branches: [dev, main]
     paths:
       - agent-host/**
       - backend/agent/**
@@ -42,7 +45,8 @@ defaults:
   run:
     working-directory: agent-host
 jobs:
-  check:
+  # Named apart from the site CI's `check`, a required check.
+  agent-host-check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -83,7 +87,7 @@ jobs:
   publish:
     name: Publish to npm
     if: github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: [check]
+    needs: [agent-host-check]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
