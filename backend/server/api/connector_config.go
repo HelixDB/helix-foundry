@@ -142,7 +142,8 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 			SampleSize: int(m.GetSampleSize()), CA: m.GetCa()}
 	case *foundryv1.ConnectorConfig_S3:
 		c := k.S3
-		s3 := connector.S3Settings{Bucket: c.GetBucket(), Prefix: c.GetPrefix(), Region: c.GetRegion(), Tables: c.GetTables()}
+		s3 := connector.S3Settings{Bucket: c.GetBucket(), Prefix: c.GetPrefix(), Region: c.GetRegion(), Tables: c.GetTables(),
+			WholeRecords: c.WholeRecords == nil || c.GetWholeRecords()}
 		switch auth := c.GetAuth().(type) {
 		case *foundryv1.S3ConnectorConfig_Role:
 			s3.Role, secretless = &connector.S3Role{ARN: auth.Role.GetRoleArn()}, true
@@ -498,7 +499,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		if err := json.Unmarshal(settings, &s); err != nil {
 			return nil, err
 		}
-		c := &foundryv1.S3ConnectorConfig{Bucket: s.Bucket, Prefix: s.Prefix, Region: s.Region, Tables: s.Tables}
+		c := &foundryv1.S3ConnectorConfig{Bucket: s.Bucket, Prefix: s.Prefix, Region: s.Region, Tables: s.Tables, WholeRecords: &s.WholeRecords}
 		switch {
 		case s.Role != nil:
 			c.Auth = &foundryv1.S3ConnectorConfig_Role{Role: &foundryv1.S3RoleAuth{RoleArn: s.Role.ARN}}

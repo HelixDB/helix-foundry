@@ -22742,6 +22742,10 @@
             "type": "string"
           },
           "description": "Tables to sync; empty means every table."
+        },
+        "wholeRecords": {
+          "type": "boolean",
+          "description": "A JSON file that is one object is read as one record, the lists in it\nkept, unless it is an API's answer: a list, and fields that only\ndescribe it. False reads the object's one list of records and drops the\nrest of it, as every connection made before this choice does. Unset is\ntrue in a new connection, and in an update keeps what the connection has."
         }
       },
       "description": "S3ConnectorConfig reads Parquet, JSON, JSON Lines and CSV files from a bucket."

@@ -283,14 +283,17 @@ type FullReadSpacer interface {
 	FullReadEvery(table string) time.Duration
 }
 
-// FullReadTry is the last full read of a FullReadSpacer's table, when it
-// failed: at what time, and whether the next comes sooner than FullReadEvery.
+// FullReadTry is the last full read, when it failed, of a FullReadSpacer's
+// table, or of any kind's that never synced and is over a limit: at what
+// time, and whether the next comes sooner than FullReadEvery.
 // The connector's change cursor keeps it, since a table that never synced
 // has no row of its own to say it was tried, and would be read up to its
 // limit again on every sync.
 type FullReadTry struct {
 	At   time.Time `json:"at"`
 	Soon bool      `json:"soon,omitempty"`
+	// Why says what stopped it, for a table left out until the next.
+	Why string `json:"why,omitempty"`
 }
 
 // fullReadTries is the field of a change cursor that holds them, by table. A

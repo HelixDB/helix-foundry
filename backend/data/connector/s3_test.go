@@ -728,6 +728,44 @@ func TestS3Sync(t *testing.T) {
 			t.Fatalf("left %v", entries)
 		}
 	})
+	// A file that is one order is that order in a new connection; one made
+	// before the choice goes on reading its items, in the preview, a full
+	// read and a read of new files alike.
+	t.Run("reads a file of one record whole", func(t *testing.T) {
+		order := `{"id":1,"line_items":[{"sku":"a"},{"sku":"b"}]}`
+		for extra, want := range map[string][]string{
+			"":                      {`{"sku":"a"}`, `{"sku":"b"}`},
+			`,"whole_records":true`: {order},
+		} {
+			h := newS3Harness(t, nil)
+			h.s3.put("e2e/orders/1.json", order)
+			src := h.keySource(t, extra)
+			cursor, stored, rows := fileFullRead(t, h.kind, src)
+			if !slices.Equal(rows["orders"], want) {
+				t.Fatalf("%q: rows = %q, want %q", extra, rows["orders"], want)
+			}
+			test, err := h.kind.Discover(ctx, src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			preview := make([]string, len(test.Tables[0].Preview))
+			for i, row := range test.Tables[0].Preview {
+				preview[i] = string(row)
+			}
+			if !slices.Equal(preview, want) {
+				t.Fatalf("%q: preview = %q, want %q", extra, preview, want)
+			}
+			if extra == "" {
+				continue
+			}
+			second := `{"id":2,"line_items":[]}`
+			h.s3.put("e2e/orders/2.json", second)
+			log, _, err := fileChangeRead(t, h.kind, src, cursor, stored)
+			if err != nil || len(log.resets) != 0 || !slices.Equal(log.upserts["orders"], []string{second}) {
+				t.Fatalf("changes = %+v, %v", log, err)
+			}
+		}
+	})
 	t.Run("writes through the snapshot writer", func(t *testing.T) {
 		h := newS3Harness(t, nil)
 		putE2E(h.s3)
