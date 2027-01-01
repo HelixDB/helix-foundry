@@ -55,11 +55,12 @@ func (k *amazonSellerKind) Capture(_ Source, table string) Capture {
 	return CaptureFull
 }
 
-// FullReadEvery spaces the full reads of the inventory ledger, which no
-// change read follows, and has the other tables read on a schedule (late)
-// followed only once a full read has stored them: a followed table that never
-// synced can't fail alone, so one Amazon won't give, or too large to hold,
-// would stop the orders and payouts with it. Until then it is read once a day.
+// FullReadEvery spaces the full reads of the inventory ledger and the VAT
+// transactions, which no change read follows, and has the other tables read on
+// a schedule (late) followed only once a full read has stored them: a followed
+// table that never synced can't fail alone, so one Amazon won't give, or too
+// large to hold, would stop the orders and payouts with it. Until then it is
+// read once a day.
 func (k *amazonSellerKind) FullReadEvery(table string) time.Duration {
 	if t, ok := amazonTableOf(table); ok && t.every > 0 {
 		return 24 * time.Hour
@@ -276,7 +277,7 @@ func (r *amazonRead) recent(ctx context.Context, t amazonTable, since, now time.
 		for _, w := range amazonWindows(since, now, t.windowDays) {
 			specs = append(specs, amazonReportSpec{Type: t.report, Marketplaces: r.ids(), Start: w[0], End: w[1]})
 		}
-		return r.reports(ctx, specs, amazonDedupe(t.key, write))
+		return r.reports(ctx, specs, amazonDedupe(t.key, write, nil))
 	}
 	return fmt.Errorf("amazon %s has no recent read", t.name)
 }

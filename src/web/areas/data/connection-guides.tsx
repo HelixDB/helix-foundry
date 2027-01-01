@@ -1955,9 +1955,10 @@ db.createUser({
         the marketplaces you sell in, which every read starts from) and, for a
         brand owner, <strong>Brand Analytics</strong> (daily sales and traffic).
         For the optional seller feedback and seller performance tables, add{" "}
-        <strong>Selling Partner Insights</strong>. Tables whose role the app
-        lacks aren’t read. Foundry needs no restricted role: it never reads a
-        buyer’s name, address, city or postal code.
+        <strong>Selling Partner Insights</strong>, and for the optional VAT
+        transactions <strong>Tax Invoicing</strong>, the one restricted role:
+        Amazon asks why you need it. Tables whose role the app lacks aren’t
+        read. Foundry never stores a buyer’s name, address, city or postal code.
       </li>
       <li>
         Under <strong>LWA credentials</strong>, choose <strong>View</strong> and

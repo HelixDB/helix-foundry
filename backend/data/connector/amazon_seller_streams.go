@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,12 +10,14 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 )
 
 // The amazon_seller kind's optional tables (settings.extra_tables): a flat
 // table of every transaction's fee breakdowns, and report streams Amazon
 // builds for fees, storage, inventory, reimbursements, removals,
-// replacements and the seller's service metrics. None is read until the
+// replacements, the seller's service metrics and VAT. None is read until the
 // owner chooses it, so a connector that chooses none asks Amazon for no
 // more than before.
 //
@@ -27,8 +30,9 @@ import (
 // months before the first sync for more history). A snapshot stream is
 // what Amazon reports now: one report a read, and a change read asks for
 // it again once a day. Change reads ask for a dated stream's current and
-// previous month once a day, but for the inventory ledger's: it is read in
-// full again once a day, so it can fail alone (ledger).
+// previous month once a day, but for the inventory ledger's and the VAT
+// transactions': those are read in full again once a day, so they can fail
+// alone (streamAlone).
 //
 // Each chosen stream adds its reports to every full read, at Amazon's pace
 // of about one a minute: report_months a dated stream and one a snapshot
@@ -83,8 +87,9 @@ const (
 // amazonStreamProbes are the report type a probe asks about for each role
 // a stream needs: every stream of a role reads as that one does.
 var amazonStreamProbes = map[string]string{
-	amazonRoleFulfillment: amazonReimbursements,
-	amazonRoleInsights:    amazonSellerPerformance,
+	amazonRoleFulfillment:  amazonReimbursements,
+	amazonRoleInsights:     amazonSellerPerformance,
+	amazonRoleTaxInvoicing: amazonVATTransactions,
 }
 
 // amazonOptional are the names of the tables the owner may add, in display
@@ -115,14 +120,29 @@ func amazonMonthOf(t time.Time) time.Time {
 }
 
 // streamFloor is the first month a dated stream's full read asks for at
-// now: report_months back, this month counted, and no earlier than the
-// history start's month.
-func (r *amazonRead) streamFloor(now time.Time) time.Time {
-	months := r.settings.ReportMonths
-	if months == 0 {
-		months = amazonReportMonths
+// now: report_months back, the month of the last day it asks for counted,
+// and no earlier than the history start's month. The VAT report's last
+// month is always read with the one before it: a month's last days can
+// first be asked for in the next one, and Amazon restates what it gave.
+func (r *amazonRead) streamFloor(t amazonTable, now time.Time) time.Time {
+	months := cmp.Or(r.settings.ReportMonths, amazonReportMonths)
+	if t.report == amazonVATTransactions {
+		months = max(months, 2)
 	}
-	return maxTime(amazonMonthOf(now).AddDate(0, 1-months, 0), amazonMonthOf(r.historyStart))
+	return maxTime(amazonMonthOf(amazonStreamEnd(t, now).Add(-time.Second)).AddDate(0, 1-months, 0), amazonMonthOf(r.historyStart))
+}
+
+// amazonStreamEnd is the end, excluded, of the range a dated stream is
+// asked for at now: whole days for the ledger (to yesterday, UTC) and the
+// VAT report (amazonVATLag).
+func amazonStreamEnd(t amazonTable, now time.Time) time.Time {
+	switch t.report {
+	case amazonLedger:
+		return now.UTC().Truncate(24 * time.Hour)
+	case amazonVATTransactions:
+		return now.UTC().Truncate(24 * time.Hour).Add(-amazonVATLag)
+	}
+	return now
 }
 
 // streamSpecs are a stream's reports from from to now: one a month, or the
@@ -137,11 +157,10 @@ func (r *amazonRead) streamSpecs(t amazonTable, from, now time.Time) []amazonRep
 	}
 	first := amazonMonthOf(from)
 	if t.report == amazonLedger {
-		// Whole days only: the history start's to yesterday, UTC.
-		first, now = maxTime(first, r.historyStart), now.UTC().Truncate(24*time.Hour)
+		first = maxTime(first, r.historyStart)
 	}
 	var specs []amazonReportSpec
-	for _, m := range amazonMonths(first, now) {
+	for _, m := range amazonMonths(first, amazonStreamEnd(t, now)) {
 		if start := maxTime(first, m[0]); start.Before(m[1]) {
 			specs = append(specs, amazonReportSpec{Type: t.report, Marketplaces: r.ids(), Start: start, End: m[1]})
 		}
@@ -150,10 +169,15 @@ func (r *amazonRead) streamSpecs(t amazonTable, from, now time.Time) []amazonRep
 }
 
 // stream writes a stream's rows from from to now: a dated row with its
-// month, each key once.
+// month, each key once. Amazon documents no key of its VAT report, so rows
+// of it left out for their key that hold other figures are logged.
 func (r *amazonRead) stream(ctx context.Context, t amazonTable, from, now time.Time, write func(map[string]any) error) error {
-	dedupe, ids, specs := amazonDedupe(t.key, write), r.ids(), r.streamSpecs(t, from, now)
-	return r.reports(ctx, specs, func(spec amazonReportSpec, row map[string]any) error {
+	differing, differs := 0, (func())(nil)
+	if t.report == amazonVATTransactions {
+		differs = func() { differing++ }
+	}
+	dedupe, ids, specs := amazonDedupe(t.key, write, differs), r.ids(), r.streamSpecs(t, from, now)
+	err := r.reports(ctx, specs, func(spec amazonReportSpec, row map[string]any) error {
 		dated := spec.Start
 		if spec.Type == amazonLedger {
 			day, ok := amazonLedgerDay(amazonString(row["date"]))
@@ -181,6 +205,24 @@ func (r *amazonRead) stream(ctx context.Context, t amazonTable, from, now time.T
 		}
 		return dedupe(spec, row)
 	})
+	if differing > 0 {
+		log.From(ctx).Warn("amazon: rows left out, as others with their key but other values were read first", "table", t.name, "rows", differing)
+	}
+	return err
+}
+
+// streamAlone writes a stream's last report_months. What keeps it from being
+// read is the table's alone (tableAlone); an error of write is not.
+func (r *amazonRead) streamAlone(ctx context.Context, t amazonTable, now time.Time, write func(map[string]any) error) error {
+	var stopped error
+	err := r.stream(ctx, t, r.streamFloor(t, now), now, func(row map[string]any) error {
+		stopped = write(row)
+		return stopped
+	})
+	if stopped != nil {
+		return stopped // the writer's failure, not Amazon's
+	}
+	return tableAlone(ctx, t.name, err)
 }
 
 // ledger writes the inventory ledger's last report_months. A day Amazon
@@ -199,17 +241,12 @@ func (r *amazonRead) ledger(ctx context.Context, t amazonTable, now time.Time, w
 		return err
 	}
 	given := map[string]bool{}
-	var stopped error
-	err := r.stream(ctx, t, r.streamFloor(now), now, func(row map[string]any) error {
+	err := r.streamAlone(ctx, t, now, func(row map[string]any) error {
 		given[amazonString(row["date"])] = true
-		stopped = w.Write(row)
-		return stopped
+		return w.Write(row)
 	})
-	if stopped != nil {
-		return stopped // the writer's failure, not Amazon's
-	}
 	if err != nil || len(given) == 0 {
-		return tableAlone(ctx, t.name, err)
+		return err
 	}
 	days := slices.Sorted(maps.Keys(given))
 	first, _ := time.Parse(time.DateOnly, days[0]) // written by stream

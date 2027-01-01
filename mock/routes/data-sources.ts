@@ -119,11 +119,13 @@ import { layout, type Listed } from "./data-files";
 //   financial_event_groups and settlement_lines can't be read), one
 //   containing "nobrand" the Brand Analytics role (sales_traffic_daily and
 //   sales_traffic_asin_daily), one containing "noinsights" the Selling
-//   Partner Insights role (seller_feedback and seller_performance), and
+//   Partner Insights role (seller_feedback and seller_performance), one
+//   containing "notax" the Tax Invoicing role (vat_transactions), and
 //   with one containing "nodata" Amazon cancels a returns report (a sync
 //   succeeds and names its period). The optional tables (extraTables) are
-//   listed only once chosen, and replacements is unavailable outside North
-//   America and India. A history start over two years back, or a first read
+//   listed only once chosen; replacements is unavailable outside North
+//   America and India, and vat_transactions outside the stores Amazon
+//   reports VAT for. A history start over two years back, or a first read
 //   longer than a sync attempt, is warned of as the backend warns.
 //   A Triple Whale shop (triple_whale.go) is any shop ID; one containing
 //   "missing" is a store the key's account hasn't connected (HTTP 500) and
@@ -10364,7 +10366,8 @@ const AMAZON_FINANCE = "Finance and Accounting",
   AMAZON_PRICING = "Pricing",
   AMAZON_LISTING = "Product Listing",
   AMAZON_BRAND = "Brand Analytics",
-  AMAZON_INSIGHTS = "Selling Partner Insights";
+  AMAZON_INSIGHTS = "Selling Partner Insights",
+  AMAZON_TAX = "Tax Invoicing";
 // amazon_seller.go's tables: key, the roles any one of which reads them,
 // the report window a full read asks a report for (days), rows a
 // marketplace, and for an optional one how a report stream covers time
@@ -10520,7 +10523,21 @@ const amazonTables: {
     rows: 14,
     optional: "snapshot",
   },
+  {
+    name: "vat_transactions",
+    key: [
+      "activity_transaction_id",
+      "transaction_type",
+      "transaction_event_id",
+      "seller_sku",
+    ],
+    roles: [AMAZON_TAX],
+    rows: 2600,
+    optional: "dated",
+  },
 ];
+// amazon_seller_vat.go's stores with a VAT report.
+const AMAZON_VAT_COUNTRIES = "AE BE DE ES FR IE IT NL PL SA SE UK".split(" ");
 // amazon_seller_streams.go's report months: a dated stream's full read
 // asks for 3 unless chosen, at most 18.
 const AMAZON_REPORT_MONTHS = 3,
@@ -10736,15 +10753,32 @@ function discoverAmazonSeller(
     ...(refreshToken.includes("nofinance") ? [AMAZON_FINANCE] : []),
     ...(refreshToken.includes("nobrand") ? [AMAZON_BRAND] : []),
     ...(refreshToken.includes("noinsights") ? [AMAZON_INSIGHTS] : []),
+    ...(refreshToken.includes("notax") ? [AMAZON_TAX] : []),
   ]);
   const markets = s.marketplaceIds?.length ? s.marketplaceIds : sells,
-    // amazon_seller_streams.go's replacementsServed.
-    replacements = region === "na" || markets.includes("A21TJRUUN4KGV");
+    // amazon_seller_streams.go's replacementsServed and
+    // amazon_seller_vat.go's vatServed.
+    unserved: Record<string, string> = {
+      ...(region === "na" || markets.includes("A21TJRUUN4KGV")
+        ? {}
+        : {
+            replacements:
+              "Amazon reports replacements only in North America and India",
+          }),
+      ...(markets.some((id) =>
+        AMAZON_VAT_COUNTRIES.includes(AMAZON_MARKETPLACES[region]?.[id] || ""),
+      )
+        ? {}
+        : {
+            vat_transactions:
+              "Amazon reports VAT transactions only for Belgium, France, Germany, Ireland, Italy, the Netherlands, Poland, Spain, Sweden, the UK, Saudi Arabia and the UAE",
+          }),
+    };
   const offered = amazonTables.filter(
     (t) => !t.optional || (s.extraTables || []).includes(t.name),
   );
   const readable = (t: (typeof amazonTables)[number]) =>
-    (t.name !== "replacements" || replacements) &&
+    !unserved[t.name] &&
     (!t.roles.length || t.roles.some((r) => !lacks.has(r)));
   const ok = new Set(offered.filter(readable).map((t) => t.name));
   const d = apiDiscovery(
@@ -10752,9 +10786,8 @@ function discoverAmazonSeller(
     amazonForeignKeys,
     (name) => ok.has(name),
     (name) =>
-      name === "replacements" && !replacements
-        ? "Amazon reports replacements only in North America and India"
-        : amazonLacks(amazonTables.find((t) => t.name === name)!.roles),
+      unserved[name] ||
+      amazonLacks(amazonTables.find((t) => t.name === name)!.roles),
   );
   if (forSync) return d;
   const now = new Date(),
@@ -10773,18 +10806,24 @@ function discoverAmazonSeller(
   // amazonFirstReadWarning: a report a window of each windowed report
   // table, one a marketplace for listings and catalog items, seven for
   // settlements, a month of its last report months for a dated stream
-  // (none before the history start's month) and one for a snapshot, at
-  // one a minute after a burst of 15.
+  // (none before the history start's month; the VAT report's end 3 days
+  // back and are at least 2) and one for a snapshot, at one a minute after
+  // a burst of 15.
   const days = Math.floor((now.getTime() - start.getTime()) / 86400000) + 1,
     monthOf = (d: Date) => d.getUTCFullYear() * 12 + d.getUTCMonth(),
-    streamMonths = Math.min(
-      s.reportMonths || AMAZON_REPORT_MONTHS,
-      monthOf(now) - monthOf(start) + 1,
-    );
+    chosen = s.reportMonths || AMAZON_REPORT_MONTHS,
+    vatDay = new Date(now.getTime() - 4 * 86400000),
+    streamMonths = (t: string) =>
+      t === "vat_transactions"
+        ? Math.max(
+            0,
+            Math.min(Math.max(chosen, 2), monthOf(vatDay) - monthOf(start) + 1),
+          )
+        : Math.min(chosen, monthOf(now) - monthOf(start) + 1);
   let reports = 0;
   for (const t of amazonTables) {
     if (!ok.has(t.name)) continue;
-    if (t.optional === "dated") reports += streamMonths;
+    if (t.optional === "dated") reports += streamMonths(t.name);
     else if (t.optional === "snapshot") reports += 1;
     else if (t.windowDays) reports += Math.ceil(days / t.windowDays);
     else if (t.name === "listings" || t.name === "catalog_items")

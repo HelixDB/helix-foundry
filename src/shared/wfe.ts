@@ -1832,7 +1832,8 @@ export type AmazonSellerConnectorConfig = {
   // Optional tables, none by default (transaction_breakdowns and the
   // report streams); each report stream adds reports to every full read.
   extraTables?: string[];
-  // Months a dated report stream's full read asks for, 1 to 18 (unset is 3).
+  // Months a dated report stream's full read asks for, 1 to 18 (unset is 3;
+  // vat_transactions always reads at least 2).
   reportMonths?: number;
 };
 // PayPal merchant reporting; clientSecret is write-only.

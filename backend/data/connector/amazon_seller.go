@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -20,17 +22,19 @@ import (
 // Partner API, as the seller's own private (self-authorized) app: its LWA
 // client id, client secret and a refresh token, in one region (NA, EU or
 // FE) and the marketplaces chosen there (none is every one the seller sells
-// in). It reads no buyer details: no Orders API, no Restricted Data Token,
-// and the order reports' ship city and postal code are dropped (state and
-// country stay).
+// in). It keeps no buyer details: no Orders API, the order reports' ship
+// city and postal code are dropped (state and country stay), and the one
+// report behind a Restricted Data Token, the optional VAT transactions',
+// keeps a fixed list of columns that leaves the buyer's out
+// (amazon_seller_vat.go).
 //
 // Bulk history comes from Amazon's reports (orders, settlements, returns,
 // listings), Finances (transactions, payouts) and Data Kiosk (sales and
 // traffic by day). The owner may add optional tables (settings.extra_tables,
 // amazon_seller_streams.go): each transaction's fee breakdowns, flat, and
 // report streams of fees, storage, reimbursements, removals, stranded
-// inventory, replacements and the seller's service metrics. Every
-// date-windowed table starts at the history start
+// inventory, replacements, the seller's service metrics and VAT
+// transactions. Every date-windowed table starts at the history start
 // (settings.history_start, stored as a date: two years before the connector
 // was made unless the owner chose one), clamped to what Amazon serves:
 // order reports show orders under two years old, so older windows read the
@@ -303,6 +307,11 @@ var amazonTables = []amazonTable{
 		roles: []string{amazonRoleInsights}, report: amazonFeedback, span: amazonMonthly, follow: amazonRecent, recentDays: 31, every: 24 * time.Hour, optional: true},
 	{name: "seller_performance", key: []string{"marketplace_id", "metric", "fulfillment_channel"}, source: amazonFromStream,
 		roles: []string{amazonRoleInsights}, report: amazonSellerPerformance, span: amazonSnapshot, follow: amazonResetEvery, every: 24 * time.Hour, optional: true},
+	// Amazon documents no key of its VAT report: a row is a SKU's in one
+	// movement, sale, refund or return.
+	{name: "vat_transactions", key: []string{"activity_transaction_id", "transaction_type", "transaction_event_id", "seller_sku"},
+		nullable: []string{"transaction_event_id", "seller_sku"}, source: amazonFromStream, windowed: true,
+		roles: []string{amazonRoleTaxInvoicing}, report: amazonVATTransactions, span: amazonMonthly, every: 24 * time.Hour, optional: true},
 }
 
 // amazonForeignKeys tie the marketplace tables to marketplaces and
@@ -612,6 +621,10 @@ func (k *amazonSellerKind) Discover(ctx context.Context, src Source) (Discovery,
 		case t.name == "replacements" && !r.replacementsServed():
 			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.name, Reason: "Amazon reports replacements only in North America and India"})
 			continue
+		case t.report == amazonVATTransactions && !r.vatServed():
+			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.name, Reason: "Amazon reports VAT transactions only for Belgium, France, Germany, Ireland, Italy, " +
+				"the Netherlands, Poland, Spain, Sweden, the UK, Saudi Arabia and the UAE"})
+			continue
 		case !probes.readable[t.name]:
 			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.name, Reason: amazonLacks(t.roles)})
 			continue
@@ -663,10 +676,8 @@ func amazonFirstReadWarning(r *amazonRead, now time.Time, readable map[string]bo
 	for _, t := range amazonTables {
 		switch {
 		case !readable[t.name] || !r.settings.offers(t):
-		case t.span == amazonMonthly:
-			reports += len(amazonMonths(r.streamFloor(now), now))
-		case t.span == amazonSnapshot:
-			reports++
+		case t.source == amazonFromStream:
+			reports += len(r.streamSpecs(t, r.streamFloor(t, now), now))
 		case t.windowDays > 0:
 			reports += (days + t.windowDays - 1) / t.windowDays
 		case t.name == "listings" || t.name == "catalog_items":
@@ -710,10 +721,10 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 		err = keepUnwrittenBefore(w, finance, "posted_date")
 	case t.report == amazonLedger:
 		// ledger keeps its own.
-	case t.span == amazonMonthly && r.streamFloor(now).After(amazonMonthOf(r.historyStart)):
+	case t.span == amazonMonthly && r.streamFloor(t, now).After(amazonMonthOf(r.historyStart)):
 		// A dated stream reads its last report_months: the months before
 		// them stay as read, as Amazon writes a closed month once.
-		err = keepUnwrittenBefore(w, r.streamFloor(now), "month")
+		err = keepUnwrittenBefore(w, r.streamFloor(t, now), "month")
 	case t.source == amazonFromEventGroups && r.historyStart.Before(finance):
 		err = keepUnwrittenBefore(w, finance, "group_start")
 	case t.source == amazonFromKiosk && r.historyStart.Before(kiosk):
@@ -738,7 +749,7 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 	}
 	from := r.historyStart
 	if t.span == amazonMonthly {
-		from = r.streamFloor(now)
+		from = r.streamFloor(t, now)
 	}
 	switch t.source {
 	case amazonFromParticipations:
@@ -754,11 +765,14 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 	case amazonFromBreakdowns:
 		err = r.breakdowns(ctx, r.historyStart, now, w.Write)
 	case amazonFromStream:
-		if t.report == amazonLedger {
+		switch t.report {
+		case amazonLedger:
 			err = r.ledger(ctx, t, now, w)
-			break
+		case amazonVATTransactions:
+			err = r.streamAlone(ctx, t, now, w.Write)
+		default:
+			err = r.stream(ctx, t, r.streamFloor(t, now), now, w.Write)
 		}
-		err = r.stream(ctx, t, r.streamFloor(now), now, w.Write)
 	case amazonFromEventGroups:
 		err = r.eventGroups(ctx, r.historyStart, now, w.Write)
 	case amazonFromInventory:
@@ -801,10 +815,12 @@ func (r *amazonRead) asked(t amazonTable, from, now time.Time) (first, last time
 		return amazonKioskRange(from, now)
 	case t.source == amazonFromTransactions || t.source == amazonFromBreakdowns || t.source == amazonFromEventGroups:
 		return maxTime(from, amazonFinanceFloor(now)), now, true
-	case t.report == amazonLedger:
-		return maxTime(amazonMonthOf(from), r.historyStart), now.AddDate(0, 0, -1), true
 	case t.span == amazonMonthly:
-		return amazonMonthOf(from), now, true
+		specs := r.streamSpecs(t, from, now)
+		if len(specs) == 0 {
+			return time.Time{}, time.Time{}, false
+		}
+		return specs[0].Start, specs[len(specs)-1].End.Add(-time.Second), true
 	case t.name == "order_items" || t.name == "fba_returns" || t.name == "merchant_returns":
 		return from, now, true
 	}
@@ -839,7 +855,7 @@ func (r *amazonRead) fullReport(ctx context.Context, t amazonTable, now time.Tim
 	for _, w := range amazonWindows(r.historyStart, now, t.windowDays) {
 		specs = append(specs, amazonReportSpec{Type: t.report, Marketplaces: r.ids(), Start: w[0], End: w[1]})
 	}
-	return r.reports(ctx, specs, amazonDedupe(t.key, write))
+	return r.reports(ctx, specs, amazonDedupe(t.key, write, nil))
 }
 
 // amazonOrderSpecs are the order reports from start to now, 30 days each:
@@ -876,19 +892,30 @@ func amazonWindows(from, to time.Time, days int) [][2]time.Time {
 }
 
 // amazonDedupe writes each key once: report windows meet at their ends, and
-// a row on a boundary may show in both.
-func amazonDedupe(key []string, write func(map[string]any) error) func(amazonReportSpec, map[string]any) error {
-	seen := map[string]bool{}
+// a row on a boundary may show in both. differs, unless nil, is told of each
+// row left out whose values, but for the month it was asked for, aren't those
+// of the row written.
+func amazonDedupe(key []string, write func(map[string]any) error, differs func()) func(amazonReportSpec, map[string]any) error {
+	seen, seed := map[string]uint64{}, maphash.MakeSeed()
 	return func(_ amazonReportSpec, row map[string]any) error {
 		parts := make([]any, len(key))
 		for i, column := range key {
 			parts[i] = row[column]
 		}
 		id := string(encodeJSON(parts))
-		if seen[id] {
+		var values uint64
+		if differs != nil {
+			rest := maps.Clone(row)
+			delete(rest, "month")
+			values = maphash.Bytes(seed, encodeJSON(rest))
+		}
+		if first, ok := seen[id]; ok {
+			if first != values {
+				differs()
+			}
 			return nil
 		}
-		seen[id] = true
+		seen[id] = values
 		return write(row)
 	}
 }

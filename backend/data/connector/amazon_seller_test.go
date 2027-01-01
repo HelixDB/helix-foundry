@@ -124,7 +124,9 @@ type amazonFake struct {
 	sells []string
 
 	reports  map[string]*amazonFakeReport
-	listed   [][]string // the marketplaces of each getReports
+	listed   [][]string        // the marketplaces of each getReports
+	rdts     map[string]string // each Restricted Data Token's document
+	lapsed   bool              // a Restricted Data Token answers 401
 	queries  []string
 	calls    []string
 	accessed int
@@ -240,8 +242,18 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	op := amazonFakeOp(r)
 	f.calls = append(f.calls, op)
+	tokenOK := r.Header.Get("X-Amz-Access-Token") == amazonTestAccess
+	if op == "getReportDocument" {
+		id := strings.TrimPrefix(path, "/reports/2021-06-30/documents/")
+		if rep := f.reports[strings.TrimPrefix(id, "doc-")]; rep != nil && rep.typ == amazonVATTransactions {
+			tokenOK = f.rdts[r.Header.Get("X-Amz-Access-Token")] == path
+		}
+	}
 	switch {
-	case r.Header.Get("X-Amz-Access-Token") != amazonTestAccess || !strings.Contains(r.Header.Get("User-Agent"), "Language=Go"):
+	case f.lapsed && f.rdts[r.Header.Get("X-Amz-Access-Token")] != "":
+		f.json(w, http.StatusUnauthorized, amazonFakeError("Unauthorized", "The access token you provided has expired.", ""))
+		return
+	case !tokenOK || !strings.Contains(r.Header.Get("User-Agent"), "Language=Go"):
 		f.json(w, http.StatusForbidden, amazonFakeError("Unauthorized", "Access to requested resource is denied.", ""))
 		return
 	case f.expired != "":
@@ -262,13 +274,17 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	reportType := r.URL.Query().Get("reportTypes")
 	var create struct {
-		Options        map[string]string `json:"reportOptions"`
-		ReportType     string            `json:"reportType"`
-		MarketplaceIDs []string          `json:"marketplaceIds"`
-		Start          string            `json:"dataStartTime"`
-		End            string            `json:"dataEndTime"`
-		Query          string            `json:"query"`
-		Token          string            `json:"paginationToken"`
+		Options             map[string]string `json:"reportOptions"`
+		ReportType          string            `json:"reportType"`
+		MarketplaceIDs      []string          `json:"marketplaceIds"`
+		Start               string            `json:"dataStartTime"`
+		End                 string            `json:"dataEndTime"`
+		Query               string            `json:"query"`
+		Token               string            `json:"paginationToken"`
+		RestrictedResources []struct {
+			Method string `json:"method"`
+			Path   string `json:"path"`
+		} `json:"restrictedResources"`
 	}
 	if r.Method == http.MethodPost {
 		_ = json.NewDecoder(r.Body).Decode(&create)
@@ -321,6 +337,17 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 			body["reportDocumentId"] = "doc-" + id
 		}
 		f.json(w, http.StatusOK, body)
+	case op == "createRestrictedDataToken":
+		if len(create.RestrictedResources) != 1 || create.RestrictedResources[0].Method != http.MethodGet || create.RestrictedResources[0].Path == "" {
+			f.json(w, http.StatusBadRequest, amazonFakeError("InvalidInput", "restrictedResources is invalid.", ""))
+			return
+		}
+		if f.rdts == nil {
+			f.rdts = map[string]string{}
+		}
+		tok := "Atza|rdt-" + strconv.Itoa(len(f.rdts)+1)
+		f.rdts[tok] = create.RestrictedResources[0].Path
+		f.json(w, http.StatusOK, map[string]any{"restrictedDataToken": tok, "expiresIn": 3600})
 	case op == "getReportDocument":
 		id := strings.TrimPrefix(path, "/reports/2021-06-30/documents/")
 		files := f.srv.URL
@@ -422,6 +449,8 @@ func amazonFakeOp(r *http.Request) string {
 		return "getReport"
 	case strings.HasPrefix(p, "/reports/2021-06-30/documents/"):
 		return "getReportDocument"
+	case p == "/tokens/2021-03-01/restrictedDataToken":
+		return "createRestrictedDataToken"
 	case p == "/finances/2024-06-19/transactions":
 		return "listTransactions"
 	case p == "/finances/v0/financialEventGroups":
@@ -946,10 +975,10 @@ func TestAmazonSellerFirstReadWarning(t *testing.T) {
 	if !strings.Contains(w, "about 194 reports") || !strings.Contains(w, "3.1 hours") {
 		t.Fatalf("warning = %q", w)
 	}
-	// Every optional table chosen: 9 dated streams of 3 months and 3
+	// Every optional table chosen: 10 dated streams of 3 months and 3
 	// snapshots more; the breakdowns ask for no report.
 	w = amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{ExtraTables: amazonOptional()}), now, all)
-	if !strings.Contains(w, "about 224 reports") {
+	if !strings.Contains(w, "about 227 reports") {
 		t.Fatalf("warning with every stream = %q", w)
 	}
 	w = amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{ExtraTables: []string{"storage_fees"}, ReportMonths: 18}), now, all)
@@ -1429,6 +1458,15 @@ func TestAmazonSellerRateLimits(t *testing.T) {
 		_, err := amazonSync(t, f, "", "listings")
 		if err == nil || !strings.Contains(err.Error(), "createReport failed (HTTP 503)") || f.failing["createReport"] != 0 || len(f.reports) != 0 {
 			t.Fatalf("err = %v, reports = %d", err, len(f.reports))
+		}
+	})
+	t.Run("a server error on a restricted token is retried: another token starts no work", func(t *testing.T) {
+		f := newAmazonFake(t)
+		f.streams = map[string]string{amazonVATTransactions: amazonVATFile(map[string]string{})}
+		f.failing["createRestrictedDataToken"] = 1
+		rows, err := amazonSync(t, f, amazonVATChosen, "vat_transactions")
+		if err != nil || len(rows) != 1 || f.failing["createRestrictedDataToken"] != 0 || len(f.reports) != 2 {
+			t.Fatalf("rows = %v, %v; %d reports", rows, err, len(f.reports))
 		}
 	})
 	t.Run("a limit that outlasts the retries is refused with when it lifts", func(t *testing.T) {
