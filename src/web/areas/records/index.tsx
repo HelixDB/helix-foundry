@@ -43,7 +43,7 @@ import { PropValue } from "../explore/prop-value";
 import { helixDateTime } from "../../../shared/datetime";
 import type { Scope } from "../explore/load-scope";
 import type { TypeNaming } from "../explore/naming";
-import { ReadFailed, pausedOf, startingOf } from "../explore/reads";
+import { ReadFailed, isPaused, startingOf } from "../explore/reads";
 import { DatabasePaused, DatabaseStarting } from "../explore/starting";
 import { useGraphReader, useReadsPart } from "../explore/graph-reader";
 import { PartNote, ReadSubgraphs } from "../explore/part-note";
@@ -300,8 +300,7 @@ export function RecordsPage() {
   )
     return frame(<Skeleton height={420} />);
   // Records lists the version's types: without the version it has none.
-  if (pausedOf(versionError))
-    return frame(<DatabasePaused failure={pausedOf(versionError)!} />);
+  if (isPaused(versionError)) return frame(<DatabasePaused />);
   if (versionError)
     return frame(
       <EmptyState
@@ -330,8 +329,7 @@ export function RecordsPage() {
   // The rows of a type the URL names stand without the counts, and are
   // waited for while they are read.
   if (counts.error && !(asked && (page.data || page.isFetching))) {
-    const paused = pausedOf(counts.error);
-    if (paused) return frame(<DatabasePaused failure={paused} />);
+    if (isPaused(counts.error)) return frame(<DatabasePaused />);
     const f = failureText(counts.error);
     return frame(
       <EmptyState
@@ -404,7 +402,7 @@ export function RecordsPage() {
     columns.find((c) => c.key === draft.field)?.type === "datetime"
       ? helixDateTime(draft.value.trim())
       : undefined;
-  const pagePaused = pausedOf(page.error);
+  const pagePaused = isPaused(page.error);
   const rows: GridRow[] = (data?.rows || []).map((r) => ({
     ...r.props,
     $key: r.entity?.id || `#${r.dbId}`,
@@ -624,7 +622,7 @@ export function RecordsPage() {
         {startingOf(page.error ?? page.failureReason) ? (
           <DatabaseStarting queryKey={pageQuery.queryKey} />
         ) : pagePaused ? (
-          <DatabasePaused failure={pagePaused} />
+          <DatabasePaused />
         ) : page.error ? (
           <EmptyState
             size="sm"

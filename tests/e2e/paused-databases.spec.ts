@@ -1,5 +1,6 @@
 import {
   expect,
+  loadContracts,
   makeContractsCurrent,
   mock,
   reviewOntology,
@@ -9,99 +10,120 @@ import {
   test,
 } from "./support/mock";
 
-// Helix's billing gate pauses every query of a workspace's databases (its
-// tenants list query state DISABLED with the gate's reason). The wizard
-// lists them, paused, and never offers a new database there: Helix refuses
-// it for a lapsed plan, and pauses it too for any other gate. It offers
-// billing instead, and for a lapsed plan a new Foundry workspace, which
-// comes with a free Helix plan. A load of a paused database says so, with
-// billing, while it waits to try again and once it gave up.
+// Helix pauses every query of a workspace's databases (its tenants list
+// query state DISABLED, with a gate's reason or none). Foundry sells no
+// database plan, so whatever the reason it says one thing: the queries are
+// paused, contact Helix. The wizard lists the databases, paused, and offers
+// no new one there. The explorer, Records and a load say it too, and no page
+// says why or links billing.
 
-test("offers billing or a new Foundry workspace, never a new database, while a lapsed plan pauses the workspace's databases", async ({
+const PAUSED = "Queries on this database are paused",
+  NO_DATABASE = "Foundry couldn’t make a new database for this workspace",
+  // What the WFE's own words for a gate, and the pages before, named.
+  BILLING =
+    /Helix (plan|billing|credit)|no active plan|overage|top up|overdue/i;
+
+const REASONS = [
+  "NO_SUBSCRIPTION",
+  "SUBSCRIPTION_UNPAID",
+  "QUOTA_EXHAUSTED",
+  "CREDIT_EXHAUSTED",
+  "WORKSPACE_DELINQUENT",
+  "WORKSPACE_OVER_LIMIT",
+] as const;
+
+for (const reason of REASONS)
+  test(`says to contact Helix, never why, while ${reason} pauses the workspace's databases`, async ({
+    page,
+  }) => {
+    await mock.configure({ helixGate: `WORKSPACE_GATE_REASON_${reason}` });
+    await signIn(page);
+    await startOntology(page);
+    await reviewOntology(page, "Pipeline");
+    const main = page.getByRole("main"),
+      callout = page.getByRole("alert").filter({ hasText: NO_DATABASE });
+    await expect(
+      callout.getByRole("button", { name: "Contact Helix" }),
+    ).toBeVisible();
+    // No new database, so the summary promises none, and none is offered.
+    await expect(main).toContainText(
+      "Foundry creates Pipeline on a database that takes queries",
+    );
+    await expect(
+      callout.getByRole("button", { name: "Use an existing one" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("radio", { name: "Create a new one" }),
+    ).toHaveCount(0);
+    await expect(page.getByLabel("Database name")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Create and generate" }),
+    ).toBeDisabled();
+    await expect(
+      page.getByRole("radio", { name: "sandbox in Staging" }),
+    ).toBeDisabled();
+    await expect(page.getByRole("list", { name: "Databases" })).toContainText(
+      "Staging · queries paused",
+    );
+    await expect(main).not.toContainText(BILLING);
+    await expect(main.locator('a[href*="billing"]')).toHaveCount(0);
+    expect(
+      (await mock.stats()).requests.filter((r) =>
+        r.startsWith("POST /v1/tenants"),
+      ),
+    ).toEqual([]);
+  });
+
+test("still offers a new database while Helix paused databases one by one", async ({
   page,
 }) => {
-  await mock.configure({ helixGate: "WORKSPACE_GATE_REASON_NO_SUBSCRIPTION" });
+  await mock.configure({ helixGate: "WORKSPACE_GATE_REASON_UNSPECIFIED" });
   await signIn(page);
   await startOntology(page);
   await reviewOntology(page, "Pipeline");
-  const callout = page
-    .getByRole("alert")
-    .filter({ hasText: "Helix has paused this workspace’s queries" });
-  await expect(callout).toContainText(
-    "This workspace has no active Helix plan",
-  );
-  // No new database while the gate holds, so the summary promises none.
-  await expect(page.getByRole("main")).toContainText(
-    "Foundry creates Pipeline on a database that takes queries",
-  );
-  await expect(
-    callout.getByRole("link", { name: "Choose a plan" }),
-  ).toHaveAttribute("href", /\/acme\/billing$/);
-  // Every database is paused: none to use instead.
-  await expect(
-    callout.getByRole("button", { name: "Use an existing one" }),
-  ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Create and generate" }),
-  ).toBeDisabled();
-  // Advanced lists the databases, paused, and offers no new one.
-  await expect(
-    page.getByRole("radio", { name: "Create a new one" }),
-  ).toHaveCount(0);
-  await expect(page.getByLabel("Database name")).toHaveCount(0);
-  await expect(
-    page.getByRole("radio", { name: "sandbox in Staging" }),
-  ).toBeDisabled();
-  await expect(page.getByRole("list", { name: "Databases" })).toContainText(
-    "Staging · queries paused: no active Helix plan",
-  );
-  expect(
-    (await mock.stats()).requests.filter((r) =>
-      r.startsWith("POST /v1/tenants"),
-    ),
-  ).toEqual([]);
-
-  // A new Foundry workspace: the wizard starts afresh there.
-  await callout
-    .getByRole("button", { name: "Create a new Foundry workspace" })
-    .click();
-  const create = page.getByRole("dialog", { name: "Create a workspace" });
-  await create.getByLabel("Workspace name").fill("Acme Foundry");
-  await create.getByRole("button", { name: "Create workspace" }).click();
-  await expect(page).toHaveURL(/\/ontology\/new$/);
-  await expect(
-    page.getByRole("button", { name: "Account and workspace: Acme Foundry" }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { level: 1, name: "Get started" }),
-  ).toBeVisible();
+  ).toBeEnabled();
+  await expect(page.getByText(NO_DATABASE)).toHaveCount(0);
 });
 
-test("names a spent quota's way on, without a new workspace", async ({
+test("says the same in the Explorer and Records, whatever pauses the database, and reaches Helix from there", async ({
   page,
 }) => {
-  await mock.configure({ helixGate: "WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED" });
+  await mock.configure({ loadStepMs: 100 });
   await signIn(page);
-  await startOntology(page);
-  await reviewOntology(page, "Pipeline");
-  const callout = page
-    .getByRole("alert")
-    .filter({ hasText: "Helix has paused this workspace’s queries" });
-  await expect(callout).toContainText(
-    "Turn on overage or upgrade the plan in the Helix dashboard.",
-  );
+  await loadContracts(page);
+  const main = page.getByRole("main");
+  for (const reason of [...REASONS, "UNSPECIFIED"] as const) {
+    await mock.configure({ helixGate: `WORKSPACE_GATE_REASON_${reason}` });
+    for (const path of ["", "/records?type=Customer"]) {
+      await page.goto(`/explore/ont_acme_contracts${path}`);
+      await expect(main.getByText(PAUSED)).toBeVisible();
+      await expect(
+        main.getByRole("button", { name: "Contact Helix" }),
+      ).toBeVisible();
+      await expect(main.getByRole("button", { name: "Retry" })).toHaveCount(0);
+      await expect(main).not.toContainText(BILLING);
+      await expect(main.locator('a[href*="billing"]')).toHaveCount(0);
+    }
+  }
+
+  await main.getByRole("button", { name: "Contact Helix" }).click();
+  const dialog = page.getByRole("dialog", { name: "Send feedback" });
+  await dialog.getByRole("textbox").fill("Our queries are paused");
+  await dialog.getByRole("button", { name: "Send feedback" }).click();
   await expect(
-    callout.getByRole("link", { name: "Open Helix billing" }),
-  ).toHaveAttribute("href", /\/acme\/billing$/);
-  await expect(
-    callout.getByRole("button", { name: "Create a new Foundry workspace" }),
-  ).toHaveCount(0);
-  await expect(page.getByRole("list", { name: "Databases" })).toContainText(
-    "queries paused: Helix query quota used",
-  );
+    page.getByText("Thanks. Your feedback is with the Helix team."),
+  ).toBeVisible();
+  expect(await mock.feedback()).toMatchObject([
+    {
+      message: "Our queries are paused",
+      page: "/explore/ont_acme_contracts/records",
+    },
+  ]);
 });
 
-test("says a load's database is paused, with billing, while it waits and once it gave up", async ({
+test("says a load's database is paused while it waits and once it gave up", async ({
   page,
 }) => {
   await signIn(page);
@@ -113,25 +135,20 @@ test("says a load's database is paused, with billing, while it waits and once it
   });
   await startContractsLoad(page);
   await expect(page).toHaveURL(/\/loads\/load_/);
-  const loadPage = page.url();
-  const why =
-    "Queries are paused: the workspace's plan payment is overdue; update the payment method to resume.";
-  await expect(page.getByText("Queries are paused for billing")).toBeVisible({
-    timeout: 10_000,
-  });
-  await expect(page.getByText(why)).toBeVisible();
+  const loadPage = page.url(),
+    main = page.getByRole("main");
+  await expect(page.getByText(PAUSED)).toBeVisible({ timeout: 10_000 });
   await expect(
-    page.getByRole("link", { name: "Open Helix billing" }),
-  ).toHaveAttribute("href", /\/acme\/billing$/);
+    main.getByRole("button", { name: "Contact Helix" }),
+  ).toBeVisible();
+  await expect(main).not.toContainText(BILLING);
   await expect(page.getByText("An attempt failed")).toHaveCount(0);
 
   // The overview's live load and its Loads list say so too.
   await page.goto("/ontology/ont_acme_contracts");
   await expect(
-    page
-      .getByRole("status")
-      .filter({ hasText: "Helix has paused this database’s queries" }),
-  ).toBeVisible();
+    page.getByRole("status").filter({ hasText: PAUSED }),
+  ).toContainText("Contact Helix to turn queries back on.");
   await expect(
     page
       .getByRole("grid", { name: "Loads" })
@@ -146,8 +163,8 @@ test("says a load's database is paused, with billing, while it waits and once it
   await expect(page.getByText("Failed").first()).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByText("Queries are paused for billing")).toBeVisible();
-  await expect(page.getByText(why)).toBeVisible();
+  await expect(page.getByText(PAUSED)).toBeVisible();
+  await expect(main).not.toContainText(BILLING);
   await expect(page.getByText("The load failed")).toHaveCount(0);
   await expect(page.getByText(/gave up after/)).toHaveCount(0);
   // Once queries resume, it can be loaded again from here.

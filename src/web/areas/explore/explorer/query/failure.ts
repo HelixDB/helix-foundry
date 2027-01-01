@@ -3,7 +3,7 @@
 // code; this maps them to a title and a next step. The raw code and message
 // are always shown next to it, so nothing here needs to be exhaustive.
 
-import { queriesPaused, type DatabaseQueryResult } from "../../database-query";
+import type { DatabaseQueryResult } from "../../database-query";
 
 export type QueryFailure = Extract<DatabaseQueryResult, { ok: false }>;
 
@@ -61,8 +61,8 @@ const DATABASE_CODES: Record<string, FailureDescription> = {
     tone: "red",
   },
   tenant_disabled: {
-    title: "Queries are paused for billing",
-    hint: "Add credit or update the plan to resume queries.",
+    title: "Queries on this database are paused",
+    hint: "Contact Helix to turn them back on.",
     tone: "amber",
   },
   // The transport's message names the code ("... (backend_unavailable)"), and
@@ -130,14 +130,7 @@ export function describeFailure(failure: QueryFailure): FailureDescription {
         tone: "red",
       };
     case "disabled":
-      return queriesPaused(failure) === "no_plan"
-        ? {
-            title:
-              "Queries are paused: this workspace has no active Helix plan",
-            hint: "Choose a plan in the Helix dashboard to resume them.",
-            tone: "amber",
-          }
-        : DATABASE_CODES.tenant_disabled;
+      return DATABASE_CODES.tenant_disabled;
     case "too_large":
       return {
         title: "Request or response too large",

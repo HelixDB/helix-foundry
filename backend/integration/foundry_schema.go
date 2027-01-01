@@ -9,8 +9,7 @@ import (
 
 // What helix_foundry_prepare_operation's fields say of each operation, one line each. An API
 // source's parts are said only where the host has them (Service.Events): an agent reading them
-// elsewhere would be sent to an operation that is refused. Those are Helix's hosts, the only ones
-// with a shared cluster and its subscription, so a new database's words for them go with them.
+// elsewhere would be sent to an operation that is refused.
 type foundryOperationDoc struct {
 	name string
 	// eventsOnly is an operation only a host with API sources offers; events replaces doc on
@@ -40,8 +39,6 @@ func memberOperation(op string) bool { return memberOperations[op] }
 var foundryOperationDocs = []foundryOperationDoc{
 	{name: "create_ontology",
 		doc: "{name} on tenant:<id>. On workspace:<id>, {name, database: {name, slug, project_id or project_name}} first makes a database in that project, or in a new project of that name. " +
-			"Names are 1 to 120 characters; a slug is lowercase letters, digits and single dashes, at most 63, given a short random suffix if another database has it. The database's key is never returned.",
-		events: "{name} on tenant:<id>. On workspace:<id>, {name, database: {name, slug, project_id or project_name}} first makes a database on the shared cluster in that project, or in a new project of that name, and needs a Helix subscription. " +
 			"Names are 1 to 120 characters; a slug is lowercase letters, digits and single dashes, at most 63, given a short random suffix if another database has it. The database's key is never returned."},
 	{name: "create_event_source", eventsOnly: true,
 		doc: "{name, description, text_field}: an API source (connector kind events) that people and agents send JSON pieces to with " + toolFoundrySendPieces + ". " +

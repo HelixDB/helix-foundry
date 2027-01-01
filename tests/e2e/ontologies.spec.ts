@@ -24,7 +24,7 @@ import {
 // the ontology last opened, a workspace without one offering only the
 // wizard, creating one step by step on a database of any project or on a
 // new database (in a chosen or new project, on the shared cluster) with its
-// first draft, the Helix plan a new database needs, one ontology per
+// first draft, a workspace Helix makes no database for, one ontology per
 // database, deleting one without touching its database, exploring what a
 // database already holds, and the BFF refusing Helix routes Foundry never
 // calls.
@@ -516,7 +516,7 @@ test("fits the new-ontology form on a phone", async ({ page }) => {
   }
 });
 
-test("says a new database needs a Helix plan once it lapsed, and offers a new Foundry workspace", async ({
+test("says to contact Helix when a new database is refused, and names no plan", async ({
   page,
 }) => {
   // A workspace with no database yet: nothing lists as paused, so the
@@ -532,12 +532,11 @@ test("says a new database needs a Helix plan once it lapsed, and offers a new Fo
   await page.getByRole("button", { name: "Skip" }).click();
   await finishOntology(page);
   const callout = page.getByRole("alert").filter({
-    hasText: "A new database needs a Helix plan",
+    hasText: "Foundry couldn’t make a new database for this workspace",
   });
   await expect(callout).toBeVisible();
-  await expect(
-    callout.getByRole("link", { name: "Choose a plan" }),
-  ).toHaveAttribute("href", /\/globex[\w-]*\/billing$/);
+  await expect(callout).not.toContainText(/plan|billing/i);
+  await expect(callout.getByRole("link")).toHaveCount(0);
   // Nothing was created but the refusal, and no database to use instead.
   expect(
     (await mock.stats()).requests.filter((r) => r.startsWith("POST /v1/")),
@@ -545,11 +544,9 @@ test("says a new database needs a Helix plan once it lapsed, and offers a new Fo
   await expect(
     callout.getByRole("button", { name: "Use an existing one" }),
   ).toHaveCount(0);
-  await callout
-    .getByRole("button", { name: "Create a new Foundry workspace" })
-    .click();
+  await callout.getByRole("button", { name: "Contact Helix" }).click();
   await expect(
-    page.getByRole("dialog", { name: "Create a workspace" }),
+    page.getByRole("dialog", { name: "Send feedback" }),
   ).toBeVisible();
 });
 

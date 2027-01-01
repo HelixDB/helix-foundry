@@ -31,7 +31,7 @@ import type {
   OntologyVersion,
 } from "../../../shared/wfe";
 import { LOCAL } from "../../../shared/deployment";
-import { ApiError, errorText, sentence } from "../../api";
+import { ApiError, QUERIES_PAUSED, errorText, sentence } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -888,7 +888,7 @@ export function LiveLoad() {
       live
       title={
         paused ? (
-          "Helix has paused this database’s queries"
+          "Queries on this database are paused"
         ) : starting ? (
           job.kind === "extract" ? (
             "New documents are waiting for the new database"
@@ -939,7 +939,7 @@ export function LiveLoad() {
       }
       text={
         paused
-          ? `${work} tries again a few times, then stops, unless the workspace’s Helix billing lets its queries run again.`
+          ? `${work} tries again a few times, then stops. Contact Helix to turn queries back on.`
           : starting
             ? `Your new database is starting. ${work} tries again automatically once it’s ready.`
             : indexing
@@ -2173,7 +2173,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
   const reloadText = reloadJobText(j, l)?.replace(/`/g, ""),
     fullLoad = j.kind === "reload" && needsFullLoad(j.error);
   const retry = loadRetry(j, ontology.createdAt, now);
-  // Helix's billing gate turned it away, waiting to try again or for good.
+  // Turned away by paused queries, waiting to try again or for good.
   const paused = loadPaused(j);
   const loadBadgeShown = loadBadge(l);
   const unread = loadUnreadText(l, now);
@@ -2297,7 +2297,6 @@ export function LoadPage({ loadId }: { loadId: string }) {
         )}
         {paused && (j.status === "queued" || j.status === "failed") && (
           <DatabasePaused
-            failure={paused}
             then={
               // Once queries resume, a load that gave up goes on, or is
               // loaded again.
@@ -2671,7 +2670,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
                   return paused ? (
                     <span
                       className="on-error-text on-cell-text"
-                      title={paused.message}
+                      title={QUERIES_PAUSED}
                     >
                       Queries paused
                     </span>

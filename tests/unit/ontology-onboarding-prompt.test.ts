@@ -252,7 +252,7 @@ describe("onboardingPrompt without a workspace", () => {
       "Then call `helix_list_workspaces` and use my workspace: the only one, or ask me which. If I want a new one, or it lists none, make it with `helix_create_workspace`",
     );
     expect(text).toContain(
-      '`{"name": "<its name>", "client_token": "<a new UUID>"}`), which comes with Foundry’s free Helix plan. Its `id` is the `<workspace id>` below.',
+      '`{"name": "<its name>", "client_token": "<a new UUID>"}`). Its `id` is the `<workspace id>` below.',
     );
     expect(text).toContain("`identity_not_found`");
   });

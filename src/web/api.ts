@@ -5,7 +5,7 @@ import {
   type CsrfTokenResponse,
 } from "../shared/csrf-contract";
 import { LOCAL, SELF_HOSTED } from "../shared/deployment";
-import { FOUNDRY_PLAN_ENDED } from "../shared/wfe";
+import { FOUNDRY_PLAN_ENDED, PAUSED_QUERIES } from "../shared/wfe";
 import { signInPath } from "../shared/return-path";
 import { SESSION_EXPIRES_HEADER } from "../shared/session-contract";
 import { signedOut, type Refusal } from "./analytics";
@@ -274,18 +274,29 @@ export const capitalised = (message: string) =>
     ? message.charAt(0).toUpperCase() + message.slice(1)
     : message;
 
+/** What Foundry says of a database that takes no queries, whatever paused it. */
+export const QUERIES_PAUSED =
+  "Queries on this database are paused. Contact Helix to turn them back on.";
+
 /**
  * A WFE message as a sentence: capitalised, with a period. Copy the WFE
  * writes as a full sentence (ending in . ! or ?), as for a workspace's own
- * AI provider, stays as written: it may start with a model's name.
+ * AI provider, stays as written: it may start with a model's name. Its words
+ * for paused queries, a refusal's or a job's error, are QUERIES_PAUSED: they
+ * name a billing nobody has in Foundry.
  *
  * @example
+ * sentence("queries are paused: the workspace has no active plan"); // QUERIES_PAUSED
  * sentence("the load is gone"); // "The load is gone."
  * sentence("events/a.jsonl record 12: not a JSON object"); // "events/a.jsonl record 12: not a JSON object."
  * sentence("claude-opus-5-5 can’t do what this task needs (tool calls or structured answers)."); // unchanged
  */
 export const sentence = (message: string) =>
-  /[.!?]$/.test(message) ? message : capitalised(message) + ".";
+  PAUSED_QUERIES.test(message)
+    ? QUERIES_PAUSED
+    : /[.!?]$/.test(message)
+      ? message
+      : capitalised(message) + ".";
 
 // What a browser's fetch throws when the request never reached the site.
 const UNREACHED =

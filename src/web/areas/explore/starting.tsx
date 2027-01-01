@@ -1,20 +1,18 @@
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { CreditCard, LoaderCircle } from "lucide-react";
+import { DatabaseZap, LoaderCircle } from "lucide-react";
 import type { ReactNode } from "react";
-import { Button, ButtonAnchor, EmptyState } from "../../kit";
-import { useWorkspace } from "../../ui";
+import { Button, EmptyState } from "../../kit";
+import { ContactHelix } from "../../shell/feedback";
 import { Callout } from "../ontology/parts";
 import { useOntology } from "../ontology/scope";
-import { DASHBOARD_URL } from "../workspace/members";
-import { queriesPaused, type DatabaseQueryFailure } from "./database-query";
 
 // What a read of an ontology's database shows in place of its error while
 // the database is still starting (startingOf in ./reads.ts): calm words and
 // a Retry, while the query retries by itself (readOptions). A callout for a
 // page or a panel; inline for a line within one. The explorer has its own
 // card in its canvas (explorer/ExplorerStates.tsx StartingState). And while
-// the workspace's Helix billing pauses its queries (pausedOf), why, with the
-// dashboard's billing and no Retry (the explorer's: BillingPausedState).
+// its queries are paused (isPaused), that they are (the explorer's:
+// PausedState).
 
 export function DatabaseStarting({
   queryKey,
@@ -57,41 +55,20 @@ export function DatabaseStarting({
   );
 }
 
-// `then`: what to do once queries resume, beside billing (a failed load's
-// Load again).
-export function DatabasePaused({
-  failure,
-  then,
-}: {
-  failure: DatabaseQueryFailure;
-  then?: ReactNode;
-}) {
-  const { slug } = useWorkspace();
-  const noPlan = queriesPaused(failure) === "no_plan";
+/**
+ * What a page shows in place of a database whose queries are paused: no
+ * reason and no Retry, since only Helix resumes them. `then` is what to do
+ * once it has (a failed load's Load again).
+ */
+export function DatabasePaused({ then }: { then?: ReactNode }) {
   return (
     <EmptyState
-      icon={CreditCard}
-      title={
-        noPlan
-          ? "Queries are paused: this workspace has no active Helix plan"
-          : "Queries are paused for billing"
-      }
-      text={
-        noPlan
-          ? "Helix runs a database’s queries only while its workspace has a plan. Choose one in the Helix dashboard, then come back."
-          : failure.message
-      }
+      icon={DatabaseZap}
+      title="Queries on this database are paused"
+      text="Contact Helix to turn them back on."
       action={
         <>
-          <ButtonAnchor
-            variant="primary"
-            icon={CreditCard}
-            href={`${DASHBOARD_URL}/${encodeURIComponent(slug)}/billing`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {noPlan ? "Choose a plan" : "Open Helix billing"}
-          </ButtonAnchor>
+          <ContactHelix />
           {then}
         </>
       }

@@ -23,6 +23,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -73,10 +74,10 @@ func TestToolsNameAPISourcesOnlyOnAHostWithThem(t *testing.T) {
 	for _, word := range words {
 		assert.Contains(t, hosted, word)
 	}
-	// Nor a subscription and shared cluster an install hasn't.
-	for _, word := range []string{"Helix subscription", "shared cluster"} {
+	// Neither names what a database runs on or a plan it needs.
+	for _, word := range []string{"subscription", "shared cluster"} {
 		assert.NotContains(t, local, word)
-		assert.Contains(t, hosted, word)
+		assert.NotContains(t, hosted, word)
 	}
 	assert.Contains(t, hosted, `"enum":["create_ontology","create_event_source","add_sample_data","sync_connector",`)
 }
@@ -548,6 +549,48 @@ func TestCreateOntologyOnANewDatabaseIsUserOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.IsType(t, NewDatabaseOntologyOperation{}, operation)
 	assert.Equal(t, 1, directory.authorized)
+}
+
+// refusingDirectory makes a project, then no database.
+type refusingDirectory struct{ Directory }
+
+func (refusingDirectory) AuthorizeCreate(context.Context, string, string) error { return nil }
+
+func (refusingDirectory) CreateProject(context.Context, string, string, string) (string, error) {
+	return "project-1", nil
+}
+
+func (refusingDirectory) CreateDatabase(context.Context, string, string, string) (string, error) {
+	refused, err := status.New(codes.FailedPrecondition, "this workspace has no active subscription").
+		WithDetails(&errdetails.ErrorInfo{Reason: "NO_WORKSPACE_SUBSCRIPTION", Metadata: map[string]string{"state": "expired"}})
+	if err != nil {
+		return "", err
+	}
+	return "", refused.Err()
+}
+
+// A Workspace Helix makes no database for is told to contact Helix, never of a plan, and which
+// project was made for it.
+func TestCreateOntologySaysAWorkspaceGetsNoNewDatabase(t *testing.T) {
+	for project, made := range map[string]string{
+		"project_id":   "",
+		"project_name": "; Foundry made project project-1, for database.project_id rather than making another",
+	} {
+		t.Run(project, func(t *testing.T) {
+			s := &Service{Directory: refusingDirectory{}}
+			operation, err := s.ValidateFoundryOperation(context.Background(), everyTool(), FoundryOperationInput{
+				Operation: "create_ontology", Target: "workspace:workspace-1", Payload: map[string]any{
+					"name": "Ontology", "database": map[string]any{"name": "Database", "slug": "database", project: "production"},
+				}})
+			require.NoError(t, err)
+			_, err = operation.(NewDatabaseOntologyOperation).Execute(context.Background(), s, everyTool(), "confirmation-1")
+			require.ErrorIs(t, err, errCodeFailedPrecondition)
+			var refused detailedToolError
+			require.ErrorAs(t, err, &refused)
+			assert.Equal(t, NoNewDatabase+made, refused.message)
+			assert.NotContains(t, refused.message, "subscription")
+		})
+	}
 }
 
 type tenantDirectory struct {

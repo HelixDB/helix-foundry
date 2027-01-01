@@ -7,17 +7,11 @@ import type {
   Project,
   Tenant,
 } from "@/shared/wfe";
-import { ApiError } from "@/web/api";
 import {
   LOAD_LIMITS,
   budgetStopText,
   continueText,
-  WORKSPACE_GATES,
-  pausedLine,
-  workspaceGate,
-  type DatabaseGate,
   databaseChoices,
-  isNoSubscription,
   chooseLoad,
   isPickable,
   jobBadge,
@@ -54,8 +48,8 @@ import {
 } from "@/web/areas/ontology/model";
 
 // The Ontology area's logic for databases and loads: which databases an
-// ontology can bind to, slugs for new ones, the Helix plan a new one needs,
-// and what a load of the ontology's database is doing.
+// ontology can bind to, slugs for new ones, and
+// what a load of the ontology's database is doing.
 
 const job = (j: Partial<GraphJob>): GraphJob => ({ id: "j", ...j });
 
@@ -160,7 +154,7 @@ describe("databases", () => {
     expect(databaseChoices([], [])).toEqual([]);
   });
 
-  it("says why Helix pauses a database's queries, from its tenant's gate", () => {
+  it("tells a paused workspace from a database paused alone, from its tenant's gate", () => {
     const paused = (t: Partial<Tenant>) =>
       databaseChoices(
         [
@@ -189,26 +183,28 @@ describe("databases", () => {
     expect(paused({ queryState: "TENANT_QUERY_STATE_UNSPECIFIED" })).toBe(
       undefined,
     );
-    for (const [reason, gate] of [
-      ["WORKSPACE_GATE_REASON_NO_SUBSCRIPTION", "no_plan"],
-      ["WORKSPACE_GATE_REASON_SUBSCRIPTION_UNPAID", "unpaid"],
-      ["WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED", "quota"],
-      ["WORKSPACE_GATE_REASON_CREDIT_EXHAUSTED", "credit"],
-      ["WORKSPACE_GATE_REASON_WORKSPACE_DELINQUENT", "billing"],
-      ["WORKSPACE_GATE_REASON_WORKSPACE_OVER_LIMIT", "billing"],
-      // No reason is helixgateway's nil: staff paused that one database,
-      // or the enforcer hasn't written the reason yet.
-      ["WORKSPACE_GATE_REASON_UNSPECIFIED", "database"],
+    for (const reason of [
+      "WORKSPACE_GATE_REASON_NO_SUBSCRIPTION",
+      "WORKSPACE_GATE_REASON_SUBSCRIPTION_UNPAID",
+      "WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED",
+      "WORKSPACE_GATE_REASON_CREDIT_EXHAUSTED",
+      "WORKSPACE_GATE_REASON_WORKSPACE_DELINQUENT",
+      "WORKSPACE_GATE_REASON_WORKSPACE_OVER_LIMIT",
+      // One the site doesn't know yet is still the workspace's.
+      "WORKSPACE_GATE_REASON_NEW" as NonNullable<Tenant["gateReason"]>,
     ] as const)
-      expect(paused({ queryState: disabled, gateReason: reason })).toBe(gate);
-    expect(paused({ queryState: disabled })).toBe("database");
-    // A reason the site doesn't know yet pauses that database alone.
+      expect(paused({ queryState: disabled, gateReason: reason })).toBe(
+        "workspace",
+      );
+    // No reason is helixgateway's nil: staff paused that one database, or
+    // the enforcer hasn't written the reason yet.
     expect(
       paused({
         queryState: disabled,
-        gateReason: "WORKSPACE_GATE_REASON_NEW" as Tenant["gateReason"],
+        gateReason: "WORKSPACE_GATE_REASON_UNSPECIFIED",
       }),
     ).toBe("database");
+    expect(paused({ queryState: disabled })).toBe("database");
     // A deleted database isn't listed, paused or not.
     expect(
       databaseChoices(
@@ -227,53 +223,6 @@ describe("databases", () => {
         [],
       ),
     ).toEqual([]);
-    // Only a lapsed plan (none, or unpaid) offers a new Foundry workspace:
-    // a quota or a credit is lifted in the dashboard, never by moving.
-    expect(
-      Object.entries(WORKSPACE_GATES)
-        .filter(([, g]) => g.lapsed)
-        .map(([k]) => k),
-    ).toEqual(["no_plan", "unpaid"]);
-    expect(WORKSPACE_GATES.no_plan.action).toBe("Choose a plan");
-    expect(WORKSPACE_GATES.quota.text).toContain("Turn on overage");
-    expect(pausedLine("credit")).toBe("Helix credit spent");
-    expect(pausedLine("database")).toBe("check billing or contact support");
-  });
-
-  it("tells the workspace's gate from a database paused alone", () => {
-    const db = (tenantId: string, paused?: DatabaseGate) => ({
-      tenantId,
-      projectId: "p1",
-      project: "Production",
-      name: tenantId,
-      ...(paused && { paused }),
-    });
-    expect(workspaceGate([])).toBeUndefined();
-    expect(workspaceGate([db("a"), db("b", "database")])).toBeUndefined();
-    expect(
-      workspaceGate([db("a", "database"), db("b", "credit"), db("c", "quota")]),
-    ).toBe("credit");
-  });
-
-  it("knows the WFE's refusal for want of a Helix subscription", () => {
-    const info = (reason: string) => ({
-      "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-      reason,
-    });
-    expect(
-      isNoSubscription(
-        new ApiError("no subscription", 400, 9, [
-          info("NO_WORKSPACE_SUBSCRIPTION"),
-        ]),
-      ),
-    ).toBe(true);
-    expect(
-      isNoSubscription(
-        new ApiError("pro", 400, 9, [info("FOUNDRY_PRO_REQUIRED")]),
-      ),
-    ).toBe(false);
-    expect(isNoSubscription(new ApiError("x", 400, 9))).toBe(false);
-    expect(isNoSubscription(new Error("x"))).toBe(false);
   });
 });
 
@@ -671,35 +620,26 @@ describe("loads", () => {
     expect(tablesStep({ kind: "load" })).toBe("Loading 4 tables");
   });
 
-  it("says a load Helix's billing gate turned away is paused, waiting or failed", () => {
+  it("says a load turned away by paused queries is paused, waiting or failed", () => {
     const words =
       "queries are paused: the workspace's plan payment is overdue; update the payment method to resume";
     const created = "2026-10-19T08:13:15.000Z",
       t = Date.parse(created);
     const waiting = job({ status: "queued", error: words });
     // Waiting to try again: paused, before anything else, in the window too.
-    expect(loadRetry(waiting, created, t)).toMatchObject({
-      kind: "paused",
-      failure: {
-        kind: "disabled",
-        message:
-          "Queries are paused: the workspace's plan payment is overdue; update the payment method to resume.",
-      },
-    });
-    // Failed for good: the worker's count of attempts is left out.
+    expect(loadRetry(waiting, created, t)).toEqual({ kind: "paused" });
+    // Failed for good, with the worker's count of attempts.
     const failed = job({
       status: "failed",
       error: `${words} (gave up after 5 attempts)`,
     });
-    expect(loadPaused(failed)?.message).toBe(
-      "Queries are paused: the workspace's plan payment is overdue; update the payment method to resume.",
-    );
+    expect(loadPaused(failed)).toBe(true);
     expect(loadRetry(failed, created, t)).toBeNull();
     expect(
       loadPaused(
         job({ status: "failed", error: "tenant queries are disabled" }),
-      )?.kind,
-    ).toBe("disabled");
+      ),
+    ).toBe(true);
     expect(
       loadPaused(
         job({
@@ -707,15 +647,13 @@ describe("loads", () => {
           error:
             "queries for this database are paused; check the workspace's billing status or contact support (gave up after 1 attempt)",
         }),
-      )?.message,
-    ).toBe(
-      "Queries for this database are paused; check the workspace's billing status or contact support.",
-    );
+      ),
+    ).toBe(true);
     // Any other error, or none, isn't paused.
-    expect(loadPaused(job({ status: "failed" }))).toBeNull();
+    expect(loadPaused(job({ status: "failed" }))).toBe(false);
     expect(
       loadPaused(job({ status: "failed", error: "the load spent its cap" })),
-    ).toBeNull();
+    ).toBe(false);
     expect(
       loadRetry(
         job({
