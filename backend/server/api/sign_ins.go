@@ -449,8 +449,13 @@ func (s *Service) finishSignIn(ctx context.Context, catalog *connector.Catalog, 
 	case err != nil:
 		problem = discoveryProblem(kind, err)
 		log.From(ctx).Info("a connector sign-in's discovery failed", "workspace", ws, "sign_in", si.ID, "err", err)
-	case discovery.Settings != nil:
-		src.Settings = discovery.Settings
+	default:
+		if discovery.Settings != nil {
+			src.Settings = discovery.Settings
+		}
+		// No form shows a sign-in's warnings, so its page says what it leaves
+		// out as it says a discovery that failed.
+		problem = clipChars(strings.Join(discovery.Warnings, ". "), maxDiscoveryProblemChars)
 	}
 	connect := foundrymodel.ConnectorSignInConnect{WorkspaceID: ws, SignInID: si.ID, IdentityChanged: identityChanged,
 		DiscoveryProblem: problem}

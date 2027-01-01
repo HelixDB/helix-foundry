@@ -66,6 +66,9 @@ type Source struct {
 	// convex is the read a Convex Start made, which the full read after it
 	// writes (convexKind.Sync); nil for every other source.
 	convex *convexRead
+	// github is the repositories a GitHub Start resolved, which every table
+	// of the full read after it reads; nil for every other source.
+	github []githubRepo
 }
 
 // Limits are what a sync stores of one table (MaxRows rows, MaxBytes bytes
