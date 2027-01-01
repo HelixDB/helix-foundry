@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // slackAttachment is what a message attachment says: the card an
@@ -19,6 +20,9 @@ type slackAttachment struct {
 		Title string `json:"title,omitempty"`
 		Value string `json:"value,omitempty"`
 	} `json:"fields,omitempty"`
+	// Blocks are the card of an app that lays it out in Block Kit, often
+	// all it says beside a Fallback of "[no preview available]".
+	Blocks slackBlocks `json:"blocks,omitempty"`
 	// FromURL is a link's preview, of a link the text already holds,
 	// unless it is a message's: IsMsgUnfurl, or IsShare, a message shared
 	// from another channel.
@@ -40,6 +44,24 @@ type slackBlock struct {
 	ChannelID string           `json:"channel_id,omitempty"`
 	Range     string           `json:"range,omitempty"`
 	Name      string           `json:"name,omitempty"`
+}
+
+// slackBlocks are a message's or an attachment's blocks, each read on its
+// own: one that isn't a block is left out, and anything but a list of them
+// reads as none.
+type slackBlocks []slackBlock
+
+func (bs *slackBlocks) UnmarshalJSON(b []byte) error {
+	var parts []json.RawMessage
+	_ = json.Unmarshal(b, &parts) // not a list: no parts
+	*bs = nil
+	for _, part := range parts {
+		var block slackBlock
+		if json.Unmarshal(part, &block) == nil {
+			*bs = append(*bs, block)
+		}
+	}
+	return nil
 }
 
 // slackBlockText is a block's text in mrkdwn: a text object ({"type",
@@ -88,7 +110,7 @@ type slackFile struct {
 func (m *slackMessage) attach(raw json.RawMessage) {
 	var parts struct {
 		Attachments []json.RawMessage `json:"attachments"`
-		Blocks      []json.RawMessage `json:"blocks"`
+		Blocks      slackBlocks       `json:"blocks"`
 		Files       []json.RawMessage `json:"files"`
 	}
 	if json.Unmarshal(raw, &parts) != nil {
@@ -111,6 +133,11 @@ func (m *slackMessage) attach(raw json.RawMessage) {
 				said = append(said, strings.TrimPrefix(title+": ", ": ")+value)
 			}
 		}
+		if text := slackBlocksText(a.Blocks); text != "" {
+			// An app may say the same in the older fields, for older clients.
+			words := slackWords(text)
+			said = append(slices.DeleteFunc(said, func(s string) bool { return strings.Contains(words, slackWords(s)) }), text)
+		}
 		if fallback := strings.TrimSpace(a.Fallback); len(said) == 0 && fallback != "" {
 			said = append(said, fallback)
 		}
@@ -125,17 +152,20 @@ func (m *slackMessage) attach(raw json.RawMessage) {
 			more = append(more, "[File: "+name+"]")
 		}
 	}
-	var blocks []slackBlock
-	for _, part := range parts.Blocks {
-		var b slackBlock
-		if json.Unmarshal(part, &b) == nil {
-			blocks = append(blocks, b)
-		}
-	}
 	m.blocks, m.more = "", strings.Join(more, "\n")
-	if text := slackBlocksText(blocks); len(text) > len(strings.TrimSpace(m.Text)) {
+	if text := slackBlocksText(parts.Blocks); len(text) > len(strings.TrimSpace(m.Text)) {
 		m.blocks = text
 	}
+}
+
+// slackWords is text's words alone, each between spaces, so that one text is
+// found in another by whole words, whatever the marks: "Status: Open" in
+// "*Status:* Open", and not "Up" in "Updated". Text without a word is two
+// spaces, found in none.
+func slackWords(text string) string {
+	return " " + strings.Join(strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+	}), " ") + " "
 }
 
 // content is m as its document shows it, in Slack's mrkdwn: its text, or
