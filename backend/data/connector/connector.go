@@ -56,6 +56,12 @@ type Source struct {
 	// token. Nil for a key a person entered, and wherever nothing vends
 	// tokens.
 	Renew *Renewal
+	// KeepSecret stores the secret in place of the connector's stored one,
+	// for a provider that answers a sign-in with the refresh token to use
+	// next. Only the syncer sets it, for a key a person entered: a test of
+	// settings stores nothing. It never fails a read, as the stored secret
+	// still works, and never replaces one a person entered meanwhile.
+	KeepSecret func(ctx context.Context, secret string)
 	// SlackApp is the workspace's install of Helix's Slack app a Slack
 	// connector reads through (SlackCredentialApp), set by the host for its
 	// sync and Test; nil for every other source.

@@ -3,7 +3,9 @@ package syncer
 import (
 	"archive/zip"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -147,8 +149,71 @@ func TestMicrosoftAdsRefreshTokenRunsOut(t *testing.T) {
 	f.run(t, "msads-valid")
 	before := f.snapshotRows(t, "campaign_daily")
 	expired = true
-	f.refuses(t, "msads-expired", "lasts about 90 days", true)
+	f.refuses(t, "msads-expired", "no sync has used it for about 90 days", true)
 	if got := f.snapshotRows(t, "campaign_daily"); len(before) != 1 || !slices.Equal(got, before) {
 		t.Fatalf("rows = %v, want %v", got, before)
+	}
+}
+
+// Each sync stores the refresh token Microsoft renews and the next signs in
+// with it, so a connector that syncs outlives the token a person entered.
+// One entered during a sync stays, and a store that fails fails no sync.
+func TestMicrosoftAdsStoresTheRenewedRefreshToken(t *testing.T) {
+	day := time.Now().UTC().AddDate(0, 0, -5).Format(time.DateOnly)
+	var used []string
+	var during func()
+	f := microsoftAdsFixture(t, map[string]string{day: "1.00"}, func(w http.ResponseWriter, r *http.Request) {
+		used = append(used, r.FormValue("refresh_token"))
+		if during != nil {
+			during()
+		}
+		// An access token this short is renewed before each call, so one
+		// sync stores several refresh tokens in turn.
+		fmt.Fprintf(w, `{"access_token":"fixture-token","refresh_token":"renewed-%d","expires_in":1}`, len(used))
+	})
+	conn := f.store.connectors["conn-1"]
+	stored := func() map[string]string {
+		t.Helper()
+		plain, err := f.syncer.Keys.Open(conn.SecretCiphertext, conn.SecretKeyID, connector.SecretContext("conn-1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var secret map[string]string
+		if err := json.Unmarshal(plain, &secret); err != nil {
+			t.Fatal(err)
+		}
+		return secret
+	}
+	want := func(token string) map[string]string {
+		return map[string]string{"client_secret": "fixture-secret", "refresh_token": token, "developer_token": "fixture-developer"}
+	}
+
+	f.run(t, "msads-renews")
+	last := fmt.Sprintf("renewed-%d", len(used))
+	if got := stored(); len(used) < 2 || used[0] != "fixture-refresh" || !maps.Equal(got, want(last)) {
+		t.Fatalf("signed in with %v, stored %v, want %v", used, got, want(last))
+	}
+	first := len(used)
+	f.run(t, "msads-next")
+	if used[first] != last {
+		t.Fatalf("the next sync signed in with %q, want %q", used[first], last)
+	}
+
+	// A person enters new credentials while a sync runs.
+	entered, keyID, err := f.syncer.Keys.Seal([]byte(`{"client_secret":"fixture-secret","refresh_token":"entered","developer_token":"fixture-developer"}`),
+		connector.SecretContext("conn-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	during = func() { conn.SecretCiphertext, conn.SecretKeyID = entered, keyID }
+	f.run(t, "msads-edited")
+	if got := stored(); !maps.Equal(got, want("entered")) {
+		t.Fatalf("stored %v over the credentials a person entered", got)
+	}
+
+	during, f.store.renewErr = nil, errors.New("the database is away")
+	f.run(t, "msads-store-fails")
+	if got := stored(); !maps.Equal(got, want("entered")) {
+		t.Fatalf("stored %v", got)
 	}
 }
