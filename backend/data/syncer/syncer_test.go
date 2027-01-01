@@ -53,6 +53,8 @@ type memoryStore struct {
 	// checked counts the tokens vended.
 	breaks  []string
 	checked int
+	// renewErr fails every renewed credential's store.
+	renewErr error
 	// discarded are the cursors a sync of an older account generation
 	// wrote, which the store dropped.
 	discarded []string
@@ -143,6 +145,18 @@ func (m *memoryStore) BreakConnectorAccount(_ context.Context, _, connectorID st
 func (m *memoryStore) MarkConnectorAccountChecked(context.Context, string, string) error {
 	m.checked++
 	return nil
+}
+
+func (m *memoryStore) RenewConnectorSecret(_ context.Context, workspaceID, connectorID string, was, sealed []byte, keyID string) (bool, error) {
+	if m.renewErr != nil {
+		return false, m.renewErr
+	}
+	c := m.connectors[connectorID]
+	if c == nil || c.WorkspaceID != workspaceID || !bytes.Equal(c.SecretCiphertext, was) {
+		return false, nil
+	}
+	c.SecretCiphertext, c.SecretKeyID = sealed, keyID
+	return true, nil
 }
 
 func (m *memoryStore) WorkspaceDeleting(_ context.Context, id string) (bool, error) {

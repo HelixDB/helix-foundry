@@ -66,6 +66,7 @@ type store interface {
 	SumFoundryGraphJobSpend(ctx context.Context, workspaceID string, since time.Time) (int64, error)
 	BreakConnectorAccount(ctx context.Context, workspaceID, connectorID string, generation int, reason string) (bool, error)
 	MarkConnectorAccountChecked(ctx context.Context, workspaceID, connectorID string) error
+	RenewConnectorSecret(ctx context.Context, workspaceID, connectorID string, was, sealed []byte, keyID string) (bool, error)
 	MarkConnectorSyncProgress(ctx context.Context, id, workerID string, state model.ConnectorSyncState, read bool) error
 }
 
@@ -605,7 +606,7 @@ func AccountGeneration(c *model.Connector) *int {
 // credentials opens connectors' credentials with the syncer's keyring and
 // broker, recording each token vended.
 func (s *Syncer) credentials() Credentials {
-	return Credentials{Keys: s.Keys, Accounts: s.Accounts, Checked: s.DB, SlackApps: s.SlackApps}
+	return Credentials{Keys: s.Keys, Accounts: s.Accounts, Checked: s.DB, Renewals: s.DB, SlackApps: s.SlackApps}
 }
 
 // Release gives back what a connector's change cursor holds on its source,
