@@ -5695,8 +5695,7 @@ function prepareDatabase(
   ];
   if (c.ca && !c.ca.includes("-----BEGIN CERTIFICATE-----"))
     return invalid("the CA certificate is not a PEM certificate");
-  // The site names cursor columns for SQL Server only, which follows
-  // tables by them; the WFE checks them as Snowflake's.
+  // The WFE checks cursor columns as Snowflake's.
   const cursorColumns: Record<string, string> = {};
   for (const [table, column] of Object.entries(c.cursorColumns || {})) {
     const [t, col] = [table.trim(), column.trim()];

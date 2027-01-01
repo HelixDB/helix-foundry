@@ -2610,7 +2610,7 @@ export type ConnectionForm =
       schema: string;
       tls: "verify" | "disable";
       ca: string;
-      // "TABLE COLUMN", one per line; SQL Server only.
+      // "TABLE COLUMN", one per line.
       cursorColumns: string;
       // Change data capture; PostgreSQL and MySQL only (cdcMethod).
       cdc: boolean;
@@ -3806,11 +3806,11 @@ export function databuddyWebsites(text: string): string[] {
 }
 
 /**
- * The cursor columns a Snowflake, Oracle, Databricks, SAP HANA, SQL Server or
- * ClickHouse form names, or a MongoDB form's cursor fields: a line per table
+ * The cursor columns a Snowflake, Oracle, Databricks, SAP HANA, PostgreSQL,
+ * MySQL, SQL Server or ClickHouse form names, or a MongoDB form's cursor fields: a line per table
  * (Snowflake's, Oracle's and SAP HANA's SCHEMA.TABLE, Databricks'
- * CATALOG.SCHEMA.TABLE, SQL Server's table in the schema, ClickHouse's
- * DATABASE.TABLE, MongoDB's DATABASE.COLLECTION, BigQuery's DATASET.TABLE or
+ * CATALOG.SCHEMA.TABLE, PostgreSQL's, MySQL's and SQL Server's table alone,
+ * ClickHouse's DATABASE.TABLE, MongoDB's DATABASE.COLLECTION, BigQuery's DATASET.TABLE or
  * PROJECT:DATASET.TABLE) and then the column, apart by spaces, a colon or an
  * equals sign; the table's name may hold spaces and colons, the column's
  * none. A line without both is left out; the WFE checks the rest.
@@ -4443,8 +4443,7 @@ export function toConfig(
     case "postgres":
     case "mysql":
     case "sqlserver": {
-      const cursorColumns =
-        form.kind === "sqlserver" ? parseCursorColumns(form.cursorColumns) : {};
+      const cursorColumns = parseCursorColumns(form.cursorColumns);
       const db: DatabaseConnectorConfig = {
         host: form.host.trim(),
         port: Number(form.port) || 0,

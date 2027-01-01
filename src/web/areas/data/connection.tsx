@@ -415,8 +415,8 @@ function details(
         value: g.repos?.length
           ? g.repos.join(", ")
           : c.account
-            ? "Every repository Helix Foundry is installed on that it can see"
-            : "Every repository the token reads",
+            ? "Every repository Helix Foundry is installed on that it can see (of more than 100, the 100 pushed to last)"
+            : "Every repository the token reads (of more than 100, the 100 pushed to last)",
       },
       { label: "Review history", value: plural(g.reviewDays || 90, "day") },
     );
@@ -482,7 +482,7 @@ function details(
               ? "TLS, verified with your CA"
               : "TLS, verified",
       },
-      ...(c.kind === "sqlserver"
+      ...(c.kind === "sqlserver" || Object.keys(d.cursorColumns || {}).length
         ? [
             {
               label: "Cursor columns",

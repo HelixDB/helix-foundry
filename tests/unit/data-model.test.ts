@@ -2010,7 +2010,7 @@ describe("credential forms", () => {
         cursorColumns: { Customers: "rv" },
       },
     });
-    // The other database kinds follow tables by their log, not a cursor.
+    // PostgreSQL and MySQL follow tables by a cursor too, below log capture.
     expect(
       toConfig({
         ...emptyForm("postgres"),
@@ -2020,7 +2020,7 @@ describe("credential forms", () => {
         password: "p",
         cursorColumns: "orders updated_at",
       } as ConnectionForm),
-    ).not.toHaveProperty("postgres.cursorColumns");
+    ).toHaveProperty("postgres.cursorColumns", { orders: "updated_at" });
     const stored = {
       sqlserver: {
         host: "sql.example.com",
