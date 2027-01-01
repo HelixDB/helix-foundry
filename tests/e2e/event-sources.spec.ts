@@ -1320,7 +1320,7 @@ test("pauses an API source once its allowance is spent: its spend line says so, 
     })
     .toBe("ready");
 
-  await mock.configure({ eventSetAllowanceSpent: true });
+  await mock.configure({ aiUsedPermille: 1000 });
   await page.goto(`/data/connections/${source}`);
   const until = nextMonth();
   await expect(detail(page, "Extraction")).toContainText(

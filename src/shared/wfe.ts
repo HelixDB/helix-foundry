@@ -594,7 +594,10 @@ export type OpenBillingPortalResponse = { portalUrl?: string };
  * workspace is FAILED_PRECONDITION with reason FOUNDRY_PRO_REQUIRED; Max
  * passes every Pro gate. Work asked for in a workspace whose plan has ended
  * (contract/plan-work.json) is FAILED_PRECONDITION with reason
- * FOUNDRY_PLAN_ENDED and a message for whoever reads it.
+ * FOUNDRY_PLAN_ENDED and a message for whoever reads it. Work a model does
+ * asked for once the workspace has used the AI its plan includes is the same
+ * with reason FOUNDRY_AI_ALLOWANCE_USED, and its metadata's `resets_at` is
+ * when it starts over, left out when nothing says it will.
  */
 export type ErrorInfo = {
   "@type": "type.googleapis.com/google.rpc.ErrorInfo";
@@ -604,6 +607,7 @@ export type ErrorInfo = {
 };
 export const FOUNDRY_PRO_REQUIRED = "FOUNDRY_PRO_REQUIRED";
 export const FOUNDRY_PLAN_ENDED = "FOUNDRY_PLAN_ENDED";
+export const FOUNDRY_AI_ALLOWANCE_USED = "FOUNDRY_AI_ALLOWANCE_USED";
 
 // ---------------------------------------------------------------- Usage
 // GET /v1/workspaces/{workspaceId}/foundry/usage: the workspace's AI spend

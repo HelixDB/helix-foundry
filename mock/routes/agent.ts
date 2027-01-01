@@ -62,6 +62,7 @@ import type {
   Project,
   Tenant,
 } from "../../src/shared/wfe";
+import { FOUNDRY_AI_ALLOWANCE_USED } from "../../src/shared/wfe";
 import {
   fail,
   id,
@@ -109,6 +110,7 @@ import {
 } from "../../src/web/areas/automations/model";
 import { definitionChanges } from "../../src/web/areas/ontology/version-changes-model";
 import { automationRoutes, workspaceAutomations } from "./automations";
+import { aiUsedUp, allowanceRefusal, usedUpWords } from "../allowance";
 import { PLAN_ENDED, stopped } from "./billing";
 import {
   VISUALS,
@@ -679,6 +681,24 @@ function advance(t: StoredTurn) {
     if (stopped(t.workspaceId)) {
       t.status = "failed";
       t.error = PLAN_ENDED;
+      t.finishedAt = now();
+      ended(t);
+      return;
+    }
+    // An agent's step waits until there is more AI to spend; a helper's turn
+    // runs on its owner's subscription.
+    if (
+      aiUsedUp(t.workspaceId) &&
+      (state.threads.find((x) => x.id === t.threadId)?.runtime ?? "api") ===
+        "api"
+    ) {
+      if (t.kind === "automation") {
+        t.at = at;
+        return;
+      }
+      const m = membership(t.workspaceId, t.userId);
+      t.status = "failed";
+      t.error = usedUpWords(t.workspaceId, isReply(m) ? undefined : m.role);
       t.finishedAt = now();
       ended(t);
       return;
@@ -2974,20 +2994,20 @@ const questionRef = (ontologyId: string, q: FoundryQuestion) => ({
 });
 
 /**
- * What Founder says when the Analyst refused its question: a limit the
- * Analyst keeps (200 questions an hour, the month's question budget; a
- * grantee's own 10 an hour and month's $10) is the limit on questions,
- * said in those words, not Founder's own. People never read the name
- * Analyst: Founder's answers from the data are its own.
+ * What Founder says when the Analyst refused its question: the hour's limit
+ * (200 a workspace; a grantee's own 10) is the limit on questions, said in
+ * those words, not Founder's own, and a workspace whose AI is used up is
+ * told so in the refusal's words. People never read the name Analyst:
+ * Founder's answers from the data are its own.
  */
 function askRefusal(r: MockReply, o: StoredOntology, who: Who) {
   const message = why(r).replace(/\.$/, "");
-  if (who === "grantee" && (r.status === 429 || /\bmonth\b/.test(message)))
+  const { details } = r.body as { details?: { reason?: string }[] };
+  if (details?.[0]?.reason === FOUNDRY_AI_ALLOWANCE_USED) return `${message}.`;
+  if (who === "grantee" && r.status === 429)
     return `Your question was refused: ${message}. That's the limit on your questions, not on me.`;
   if (r.status === 429)
     return "This workspace has asked as many questions of the data as it may this hour: that limit is on questions, not on me. Ask again later.";
-  if (/\bmonth\b/.test(message))
-    return "This workspace has used the month's budget for questions of the data: that limit is on questions, not on me. It starts again next month.";
   if (/\bno load to ask\b/.test(message))
     return `${o.name} has nothing loaded to ask yet. Load it, and I can answer questions about it.`;
   return `I couldn't ask that of the data: ${message}.`;
@@ -5340,7 +5360,10 @@ export const agentRoutes: MockRoute[] = [
       const runtime = thread?.runtime ?? workspaceRuntime(ws);
       const offline = hostOffline(ws, runtime);
       if (offline) return offline;
-      const ai = runtime === "api" ? aiRefusal(ws) : undefined;
+      const ai =
+        runtime === "api"
+          ? aiRefusal(ws) || allowanceRefusal(ws, req)
+          : undefined;
       if (ai) return ai;
       // A pick the thread's runtime offers (the backend's agentPick): the
       // worker's on the setting, a helper's on every online helper's CLI.

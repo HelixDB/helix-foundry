@@ -958,7 +958,7 @@ describe("mock source grants", () => {
       expect(held.ok).toBeDefined();
     });
 
-    it("gives a grantee its own budget, and refusals that say nothing of the workspace", async () => {
+    it("gives a grantee its own hour, and refusals that say nothing of the workspace", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: false, now: Date.now() });
       await loaded();
       await grant(user("usr_eve"), [customersTable]);
@@ -967,14 +967,11 @@ describe("mock source grants", () => {
       const budget = async () =>
         (await eve("GET", `${O}/questions`)).body.budget;
       expect(await budget()).toMatchObject({
-        monthlyUsdMicros: "10000000",
+        unmetered: true,
+        monthlyUsdMicros: "0",
         spentUsdMicros: "0",
         hourlyLimit: 10,
       });
-      // Someone else's spend isn't in it.
-      Object.assign(config, { askSpentUsdMicros: 1_000_000 });
-      expect((await budget()).spentUsdMicros).toBe("0");
-      Object.assign(config, { askSpentUsdMicros: 0 });
       // Its own hour.
       for (const i of Array.from({ length: 10 }, (_, n) => n))
         expect((await ask(eve, `own${i}`)).status).toBe(200);
@@ -983,29 +980,15 @@ describe("mock source grants", () => {
       expect(own.body.message).toBe(
         "you have asked 10 questions in the last hour; try again later",
       );
-      // Its own month, its live questions at their caps.
+      // The workspace's AI, used up: in words that say nothing of it.
       later(3_700_000);
-      Object.assign(config, { askGranteeSpentUsdMicros: 9_800_000 });
-      expect(Number((await budget()).spentUsdMicros)).toBeGreaterThan(
-        9_800_000,
+      Object.assign(config, { aiUsedPermille: 1000 });
+      const used = await ask(eve, "own11");
+      expect(used.status).toBe(400);
+      expect(used.body.message).toMatch(
+        /^Questions are paused here until \d+ \w+\.$/,
       );
-      const spent = await ask(eve, "own11");
-      expect(spent.status).toBe(400);
-      expect(spent.body.message).toBe(
-        "you have spent this month's $10.00 of questions",
-      );
-      Object.assign(config, { askGranteeSpentUsdMicros: 0 });
-      // The workspace's month, in words that don't say what it spent.
-      Object.assign(config, { askSpentUsdMicros: 30_000_000 });
-      const month = await ask(eve, "own12");
-      expect(month.status).toBe(400);
-      expect(month.body.message).toBe(
-        "this workspace's questions are used up for the month",
-      );
-      expect((await ask(call as typeof eve, "ada1")).body.message).toContain(
-        "the workspace has spent this month's",
-      );
-      Object.assign(config, { askSpentUsdMicros: 0 });
+      Object.assign(config, { aiUsedPermille: 0 });
       // The workspace's hour, likewise.
       later(3_700_000);
       for (const i of Array.from({ length: 200 }, (_, n) => n))

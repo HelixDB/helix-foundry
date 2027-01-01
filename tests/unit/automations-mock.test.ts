@@ -482,6 +482,23 @@ describe("runs", () => {
     expect(cards.body.actions.map((x: any) => x.status)).toEqual(["prepared"]);
   });
 
+  it("waits at a Founder step while the workspace's AI is used up, and goes on by itself", async () => {
+    const a = await active(
+      chain(
+        manual,
+        node("look", "assistant", {
+          instruction: "Which ontologies are there?",
+          allow: [],
+        }),
+      ),
+    );
+    Object.assign(config, { aiUsedPermille: 1000 });
+    const { run } = (await runNow(a.id)).body;
+    expect((await ran(a.id, run.id)).status).toBe("running");
+    Object.assign(config, { aiUsedPermille: 0 });
+    expect((await ran(a.id, run.id)).status).toBe("succeeded");
+  });
+
   it("stops at a failed step, holds the next run back, and pauses at the third", async () => {
     Object.assign(config, { agentOutcome: "fail" });
     const a = await active(

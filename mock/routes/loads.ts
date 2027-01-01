@@ -92,14 +92,9 @@ import {
   type MockRequest,
   type MockRoute,
 } from "../http";
-import {
-  PROD_STAMP,
-  config,
-  onReset,
-  LOCAL_TOKEN,
-  hostedLimit,
-} from "../state";
+import { PROD_STAMP, config, onReset, LOCAL_TOKEN } from "../state";
 import { tracked } from "./workflows";
+import { aiUsedUp, allowanceRefusal, usedUpWords } from "../allowance";
 import { aiModel } from "./ai";
 import { isFoundryPro, stopped } from "./billing";
 import { connectionName, storedConnector, workspaceConnectors } from "./data";
@@ -120,7 +115,7 @@ import {
   loadDocuments,
   setExtraction,
   loadModelReads,
-  spentAllowance,
+  uploadedIn,
   wakeReads,
 } from "./documents";
 import {
@@ -171,11 +166,11 @@ import { sourceId } from "./ontology-agent";
 //   upload or move into a set its version reads (documentArrived), by a
 //   connector's sync writing one, or by making a load current. An API
 //   source's documents (a set with an allowance) never join a load a
-//   person's job is writing: its end owes the extract that reads them. A
-//   job no person started holds back the documents of a set whose
-//   allowance is spent (heldBack): it reads the others, then ends
-//   budget_exhausted naming the API source, as the graph worker does, and
-//   no extract is owed for them alone; a person's job reads them.
+//   person's job is writing: its end owes the extract that reads them.
+// - either, with the workspace's AI used up (../allowance.ts): it stops with
+//   what it has, budget_exhausted, its load partial, and goes on by itself
+//   once there is more (wakeForAllowance). A person who asks for a load that
+//   would read documents is refused.
 // - delete: removes one load that is deleting, oldest first, once nothing
 //   else runs; a new load stops it and it runs again after.
 // When a job ends: retention (the current load, one to roll back to and the
@@ -336,13 +331,6 @@ type Knobs = {
   >;
 };
 const knobs = config as typeof config & Knobs;
-/**
- * A workspace's month of loads (foundry.graph.monthly_usd): dev's $100, or
- * prod's $50 with MOCK_STAMP=prod.
- */
-export const MONTH_CAP_MICROS = hostedLimit(
-  PROD_STAMP ? 50_000_000 : 100_000_000,
-);
 const STEP_MS = 1200,
   DOCUMENT_USD_MICROS = 18_400,
   // A load's cap (foundry.graph.max_job_usd): dev's $20, or prod's $10; an
@@ -480,6 +468,8 @@ type StoredJob = {
   // A load job that failed for a reason that may pass: its load can be
   // continued.
   continuable?: boolean;
+  // It stopped for the workspace's AI, used up, with documents to read.
+  awaitsAllowance?: boolean;
   // A reload's: what it asked and pinned (StoredReload); unset on every
   // other kind.
   reload?: StoredReload;
@@ -2204,27 +2194,6 @@ const waiting = (loadId: string) => [
   // queueFoundryExtract counts its owed `remap` rows).
   ...(state.rereads.get(loadId) ?? []),
 ];
-/**
- * The documents of a load that a job no person started holds back unsent,
- * by id, each with the API source whose spent allowance holds it
- * (./documents.ts spentAllowance), as the graph worker holds them; a
- * person's job holds none.
- */
-function heldBack(loadId: string, by: RequestedBy) {
-  return new Map(
-    by === "person"
-      ? []
-      : loadDocuments(loadId).flatMap((d) => {
-          const held = spentAllowance(d.setId);
-          return held ? [[d.id, held] as const] : [];
-        }),
-  );
-}
-/** A job's load's documents waiting, but those it holds back (heldBack). */
-function sendable(j: StoredJob) {
-  const held = heldBack(j.loadId, j.requestedBy);
-  return waiting(j.loadId).filter((d) => !held.has(d));
-}
 // Documents uploaded while a job ran, which it reads before it finishes.
 const unread = (j: StoredJob) =>
   loadDocuments(j.loadId)
@@ -2313,14 +2282,14 @@ function chain(ontologyId: string, at: number) {
   const owed = state.owed.delete(ontologyId);
   const current = loadById(currentLoadId(ontologyId) || "");
   if (owed && current) joinScope(current);
-  // Only documents it may send: one held back once is not tried again.
-  const held = current ? heldBack(current.id, "system") : new Map();
+  // Documents that wait for more AI are read once there is some
+  // (wakeForAllowance).
   if (
     o &&
     owed &&
     current &&
-    waiting(current.id).some((d) => !held.has(d)) &&
-    monthSpend(o.workspaceId) < MONTH_CAP_MICROS
+    waiting(current.id).length &&
+    !awaitsAllowance(ontologyId)
   ) {
     create(ontologyId, current, "extract", "system", at);
     return;
@@ -2485,7 +2454,7 @@ function advance(j: StoredJob) {
           j.kind === "extract" ||
           (j.kind === "load" && j.phase === "documents")
         ) {
-          j.queue = sendable(j);
+          j.queue = waiting(j.loadId);
           j.documentsTotal = j.queue.length;
         }
         break;
@@ -2556,11 +2525,17 @@ function advance(j: StoredJob) {
             );
           }
         }
-        j.queue = sendable(j);
+        j.queue = waiting(j.loadId);
         j.documentsTotal = j.queue.length;
         j.phase = "documents";
         break;
       case "documents": {
+        // It stops with what it has, and goes on by itself once there is
+        // more (wakeForAllowance).
+        if (aiUsedUp(j.workspaceId)) {
+          j.awaitsAllowance = true;
+          return finish(j, "budget_exhausted", due, usedUpWords(j.workspaceId));
+        }
         readOrReread(j, j.queue.shift()!, iso(due));
         markLoad(
           tenantGraph(j.tenantId).view(j.loadId),
@@ -2594,8 +2569,7 @@ function advance(j: StoredJob) {
         // finishes, when that load is (or now becomes) current.
         const current =
           j.kind === "load" || currentLoadId(j.ontologyId) === j.loadId;
-        const held = heldBack(j.loadId, j.requestedBy);
-        const late = current ? unread(j).filter((d) => !held.has(d)) : [];
+        const late = current ? unread(j) : [];
         if (late.length) {
           j.queue = late;
           j.documentsTotal += late.length;
@@ -2609,17 +2583,6 @@ function advance(j: StoredJob) {
             "budget_exhausted",
             due,
             `the load spent its $${(LOAD_CAP_MICROS / 1e6).toFixed(2)} cap`,
-          );
-        // What it held back waits for next month or a person's load.
-        const stop = waiting(j.loadId)
-          .map((d) => held.get(d))
-          .find(Boolean);
-        if (stop)
-          return finish(
-            j,
-            "budget_exhausted",
-            due,
-            `the API source ${JSON.stringify(stop.source)} spent its $${(stop.max / 1e6).toFixed(2)} of this month's extraction by work no one started; its newest pieces wait for next month or a load a person starts`,
           );
         return finish(j, "succeeded", due);
       }
@@ -2643,11 +2606,48 @@ function advance(j: StoredJob) {
   }
 }
 
+/**
+ * The newest job that writes documents, when it stopped for the workspace's
+ * AI with some of its load's left to read, and no newer load took that one's
+ * place.
+ */
+function awaitsAllowance(ontologyId: string) {
+  const job = jobsOf(ontologyId).find(
+      (j) => j.kind !== "delete" && j.kind !== "resend",
+    ),
+    load = job?.awaitsAllowance ? loadById(job.loadId) : undefined;
+  return job &&
+    (load?.status === "ready" || load?.status === "partial") &&
+    waiting(load.id).length &&
+    !superseded(load)
+    ? { job, load }
+    : undefined;
+}
+
+/**
+ * Goes on with the load that waits for AI, once there is some: an extract
+ * into the current load, or a load job for one that isn't current yet, which
+ * its end makes current as it would have (QueueFoundryAllowanceWake).
+ */
+function wakeForAllowance(ontologyId: string) {
+  const stop = awaitsAllowance(ontologyId);
+  if (!stop || jobsOf(ontologyId).some(live)) return;
+  const { job, load } = stop;
+  if (aiUsedUp(load.workspaceId)) return;
+  if (currentLoadId(ontologyId) === load.id) {
+    create(ontologyId, load, "extract", job.requestedBy);
+    return;
+  }
+  Object.assign(load, { status: "writing", finishedAt: null });
+  create(ontologyId, load, "load", job.requestedBy).phase = "documents";
+}
+
 /** Brings an ontology's jobs up to now, chained ones included. */
 export function advanceLoads(ontologyId: string) {
   // PDFs read since: their sets' readers read them now.
   wakeReads();
   applyReleases(ontologyId);
+  wakeForAllowance(ontologyId);
   for (let seen = -1; seen !== state.jobs.length; ) {
     seen = state.jobs.length;
     jobsOf(ontologyId).forEach(advance);
@@ -2715,7 +2715,7 @@ function create(
  * that one reads the set; a live job reads it, or its end queues the
  * extract that does (OWED); with none live, an extract of the current load
  * reads it (QUEUED, the requester's work) unless that load holds it already
- * (HELD) or the month's budget is spent (NO_BUDGET). A document of a set
+ * (HELD). A document of a set
  * with an allowance never joins a load a person's job is writing: that
  * person never pays for it, and the job's end owes the extract that reads
  * it, no one's work. A PDF whose text is still being read (`reading`) only
@@ -2757,8 +2757,6 @@ export function documentArrived(
   const current = readers[0]!;
   if (!waiting(current.id).includes(documentId))
     return "FOUNDRY_DOCUMENT_READ_OUTCOME_HELD";
-  if (monthSpend(o.workspaceId) >= MONTH_CAP_MICROS)
-    return "FOUNDRY_DOCUMENT_READ_OUTCOME_NO_BUDGET";
   create(ontologyId, current, "extract", by === "person" ? "person" : "system");
   return "FOUNDRY_DOCUMENT_READ_OUTCOME_QUEUED";
 }
@@ -3196,6 +3194,7 @@ function queueReload(
   clientToken: string,
   subgraphs: string[],
   versionId: string | undefined,
+  req: MockRequest,
 ): MockReply {
   advanceLoads(o.id);
   const l = loadById(loadId);
@@ -3271,11 +3270,10 @@ function queueReload(
       );
   }
   if (!target || !from) return fail("NOT_FOUND", "ontology version not found");
-  if (monthSpend(o.workspaceId) >= MONTH_CAP_MICROS)
-    return fail(
-      "FAILED_PRECONDITION",
-      `the workspace has spent this month's $${(MONTH_CAP_MICROS / 1e6).toFixed(2)} of loads`,
-    );
+  if (remapTo !== undefined) {
+    const used = loadRefusal(o, remapTo, req);
+    if (used) return used;
+  }
   if (jobsOf(o.id).some(live))
     return fail(
       "FAILED_PRECONDITION",
@@ -3697,11 +3695,25 @@ export function loadNow(o: StoredOntology, versionId: string): StoredLoad {
 
 const tokenReused = () =>
   fail("INVALID_ARGUMENT", "client_token was already used for another request");
-const monthSpent = () =>
-  fail(
-    "FAILED_PRECONDITION",
-    `the workspace has spent this month's $${(MONTH_CAP_MICROS / 1e6).toFixed(2)} of loads`,
-  );
+
+/**
+ * Why a load of `versionId` that `req`'s caller asks is refused once the
+ * workspace's AI is used up (requireLoadAllowance): it would read documents.
+ * One that only writes tables is never refused.
+ */
+function loadRefusal(
+  o: StoredOntology,
+  versionId: string,
+  req: MockRequest,
+): MockReply | undefined {
+  const mappings = String(
+      ontologyVersion(o.id, versionId)?.definition.mappings_toml || "",
+    ),
+    read = versionScope(o.id, versionId).filter((s) => isRouted(mappings, s));
+  return uploadedIn(o.workspaceId, read)
+    ? allowanceRefusal(o.workspaceId, req)
+    : undefined;
+}
 
 /**
  * Makes way for a load's job, or refuses it while a load or extract is live.
@@ -3734,6 +3746,7 @@ function continueLoad(
   o: StoredOntology,
   loadId: string,
   clientToken: string,
+  req: MockRequest,
 ): MockReply {
   advanceLoads(o.id);
   const l = loadsOf(o.id).find((x) => x.id === loadId);
@@ -3750,7 +3763,8 @@ function continueLoad(
   )
     return tokenReused();
   if (!l) return fail("NOT_FOUND", "load not found");
-  if (monthSpend(o.workspaceId) >= MONTH_CAP_MICROS) return monthSpent();
+  const used = loadRefusal(o, l.versionId, req);
+  if (used) return used;
   const refuse = (message: string) => fail("FAILED_PRECONDITION", message);
   if (l.status === "deleting")
     return refuse("this load is being deleted already");
@@ -3798,13 +3812,15 @@ function continueLoad(
  * Queues a load of `versionId` on `o` with `clientToken`, as the WFE's
  * create-load does once the request is read: the same token returns its
  * load; a version that is missing or can't be loaded, a live load or
- * extract, or a spent month is refused. A person's work. The new ontology
+ * extract is refused, and, when `asked` is a person's or an agent's request
+ * for it, one that would read documents once the workspace's AI is used up
+ * (loadRefusal). A person's work. The new ontology
  * worker's first draft (loadWhenReady) queues its load this way too.
  * `staged` writes it beside the current load, never made current by its
  * end: refused without a current load, or while another staged load is
  * writing, ready or partial; the same token for another version, or staged
  * differently while the load shows it, is refused. The backend's order: the
- * replay, the version, the month's budget, the staged checks, then a live
+ * replay, the version, the workspace's AI, the staged checks, then a live
  * job.
  */
 export function queueLoad(
@@ -3812,6 +3828,7 @@ export function queueLoad(
   versionId: string,
   clientToken: string,
   staged = false,
+  asked?: MockRequest,
 ): StoredLoad | MockReply {
   advanceLoads(o.id);
   const again = state.loads.find(
@@ -3849,7 +3866,8 @@ export function queueLoad(
     );
   const evaluation = ruleEvaluationRefusal(v.definition);
   if (evaluation) return fail("FAILED_PRECONDITION", evaluation);
-  if (monthSpend(o.workspaceId) >= MONTH_CAP_MICROS) return monthSpent();
+  const used = asked && loadRefusal(o, v.id, asked);
+  if (used) return used;
   if (staged && !currentLoadId(o.id))
     return fail(
       "FAILED_PRECONDITION",
@@ -4005,6 +4023,7 @@ export const loadRoutes: MockRoute[] = [
         body.versionId || "",
         clientToken,
         body.staged === true,
+        req,
       );
       return "clientToken" in l
         ? ok({ load: toLoad(l) } satisfies LoadResponse)
@@ -4079,8 +4098,7 @@ export const loadRoutes: MockRoute[] = [
       joinScope(l);
       if (waiting(l.id).length) {
         if (jobsOf(s.o.id).some(live)) state.owed.add(s.o.id);
-        else if (monthSpend(s.o.workspaceId) < MONTH_CAP_MICROS)
-          create(s.o.id, l, "extract", "person");
+        else create(s.o.id, l, "extract", "person");
       }
       return ok({ load: toLoad(l) } satisfies LoadResponse);
     },
@@ -4116,6 +4134,7 @@ export const loadRoutes: MockRoute[] = [
         clientToken,
         subgraphs,
         typeof body.versionId === "string" ? body.versionId : undefined,
+        req,
       );
     },
   },
@@ -4129,7 +4148,9 @@ export const loadRoutes: MockRoute[] = [
       if (typeof clientToken !== "string" || !clientToken)
         return fail("INVALID_ARGUMENT", "client_token is required");
       const s = ontologyOf(req, true);
-      return isScope(s) ? continueLoad(s.o, req.params.id!, clientToken) : s;
+      return isScope(s)
+        ? continueLoad(s.o, req.params.id!, clientToken, req)
+        : s;
     },
   },
   {

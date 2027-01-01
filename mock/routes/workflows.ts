@@ -26,6 +26,7 @@ import {
   type MockRoute,
 } from "../http";
 import { config, onReset, hostedLimit } from "../state";
+import { aiUsedUp } from "../allowance";
 import { foundryPrecondition } from "./ai";
 import { workflowDemo } from "../fixtures/workflow-demo";
 import { WORKFLOWS_OFF, workflowsOn } from "./access";
@@ -44,7 +45,8 @@ import { insights, starterOf } from "./workflow-insights";
 // (./access.ts), and, holding only part of the ontology, sees and records
 // under only the runs it started (own). Finishing a run that made a call queues its assessment, which
 // ends `assessMs` later with the mock agent's assessment (mockAssessment),
-// held to the engine's assess_result.json in the unit tests; an owner or
+// held to the engine's assess_result.json in the unit tests, and waits while
+// the workspace's AI is used up (../allowance.ts); an owner or
 // admin asks for one again (:assess). A run that made no call isn't
 // assessed, and an old assessment of one counts nowhere (neverCalled). Deleting the ontology leaves its use cases here, unread, as no
 // route reaches them.
@@ -116,8 +118,6 @@ onReset(() => {
 
 /** What one assessment spends in the mock, in millionths of a dollar. */
 export const ASSESSMENT_USD_MICROS = 4200;
-/** The backend's default monthly budget for assessments. */
-export const ASSESSMENTS_CAP_MICROS = 20_000_000;
 
 const state = {
   workflows: [] as StoredWorkflow[],
@@ -210,6 +210,11 @@ function settle(r: StoredRun) {
   if (Date.now() < a.endsAt) {
     // A worker claims it a third of the way in.
     a.status = Date.now() >= a.startsAt ? "running" : "queued";
+    return;
+  }
+  // Work nobody waits for: it waits until there is more AI to spend.
+  if (aiUsedUp(r.workspaceId)) {
+    queueAssessment(r);
     return;
   }
   const finishedAt = now();

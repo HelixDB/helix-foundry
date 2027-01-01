@@ -857,7 +857,6 @@ describe("the mock's usage route", () => {
   });
 
   it("serves the month with every task's cap, the total counting loads, questions and assessments", async () => {
-    (config as { askSpentUsdMicros?: number }).askSpentUsdMicros = 2_500_000;
     const r = await call("GET", "/v1/workspaces/ws_acme/foundry/usage");
     expect(r.status).toBe(200);
     const u = r.body.usage as wfe.FoundryUsage;
@@ -874,9 +873,6 @@ describe("the mock's usage route", () => {
     const spent = Object.fromEntries(
       u.tasks!.map((t) => [t.task, Number(t.spentUsdMicros)]),
     );
-    expect(spent.FOUNDRY_USAGE_TASK_QUESTIONS).toBeGreaterThanOrEqual(
-      2_500_000,
-    );
     expect(Number(u.totalUsdMicros)).toBe(
       spent.FOUNDRY_USAGE_TASK_LOADS! +
         spent.FOUNDRY_USAGE_TASK_QUESTIONS! +
@@ -886,7 +882,6 @@ describe("the mock's usage route", () => {
   });
 
   it("serves loads' and questions' days that add up to their month, and the backend's default limits", async () => {
-    (config as { askSpentUsdMicros?: number }).askSpentUsdMicros = 2_500_000;
     const r = await call("GET", "/v1/workspaces/ws_acme/foundry/usage");
     const u = r.body.usage as wfe.FoundryUsage;
     const spentOf = (task: wfe.FoundryUsageTask) =>
@@ -901,12 +896,6 @@ describe("the mock's usage route", () => {
     expect(daysOf("FOUNDRY_USAGE_TASK_QUESTIONS")).toBe(
       spentOf("FOUNDRY_USAGE_TASK_QUESTIONS"),
     );
-    // What the month spent before falls on its first day.
-    expect(u.days).toContainEqual({
-      day: "2026-10-01T00:00:00Z",
-      task: "FOUNDRY_USAGE_TASK_QUESTIONS",
-      spentUsdMicros: "2500000",
-    });
     expect(r.body.limits).toMatchObject({
       loadMaxUsdMicros: "20000000",
       uploadedDocuments: 2000,

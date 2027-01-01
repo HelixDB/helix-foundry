@@ -4,17 +4,26 @@ import type {
   FoundryUsageResponse,
 } from "../../src/shared/wfe";
 import { ok, type MockRoute } from "../http";
-import { config, isReply, membership, onReset, LOCAL_TOKEN } from "../state";
-import { deepReadUsage, systemSpend } from "./documents";
-import { MONTH_CAP_MICROS, monthSpend, monthSpendDays } from "./loads";
+import {
+  config,
+  isReply,
+  membership,
+  onReset,
+  LOCAL_TOKEN,
+  PROD_STAMP,
+} from "../state";
+import { aiAllowance } from "../allowance";
+import { deepReadUsage } from "./documents";
+import { monthSpend, monthSpendDays } from "./loads";
 import { ASK_LIMITS, spend, spendDays } from "./questions";
-import { ASSESSMENTS_CAP_MICROS, assessmentSpend } from "./workflows";
+import { assessmentSpend } from "./workflows";
 
-// The workspace's AI spend this UTC month by task, as the backend's
-// GetFoundryUsage serves it, from the other routes' in-memory state: loads'
+// How much of the AI its plan includes the workspace has used
+// (../allowance.ts), and its AI spend this UTC month by task, as the
+// backend's GetFoundryUsage serves them, the spend from the other routes' in-memory state: loads'
 // spend (./loads.ts, $100 a month, or prod's $50), API sources' extraction no person
-// started (./documents.ts, which spends none unless `eventSetAllowanceSpent`;
-// part of loads' spend, so the total counts it once), and questions'
+// started (none here; part of loads' spend, so the total counts it once),
+// and questions'
 // settled spend and reservations (./questions.ts, $30, or prod's $15), and
 // review advice's (none: ../review-advice.ts is deterministic), and scanned
 // PDFs read with AI (./documents.ts deepReadUsage, listed unless deep reads
@@ -152,11 +161,11 @@ export const usageRoutes: MockRoute[] = [
               task: "FOUNDRY_USAGE_TASK_LOADS",
               spentUsdMicros: String(loads),
               reservedUsdMicros: "0",
-              capUsdMicros: cap(MONTH_CAP_MICROS),
+              capUsdMicros: cap(PROD_STAMP ? 50_000_000 : 100_000_000),
             },
             {
               task: "FOUNDRY_USAGE_TASK_API_SOURCES",
-              spentUsdMicros: String(systemSpend(m.workspaceId, "events")),
+              spentUsdMicros: "0",
               reservedUsdMicros: "0",
               capUsdMicros: cap(API_SOURCES_CAP_MICROS),
             },
@@ -164,13 +173,13 @@ export const usageRoutes: MockRoute[] = [
               task: "FOUNDRY_USAGE_TASK_QUESTIONS",
               spentUsdMicros: String(questionsSpent),
               reservedUsdMicros: String(questions.reserved),
-              capUsdMicros: cap(ASK_LIMITS.monthlyUsdMicros),
+              capUsdMicros: cap(PROD_STAMP ? 15_000_000 : 30_000_000),
             },
             {
               task: "FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS",
               spentUsdMicros: String(assessed),
               reservedUsdMicros: "0",
-              capUsdMicros: cap(ASSESSMENTS_CAP_MICROS),
+              capUsdMicros: cap(20_000_000),
             },
             {
               task: "FOUNDRY_USAGE_TASK_REVIEW_ADVICE",
@@ -183,6 +192,7 @@ export const usageRoutes: MockRoute[] = [
           days,
         },
         limits: LIMITS,
+        ai: aiAllowance(m.workspaceId),
       } satisfies FoundryUsageResponse);
     },
   },

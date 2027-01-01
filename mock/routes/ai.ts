@@ -798,6 +798,7 @@ export function foundryPrecondition(
   ws: string,
   reason: string,
   message: string,
+  metadata: Record<string, string> = {},
 ) {
   const reply = fail("FAILED_PRECONDITION", message);
   return {
@@ -809,7 +810,7 @@ export function foundryPrecondition(
           "@type": "type.googleapis.com/google.rpc.ErrorInfo",
           reason,
           domain: "foundry.helix-db.com",
-          metadata: { workspace_id: ws },
+          metadata: { workspace_id: ws, ...metadata },
         },
       ],
     },

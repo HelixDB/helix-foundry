@@ -45,6 +45,7 @@ import {
   type Membership,
   hostedLimit,
 } from "../state";
+import { aiUsedUp } from "../allowance";
 import { foundryPrecondition as refused } from "./ai";
 import {
   automationTurn,
@@ -109,7 +110,9 @@ import { roleLevel } from "./roles";
 //   `localMail` stands for its owner having set up SMTP: `sendsMail` in
 //   ../state.ts, the backend's `Host.SendsMail`, which the list's `email`
 //   and whoami's `sendsEmail` say too). A failure stops
-//   the steps after it.
+//   the steps after it. While the workspace's AI is used up
+//   (../allowance.ts) a Founder step, and one whose load reads documents,
+//   waits, and its run with it.
 // A failed run holds the next back 5 minutes, doubling; 3 in a row pause
 // an active automation. A workspace keeps 50 automations and starts 2,000
 // runs a day (`automationRunsPerDay`). `automationClockMs` moves the
@@ -879,7 +882,15 @@ function runAction(r: StoredRun, nodeId: string, a: AutomationAction) {
       const version = currentVersionOf(o.id);
       if (!version)
         return failed("Its ontology has no current version to load.");
-      const queued = queueLoad(o, version, `${r.id}:${nodeId}`);
+      const queued = queueLoad(
+        o,
+        version,
+        `${r.id}:${nodeId}`,
+        false,
+        asOwner(r, {}),
+      );
+      // Out of AI, the step is put back and asked again at the next.
+      if (!("clientToken" in queued) && aiUsedUp(r.workspaceId)) return;
       return "clientToken" in queued
         ? awaiting("load", {
             id: queued.id,

@@ -13,6 +13,7 @@ import type {
   OpenBillingPortalResponse,
 } from "../../src/shared/wfe";
 import { FOUNDRY_PLAN_ENDED, FOUNDRY_PRO_REQUIRED } from "../../src/shared/wfe";
+import { allowanceRenewed } from "../allowance";
 import { fail, id, ok, type MockReply, type MockRoute } from "../http";
 import { escape, page, send } from "../pages";
 import {
@@ -129,7 +130,7 @@ const endedPlan = (
  * Where the workspace stands now, undefined on Free: a trial past its end,
  * and a cancelled plan past its period where trials are on, have ended.
  */
-function held(workspaceId: string): Plan | undefined {
+export function heldPlan(workspaceId: string): Plan | undefined {
   const knob = knobs.foundryPlans?.[workspaceId];
   if (knob) {
     delete knobs.foundryPlans![workspaceId];
@@ -160,9 +161,9 @@ function held(workspaceId: string): Plan | undefined {
   return plans.get(workspaceId);
 }
 
-/** `held`, giving a workspace on Free the trial, or the refusal, it starts with. */
+/** `heldPlan`, giving a workspace on Free the trial, or the refusal, it starts with. */
 function begin(workspaceId: string): Plan | undefined {
-  const p = held(workspaceId);
+  const p = heldPlan(workspaceId);
   if (p || LOCAL_TOKEN !== null || knobs.foundryTrialDays === undefined)
     return p;
   plans.set(
@@ -175,7 +176,7 @@ function begin(workspaceId: string): Plan | undefined {
           endsAt: Date.now() + knobs.foundryTrialDays * DAY,
         },
   );
-  return held(workspaceId);
+  return heldPlan(workspaceId);
 }
 
 /** Why a question or a turn that waited as the plan ended never ran. */
@@ -185,7 +186,7 @@ export const PLAN_ENDED = "the workspace's Foundry plan ended before this ran";
  * backend's claims skip it (Workspaces.Stopped).
  */
 export const stopped = (workspaceId: string) =>
-  LOCAL_TOKEN === null && held(workspaceId)?.state === "ended";
+  LOCAL_TOKEN === null && heldPlan(workspaceId)?.state === "ended";
 // Checkout sessions waiting on the mock's checkout page, by session ID.
 const sessions = new Map<
   string,
@@ -248,14 +249,16 @@ function view(p: Plan | undefined, read = false): FoundryPlan {
  * it: Pro or Max, paid, tried or ended.
  */
 export const isFoundryPro = (workspaceId: string) =>
-  LOCAL_TOKEN !== null || view(held(workspaceId)).tier !== "FOUNDRY_TIER_FREE";
+  LOCAL_TOKEN !== null ||
+  view(heldPlan(workspaceId)).tier !== "FOUNDRY_TIER_FREE";
 
 /**
  * True when the workspace holds Foundry Max, the plan with log capture (CDC),
  * as the WFE's requireLogCapture reads the plan. A local install has every capture.
  */
 export const isFoundryMax = (workspaceId: string) =>
-  LOCAL_TOKEN !== null || view(held(workspaceId)).tier === "FOUNDRY_TIER_MAX";
+  LOCAL_TOKEN !== null ||
+  view(heldPlan(workspaceId)).tier === "FOUNDRY_TIER_MAX";
 
 /** FailedPrecondition with the ErrorInfo the WFE's billingPrecondition adds. */
 function billingPrecondition(
@@ -387,7 +390,7 @@ const endsWithPeriod =
     const req = (body || {}) as Partial<FoundryPlanChangeRequest>;
     const workspaceId = billingManager(req.workspaceId, user.id);
     if (typeof workspaceId !== "string") return workspaceId;
-    const p = held(workspaceId);
+    const p = heldPlan(workspaceId);
     if (p?.state !== "paid")
       return fail(
         "FAILED_PRECONDITION",
@@ -439,7 +442,7 @@ export const billingRoutes: MockRoute[] = [
           "INVALID_ARGUMENT",
           `the promotion code is invalid or does not apply to ${NAME[tier]}`,
         );
-      const current = held(workspaceId);
+      const current = heldPlan(workspaceId);
       const paid = current?.state === "paid" && current;
       if (paid && paid.tier === tier) return ok({ plan: view(paid) });
       const key = `${workspaceId}:${req.clientToken}`;
@@ -458,6 +461,7 @@ export const billingRoutes: MockRoute[] = [
         // plan reads as it was for a moment.
         const before = view(current);
         setFoundryPlan(workspaceId, tier);
+        allowanceRenewed();
         (plans.get(workspaceId) as Paid).staleRead = before;
         return ok({
           plan: before,
@@ -548,6 +552,7 @@ export function handleBillingPage(
   }
   sessions.delete(session);
   setFoundryPlan(waiting.workspaceId, waiting.tier);
+  allowanceRenewed();
   res.writeHead(303, { Location: returnUrl() });
   res.end();
   return true;

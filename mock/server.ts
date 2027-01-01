@@ -60,7 +60,7 @@ import { handleWorkos } from "./workos";
 // ontologyDatabaseHidden, queryLimit, startingQueries, indexesPending, readErrors,
 // s3RoleAccess, legacyDocumentSets, enrichmentStepMs,
 // enrichmentOutcome, documentsPerStream, eventSyncMs, eventCaps,
-// eventSetAllowanceSpent, aiProbeMs, aiProbeOutcome, aiDefault,
+// aiUsedPermille, aiProbeMs, aiProbeOutcome, aiDefault,
 // aiDefaultKind, aiDefaultNamed, aiDetect, aiDefaultExtra, ollamaBundled,
 // aiKinds, memberQueryRead, invoiceOnlyCustomers, rowsLeftOut, healEnabled, healRun, healDismiss,
 // healRowsMeasured, freshInstall, signIn, signInsRunOut, accountBroken,

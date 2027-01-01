@@ -2501,7 +2501,7 @@ describe("mock documents and loads", () => {
     ).toEqual([]);
   });
 
-  it("holds an API source's pieces back from work no one started once its allowance is spent, and a person's load reads them", async () => {
+  it("stops a load once the workspace's AI is used up, pausing its API source's set, and goes on by itself once there is more", async () => {
     Object.assign(config, { loadStepMs: 1000, ontologyStepMs: 100 });
     const source = (
       await call("POST", `${WS}/connectors`, {
@@ -2559,14 +2559,13 @@ describe("mock documents and loads", () => {
     ).toMatchObject({ status: "ready" });
     expect(await waiting()).toEqual([]);
 
-    // Spent: a send's sync writes nothing into the set, which holds t-1.
-    Object.assign(config, { eventSetAllowanceSpent: true });
+    // Used up: a send's sync writes nothing into the set, which holds t-1.
+    Object.assign(config, { aiUsedPermille: 1000 });
     expect((await pieces()).connector.paused).toBe(true);
     await piece("t-2");
     expect((await pieces()).documents).toBe(1);
     // A text field's change is the person's sync: it writes both pieces by
-    // the new field. The extract it owes is no one's: it holds them back,
-    // and ends at the cap naming the source.
+    // the new field. The extract that owes them stops before its first.
     expect(
       (
         await call("PATCH", `${WS}/connectors/${source.id}`, {
@@ -2583,28 +2582,89 @@ describe("mock documents and loads", () => {
         (j: { kind: string; status: string; progress: any }) =>
           `${j.kind}:${j.status}:${j.progress.documentsTotal}`,
       ),
-    ).toEqual(["extract:budget_exhausted:0", "load:succeeded:1"]);
-    expect(held[0].error).toBe(
-      'the API source "Replies" spent its $5.00 of this month\'s extraction by work no one started; its newest pieces wait for next month or a load a person starts',
+    ).toEqual(["extract:budget_exhausted:2", "load:succeeded:1"]);
+    expect(held[0].error).toMatch(
+      /^This workspace has used its AI for this period, .* It resets on /,
     );
     expect(await waiting()).toHaveLength(2);
-    // Held, it is not tried again.
+    // It waits, and isn't tried again meanwhile.
     vi.setSystemTime(Date.now() + 5 * 60_000);
     expect(
       (await call("GET", `${O}/loads/${first.id}`)).body.load.jobs,
     ).toHaveLength(2);
 
-    // A load a person starts reads them.
-    const second = (
-      await call("POST", `${O}/loads`, { versionId: v, clientToken: "ada-2" })
-    ).body.load;
+    // There is more: it goes on by itself.
+    Object.assign(config, { aiUsedPermille: 0 });
+    await call("GET", `${O}/loads`);
     vi.setSystemTime(Date.now() + 60_000);
-    const read = (await call("GET", `${O}/loads/${second.id}`)).body.load;
-    expect(read).toMatchObject({ status: "ready" });
+    const read = (await call("GET", `${O}/loads/${first.id}`)).body.load;
+    expect(read).toMatchObject({ status: "ready", current: true });
     expect(read.jobs.map((j: { status: string }) => j.status)).toEqual([
+      "succeeded",
+      "budget_exhausted",
       "succeeded",
     ]);
     expect(await waiting()).toEqual([]);
+  });
+
+  it("goes on by itself with a load that stopped for the workspace's AI, making it current as its end would have", async () => {
+    Object.assign(config, { loadStepMs: 1000 });
+    await uploaded("contract.md", CONTRACT);
+    const start = async (clientToken: string) =>
+      (
+        await call("POST", `${O}/loads`, {
+          versionId: "ver_seed_3",
+          clientToken,
+        })
+      ).body.load.id as string;
+    const read = async (id: string) =>
+      (await call("GET", `${O}/loads/${id}`)).body.load;
+    const wait = (ms: number) => vi.setSystemTime(Date.now() + ms);
+    // The only one, stopped after its tables: partial, and current.
+    const first = await start("first");
+    Object.assign(config, { aiUsedPermille: 1000 });
+    wait(60_000);
+    expect(await read(first)).toMatchObject({
+      status: "partial",
+      current: true,
+      jobs: [{ kind: "load", status: "budget_exhausted" }],
+    });
+    // A person who asks for another is refused: it would read the document.
+    const refused = await call("POST", `${O}/loads`, {
+      versionId: "ver_seed_3",
+      clientToken: "refused",
+    });
+    expect(refused.body.details[0].reason).toBe("FOUNDRY_AI_ALLOWANCE_USED");
+    Object.assign(config, { aiUsedPermille: 0 });
+    await read(first);
+    wait(60_000);
+    expect(await read(first)).toMatchObject({
+      status: "ready",
+      jobs: [
+        { kind: "extract", status: "succeeded" },
+        { kind: "load", status: "budget_exhausted" },
+      ],
+    });
+    // A second, beside it: its own load goes on, then takes its place.
+    const second = await start("second");
+    Object.assign(config, { aiUsedPermille: 1000 });
+    wait(60_000);
+    expect(await read(second)).toMatchObject({
+      status: "partial",
+      current: false,
+    });
+    expect((await read(first)).current).toBe(true);
+    Object.assign(config, { aiUsedPermille: 0 });
+    expect((await read(second)).status).toBe("writing");
+    wait(60_000);
+    expect(await read(second)).toMatchObject({
+      status: "ready",
+      current: true,
+      jobs: [
+        { kind: "load", status: "succeeded" },
+        { kind: "load", status: "budget_exhausted" },
+      ],
+    });
   });
 
   it("lets a new load go before a delete, which runs again after it", async () => {
@@ -3174,7 +3234,6 @@ describe("mock documents and loads", () => {
       model: expect.any(String),
       estimateUsdMicros: "1160",
       maxUsdMicros: "4456",
-      monthLeftUsdMicros: "10000000",
     });
     // Only a scan is read with AI, and only an owner or admin asks.
     const terms = await uploaded("terms.pdf", TERMS);
@@ -3199,7 +3258,6 @@ describe("mock documents and loads", () => {
     expect(await quote()).toMatchObject({
       available: false,
       existing: "FOUNDRY_FILE_READ_STATE_READING",
-      monthLeftUsdMicros: String(10_000_000 - 4456),
     });
     // Asking again while it reads changes nothing.
     expect(
@@ -3235,7 +3293,7 @@ describe("mock documents and loads", () => {
     });
   });
 
-  it("says why a scan can't be read with AI, and refuses one past the month's budget", async () => {
+  it("says why a scan can't be read with AI, and refuses one once the workspace's AI is used up", async () => {
     const scan = await uploaded("scan.pdf", textPdf([[], []]));
     vi.setSystemTime(Date.now() + 2_000);
     const ask = () => call("POST", `${DOCS}/${scan.id}:deep-read`, {});
@@ -3258,25 +3316,15 @@ describe("mock documents and loads", () => {
     }
     Object.assign(config, {
       deepReadUnavailable: undefined,
-      deepReadSpentUsdMicros: 9_999_000,
-    });
-    const quote = (await call("GET", `${DOCS}/${scan.id}:deep-read`)).body
-      .quote;
-    expect(quote).toMatchObject({
-      available: false,
-      unavailable: "FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET",
-      monthLeftUsdMicros: "1000",
+      aiUsedPermille: 1000,
     });
     const refused = await ask();
     expect([refused.status, reason(refused)]).toEqual([
       400,
-      "FOUNDRY_DEEP_READ_BUDGET",
+      "FOUNDRY_AI_ALLOWANCE_USED",
     ]);
     // A deep read that finds no text fails for good, and may be asked again.
-    Object.assign(config, {
-      deepReadSpentUsdMicros: 0,
-      deepReadOutcome: "fail",
-    });
+    Object.assign(config, { aiUsedPermille: 0, deepReadOutcome: "fail" });
     expect((await ask()).status).toBe(200);
     vi.setSystemTime(Date.now() + 4_000);
     expect(

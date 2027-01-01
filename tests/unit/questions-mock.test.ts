@@ -231,7 +231,7 @@ describe("mock questions", () => {
     expect(stream.complete).toBe(false);
     // Mid-thread, the list holds the claim back from the month.
     expect((await call("GET", Q)).body.budget).toMatchObject({
-      monthlyUsdMicros: "30000000",
+      monthlyUsdMicros: "0",
       spentUsdMicros: "0",
       reservedUsdMicros: "500000",
       questionUsdMicros: "500000",
@@ -711,12 +711,12 @@ describe("mock questions", () => {
       error:
         "waiting: 4 of the workspace's questions are running, the most at once",
     });
-    // A running question is charged what it reserved, and frees its place.
+    // A running question is charged what it reported, and frees its place.
     const cancelled = (await call("POST", `${Q}/${a.id}:cancel`, {})).body
       .question;
     expect(cancelled).toMatchObject({
       status: "cancelled",
-      usdMicros: "500000",
+      usdMicros: "0",
       reservedMicros: "0",
     });
     // Cancelling it again is the same answer.
@@ -814,42 +814,12 @@ describe("mock questions", () => {
     expect((await ask({ loadId: load })).status).toBe(200);
   });
 
-  it("holds the month's budget: refused, waiting on reservations, failed at its claim", async () => {
-    const { load } = await loaded();
-    const SPENT = [
-      400,
-      "the workspace has spent this month's $30.00 of questions",
-    ];
-    // What the month spent and a question's cap pass the budget.
-    Object.assign(config, { askStepMs: 10, askSpentUsdMicros: 29_600_000 });
-    expect(refusal(await ask({ loadId: load }))).toEqual(SPENT);
-    // Another question's reservation leaves too little: it waits, queued.
-    Object.assign(config, { askStepMs: 100, askSpentUsdMicros: 29_200_000 });
-    const a = (await ask({ loadId: load })).body.question;
-    const b = (await ask({ loadId: load })).body.question;
-    later(150);
-    const get = async (id: string) =>
-      (await call("GET", `${Q}/${id}`)).body.question;
-    expect((await get(a.id)).status).toBe("running");
-    expect(await get(b.id)).toMatchObject({
-      status: "queued",
-      error:
-        "waiting: this month's question budget can't hold it until running questions settle",
-    });
-    expect((await call("GET", `${Q}/${b.id}/events`)).body.events).toEqual([]);
-    // Once it settles, the month holds the next.
-    later(10_000);
-    expect((await get(a.id)).status).toBe("answered");
-    expect(await get(b.id)).toMatchObject({ status: "answered", attempts: 1 });
-    // One the month can no longer fit fails at its claim, in the WFE's words.
-    Object.assign(config, { askSpentUsdMicros: 29_000_000 });
-    const c = (await ask({ loadId: load })).body.question;
-    Object.assign(config, { askSpentUsdMicros: 29_600_000 });
-    later(10_000);
-    expect(await get(c.id)).toMatchObject({
-      status: "failed",
-      error: SPENT[1],
-      attempts: 0,
+  it("says no month binds a question", async () => {
+    await loaded();
+    expect((await call("GET", Q)).body.budget).toMatchObject({
+      unmetered: true,
+      monthlyUsdMicros: "0",
+      hourlyLimit: 200,
     });
   });
 
@@ -944,17 +914,6 @@ describe("mock questions", () => {
     expect((await call("GET", Q)).body.budget).toMatchObject({
       unmetered: true,
       spentUsdMicros: "0",
-    });
-    // A month spent before still asks and runs: no money cap holds it.
-    Object.assign(config, {
-      askOutcome: "answered",
-      askSpentUsdMicros: 30_000_000,
-    });
-    const d = await ask({ loadId: load });
-    expect(d.status).toBe(200);
-    later(10_000);
-    expect(await get(d.body.question.id)).toMatchObject({
-      status: "answered",
     });
   });
 

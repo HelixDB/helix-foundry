@@ -898,6 +898,19 @@ describe("the mock's assessments", () => {
     ).toBeUndefined();
   });
 
+  it("wait while the workspace's AI is used up", async () => {
+    Object.assign(config, { aiUsedPermille: 1000 });
+    const { wf, run } = await finishRun();
+    const status = async () =>
+      (await call("GET", `${W}/${wf}/runs/${run.id}`)).body.run.assessment
+        .status;
+    later(60_000);
+    expect(await status()).toBe("queued");
+    Object.assign(config, { aiUsedPermille: 0 });
+    later(60_000);
+    expect(await status()).toBe("done");
+  });
+
   it("fail, skip, or aren't there, as the knobs say", async () => {
     Object.assign(config, { assessOutcome: "fail" });
     let { wf, run } = await finishRun();

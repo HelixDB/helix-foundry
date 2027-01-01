@@ -21,6 +21,7 @@ import {
   type MockRoute,
 } from "../http";
 import { config, isReply, membership, onReset } from "../state";
+import { allowanceRefusal } from "../allowance";
 import { aiRefusal, foundryPrecondition } from "./ai";
 import { manages } from "./workspaces";
 
@@ -28,7 +29,8 @@ import { manages } from "./workspaces";
 // ResearchFoundryCompany and DraftFoundryGoal answer it, without reading any
 // site or calling a model:
 // - Both need an owner or admin, then the workspace's AI (aiRefusal:
-//   FOUNDRY_AI_NOT_CONFIGURED, FOUNDRY_PRO_REQUIRED).
+//   FOUNDRY_AI_NOT_CONFIGURED, FOUNDRY_PRO_REQUIRED) and what its plan
+//   includes of it (FOUNDRY_AI_ALLOWANCE_USED).
 // - research: the domain normalised as the backend does (scheme, path and
 //   port dropped, then reduced to its registrable domain as the client's
 //   registrableDomain reads it: eu.globex.com is globex.com); one that isn't
@@ -141,6 +143,7 @@ function caller(req: MockRequest): MockReply | undefined {
   if (!manages(m)) return fail("PERMISSION_DENIED", "permission denied");
   return (
     aiRefusal(m.workspaceId) ||
+    allowanceRefusal(m.workspaceId, req) ||
     (knobs.companyResearchOutcome === "fail"
       ? reasoned(
           "UNAVAILABLE",
