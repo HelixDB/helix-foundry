@@ -394,6 +394,28 @@ type m365Message struct {
 	Body        m365Body      `json:"body"`
 	Replies     []m365Message `json:"replies"`
 	RepliesNext string        `json:"replies@odata.nextLink"`
+	// Attachments are read for forwarded messages alone, whose content is
+	// JSON holding the original message.
+	Attachments []struct {
+		ID          string `json:"id"`
+		ContentType string `json:"contentType"`
+		Content     string `json:"content"`
+	} `json:"attachments"`
+}
+
+// text is m's body as Markdown (m365TeamsMarkdown), each message it
+// forwards quoted where the body holds its place.
+func (m m365Message) text() string {
+	forwards := map[string]string{}
+	for _, a := range m.Attachments {
+		var forwarded struct {
+			OriginalMessageContent string `json:"originalMessageContent"`
+		}
+		if a.ContentType == "forwardedMessageReference" && json.Unmarshal([]byte(a.Content), &forwarded) == nil {
+			forwards[a.ID] = strings.ReplaceAll(forwarded.OriginalMessageContent, "\r\n", "\n")
+		}
+	}
+	return m365TeamsQuoting(m.Body, forwards)
 }
 
 // shown reports a message people wrote that is still there: not deleted,
@@ -625,7 +647,7 @@ func (d *m365TeamsDay) messageRows() []map[string]any {
 			"message_id": d.channel.ID + "|" + m.ID, "channel_id": d.channel.ID, "team_id": d.channel.team.ID,
 			"channel_day_id": d.id(), "parent_id": parent, "from_user_id": m.authorID(), "from_name": m.author(),
 			"created_at": googleTime(m.Created), "modified_at": googleTime(m.Modified), "subject": nilIfEmpty(strings.TrimSpace(m.Subject)),
-			"text": m365TeamsMarkdown(m.Body), "importance": nilIfEmpty(m.Importance), "web_url": nilIfEmpty(m.WebURL),
+			"text": m.text(), "importance": nilIfEmpty(m.Importance), "web_url": nilIfEmpty(m.WebURL),
 		})
 	}
 	for _, t := range d.inOrder() {
@@ -688,7 +710,7 @@ func m365TeamsLine(b *strings.Builder, bullet, indent string, m m365Message, day
 		b.WriteString(" [" + subject + "]")
 	}
 	b.WriteString(":")
-	if said := m365TeamsMarkdown(m.Body); said != "" {
+	if said := m.text(); said != "" {
 		lines := strings.Split(said, "\n")
 		for i, line := range lines[1:] {
 			if line != "" {
@@ -708,7 +730,11 @@ var m365TeamsConverter = converter.NewConverter(converter.WithPlugins(base.NewBa
 // is; HTML (Teams' own) converted, a mention (<at>) as @ and its name, an
 // emoji as itself, and an attachment, image, card or Teams' event markup
 // left out.
-func m365TeamsMarkdown(body m365Body) string {
+func m365TeamsMarkdown(body m365Body) string { return m365TeamsQuoting(body, nil) }
+
+// m365TeamsQuoting is m365TeamsMarkdown with the HTML of forwards, by the
+// id of their attachment, quoted in the attachments' place.
+func m365TeamsQuoting(body m365Body, forwards map[string]string) string {
 	content := strings.ReplaceAll(strings.ToValidUTF8(body.Content, "�"), "\r\n", "\n")
 	if !strings.EqualFold(body.ContentType, "html") {
 		return strings.TrimSpace(content)
@@ -717,7 +743,7 @@ func m365TeamsMarkdown(body m365Body) string {
 	if err != nil {
 		return strings.TrimSpace(content) // the parser fails only on a failing reader
 	}
-	m365TeamsRewrite(doc)
+	m365TeamsRewrite(doc, forwards)
 	out, err := m365TeamsConverter.ConvertNode(doc)
 	if err != nil {
 		return strings.TrimSpace(confluenceTextOf(doc))
@@ -726,8 +752,8 @@ func m365TeamsMarkdown(body m365Body) string {
 }
 
 // m365TeamsRewrite replaces Teams' own elements under n with what a reader
-// sees of them.
-func m365TeamsRewrite(n *xhtml.Node) {
+// sees of them, and an attachment in forwards with its HTML, quoted.
+func m365TeamsRewrite(n *xhtml.Node, forwards map[string]string) {
 	for c := n.FirstChild; c != nil; {
 		next := c.NextSibling
 		if c.Type != xhtml.ElementNode {
@@ -741,10 +767,19 @@ func m365TeamsRewrite(n *xhtml.Node) {
 		case "emoji":
 			n.InsertBefore(confluenceText(cmp.Or(confluenceAttr(c, "alt"), confluenceAttr(c, "title"))), c)
 			n.RemoveChild(c)
-		case "attachment", "img", "systemeventmessage", "script", "style":
+		case "attachment":
+			// Parsed on its own, so a tag left open in it can't reach the rest.
+			if forwarded := forwards[confluenceAttr(c, "id")]; forwarded != "" {
+				if doc, err := xhtml.Parse(strings.NewReader(forwarded)); err == nil {
+					m365TeamsRewrite(doc, nil)
+					n.InsertBefore(confluenceElement("blockquote", nil, confluenceChildren(doc)...), c)
+				}
+			}
+			n.RemoveChild(c)
+		case "img", "systemeventmessage", "script", "style":
 			n.RemoveChild(c)
 		default:
-			m365TeamsRewrite(c)
+			m365TeamsRewrite(c, forwards)
 		}
 		c = next
 	}
