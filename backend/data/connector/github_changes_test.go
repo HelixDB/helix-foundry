@@ -108,6 +108,42 @@ func TestGitHubChanges(t *testing.T) {
 			}
 		}
 	})
+	// With too many repositories to read them all, which ones were pushed to
+	// last moves all day. Every table of a full read reads the ones its cursor
+	// holds, and a push that brings another in reads that one from its
+	// beginning, not every table of every repository again.
+	t.Run("follows the repositories pushed to last", func(t *testing.T) {
+		api := manyGitHubRepos(t, 150, "/user/installations/7/repositories", "repositories")
+		src := Source{Secret: "ghu_vended", Settings: json.RawMessage(`{"review_days":90}`), SignIn: true}
+		tables := []Table{{Name: "issues"}}
+		start, err := reader(t, api.url).Start(ctx, src, tables)
+		if err != nil {
+			t.Fatal(err)
+		}
+		api.mu.Lock()
+		api.pushed[1], api.lists = "2027-01-01T00:00:00Z", 0
+		api.mu.Unlock()
+		if _, err := kindOf(t, catalogFor(api.url), "github").Sync(ctx, *start.Source, Table{Name: "labels"}, &rowSink{}); err != nil {
+			t.Fatal(err)
+		}
+		if api.read["r001"] != 0 || api.read["r051"] != 1 || len(api.read) != 100 || api.lists != 0 {
+			t.Fatalf("a full read read %d repositories, r001 %d times, and listed them %d times more", len(api.read), api.read["r001"], api.lists)
+		}
+		changes := &cursorChanges{}
+		next, err := reader(t, api.url).Changes(ctx, src, tables, start.Cursor, changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cursor githubCursor
+		if err := json.Unmarshal(next, &cursor); err != nil {
+			t.Fatal(err)
+		}
+		if len(changes.resets) != 0 || api.read["r001"] != 1 || api.read["r051"] != 1 || api.read["r052"] != 2 ||
+			len(cursor.Repositories) != 100 || cursor.Repositories["1"] == nil || cursor.Repositories["51"] != nil {
+			t.Fatalf("resets = %v, read r001 %d times, r051 %d, r052 %d; cursor holds %d",
+				changes.resets, api.read["r001"], api.read["r051"], api.read["r052"], len(cursor.Repositories))
+		}
+	})
 	// "since" filters by update time, so only what changed after the cursor is read; the next read starts where this one began.
 	t.Run("reads issues and comments updated since the cursor", func(t *testing.T) {
 		since := "2026-10-20T08:00:00Z"
@@ -344,22 +380,37 @@ func TestGitHubChanges(t *testing.T) {
 			t.Fatalf("upserts = %v", changes.upserts)
 		}
 	})
-	// A repository with no cursor time, such as one just added to the settings, has nowhere to read changes from.
-	t.Run("reads every followed table in full when a repository is new to the cursor", func(t *testing.T) {
+	// A repository the cursor has no time for has all its rows to read; the others only what changed.
+	t.Run("reads a repository new to the cursor from its beginning", func(t *testing.T) {
+		since := map[string]string{}
+		issues := func(name string) func(*http.Request) (int, string) {
+			return func(r *http.Request) (int, string) {
+				since[name] = r.URL.Query().Get("since")
+				return http.StatusOK, `[{"id":9,"number":4}]`
+			}
+		}
 		url := routeServer(t, map[string]func(*http.Request) (int, string){
-			"/repos/acme/api": repo,
-			"/repos/acme/web": func(*http.Request) (int, string) { return http.StatusOK, `{"id":2,"full_name":"acme/web"}` },
+			"/repos/acme/api":        repo,
+			"/repos/acme/web":        func(*http.Request) (int, string) { return http.StatusOK, `{"id":2,"full_name":"acme/web"}` },
+			"/repos/acme/api/issues": issues("api"), "/repos/acme/web/issues": issues("web"),
+			"/repos/acme/web/pulls": func(*http.Request) (int, string) {
+				return http.StatusOK, `[{"id":30,"number":8,"updated_at":"2019-01-01T00:00:00Z"}]`
+			},
+			"/repos/acme/api/pulls": func(*http.Request) (int, string) {
+				return http.StatusOK, `[{"id":31,"number":8,"updated_at":"2019-01-01T00:00:00Z"}]`
+			},
 		})
 		changes := &cursorChanges{}
 		before := time.Now()
-		next, err := reader(t, url).Changes(ctx, githubSource(t, `{"repos":["acme/api","acme/web"]}`), []Table{{Name: "issues"}},
-			json.RawMessage(`{"repositories":{"1":{"issues":"2026-10-20T08:00:00Z"}}}`), changes)
+		next, err := reader(t, url).Changes(ctx, githubSource(t, `{"repos":["acme/api","acme/web"]}`), []Table{{Name: "issues"}, {Name: "pull_requests"}},
+			json.RawMessage(`{"repositories":{"1":{"issues":"2026-10-20T08:00:00Z","pull_requests":"2026-10-20T08:00:00Z"}}}`), changes)
 		after := time.Now()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(changes.resets, []string{"issues"}) || len(changes.upserts) != 0 {
-			t.Fatalf("resets = %v, upserts = %v", changes.resets, changes.upserts)
+		if len(changes.resets) != 0 || since["api"] != "2026-10-20T08:00:00Z" || since["web"] != "1970-01-01T00:00:00Z" ||
+			len(changes.upserts["issues"]) != 2 || len(changes.upserts["pull_requests"]) != 1 || changes.upserts["pull_requests"][0]["issue_key"] != "2#8" {
+			t.Fatalf("resets = %v, since = %v, upserts = %v", changes.resets, since, changes.upserts)
 		}
 		var cursor githubCursor
 		if err := json.Unmarshal(next, &cursor); err != nil {
@@ -367,6 +418,36 @@ func TestGitHubChanges(t *testing.T) {
 		}
 		assertTimeCursor(t, cursor.Repositories["1"]["issues"], before, after)
 		assertTimeCursor(t, cursor.Repositories["2"]["issues"], before, after)
+	})
+	// A change read's rows are merged in memory, so a large repository's go through a full read, and so does a table the cursor says nothing of.
+	t.Run("reads a table in full when new repositories hold too much of it", func(t *testing.T) {
+		start := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+		url := routeServer(t, map[string]func(*http.Request) (int, string){
+			"/repos/acme/api":        repo,
+			"/repos/acme/web":        func(*http.Request) (int, string) { return http.StatusOK, `{"id":2,"full_name":"acme/web"}` },
+			"/repos/acme/api/issues": func(*http.Request) (int, string) { return http.StatusOK, `[]` },
+			"/repos/acme/web/issues": func(r *http.Request) (int, string) {
+				since, _ := time.Parse(time.RFC3339, r.URL.Query().Get("since"))
+				first := max(0, int(since.Sub(start)/time.Second))
+				var rows []string
+				for i := first; i < min(first+100, maxGitHubBackfill+1); i++ {
+					rows = append(rows, fmt.Sprintf(`{"id":%d,"number":%d,"updated_at":%q}`, i, i, start.Add(time.Duration(i)*time.Second).Format(time.RFC3339)))
+				}
+				return http.StatusOK, "[" + strings.Join(rows, ",") + "]"
+			},
+		})
+		changes := &cursorChanges{}
+		next, err := reader(t, url).Changes(ctx, githubSource(t, `{"repos":["acme/api","acme/web"]}`), []Table{{Name: "issues"}, {Name: "issue_comments"}},
+			json.RawMessage(`{"repositories":{"1":{"issues":"2026-10-20T08:00:00Z"}}}`), changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(changes.resets, []string{"issue_comments", "issues"}) || len(changes.upserts["issues"]) != maxGitHubBackfill {
+			t.Fatalf("resets = %v, upserts = %d", changes.resets, len(changes.upserts["issues"]))
+		}
+		if !strings.Contains(string(next), `"2":{"issue_comments":`) {
+			t.Fatalf("cursor = %s", next)
+		}
 	})
 	// A cursor the reader can't decode leaves no point to resume from, so the syncer reads every table in full.
 	t.Run("asks for a full read when the cursor is unreadable", func(t *testing.T) {

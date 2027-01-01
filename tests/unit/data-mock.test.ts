@@ -2914,6 +2914,11 @@ describe("testing and creating", () => {
       }),
     );
     expect(chosen.config.metaAds.breakdowns).toEqual(["region", "hourly"]);
+    // Meta serves hours for 13 months, less than the default two years.
+    expect(plain.discovery.warnings).toEqual([]);
+    expect(chosen.discovery.warnings).toEqual([
+      "Meta serves insights by hour of day only from 2025-10-01 on, so ad_insights_hourly never reads the days before it; each day Foundry reads stays once Meta no longer serves it",
+    ]);
     expect(keys(chosen)).toMatchObject({
       ad_insights_region_daily: "ad_id+date+region",
       ad_insights_hourly:
@@ -4934,7 +4939,7 @@ describe("testing and creating", () => {
     );
   });
 
-  it("discovers typed tables with keys, sorted, and none in another schema", () => {
+  it("discovers typed tables with keys, sorted, and refuses a schema without one", () => {
     const tables = (config: unknown) =>
       ok<any>(call("POST", `${base()}/connectors:test`, { config })).discovery
         .tables;
@@ -4970,7 +4975,15 @@ describe("testing and creating", () => {
     expect(tables({ mysql: pg().postgres })[0].columns[0].type).toBe(
       "char(36)",
     );
-    expect(tables(pg({ schema: "analytics" }))).toEqual([]);
+    expect(
+      refusal(
+        call("POST", `${base()}/connectors:test`, {
+          config: pg({ schema: "analytics" }),
+        }),
+      ).message,
+    ).toBe(
+      "schema analytics has no tables; check the schema's name, then test again",
+    );
   });
 
   // SQL Server shares the database form: port 1433 and schema dbo by
@@ -6263,13 +6276,9 @@ describe("testing and creating", () => {
       "orders: the user may not SELECT from it",
     ]);
     expect(partial.tables.map((t: any) => t.name)).not.toContain("orders");
-    expect(
-      ok<any>(
-        call("POST", `${base()}/connectors:test`, {
-          config: ms({ schema: "sales" }),
-        }),
-      ).discovery.tables,
-    ).toEqual([]);
+    expect(test(ms({ schema: "sales" })).message).toBe(
+      "schema sales has no table the user may SELECT from; check its name and grant the user SELECT on it (GRANT SELECT ON SCHEMA::[sales] TO [ro]), then test again",
+    );
     const created = ok<any>(
       call("POST", `${base()}/connectors`, { name: "Sales", config: ms() }),
     ).connector;

@@ -132,6 +132,14 @@ type ChangeGapWriter interface {
 	ChangeGap(table string, gap ReadGap)
 }
 
+// SparingWriter is a ChangeWriter that can keep a part of a table its source
+// gave nothing about (ChangeGapWriter) from a DeleteWhere that spans it: each
+// stored row whose column holds value stays, whatever DeleteWhere says,
+// before or after.
+type SparingWriter interface {
+	Spare(table, column string, value any) error
+}
+
 // coversChanges tells w the days of table a read asked for where w takes
 // them (CoverageChangeWriter).
 func coversChanges(w ChangeWriter, table string, from, through time.Time) {

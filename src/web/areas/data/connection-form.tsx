@@ -2358,8 +2358,8 @@ export function ConnectionForm({
               />
               <small className="muted">
                 {noKey
-                  ? "One owner/name per line. Leave blank to sync every repository Helix Foundry is installed on that the account can see, up to 100."
-                  : "One owner/name per line. Leave blank to sync every repository the token can read, up to 100."}
+                  ? "One owner/name per line. Leave blank to sync every repository Helix Foundry is installed on that the account can see; of more than 100, the 100 pushed to last."
+                  : "One owner/name per line. Leave blank to sync every repository the token can read; of more than 100, the 100 pushed to last."}
               </small>
             </label>
             <label>
@@ -3523,21 +3523,32 @@ export function ConnectionForm({
                       </label>
                     </>
                   )}
-                  {form.kind === "sqlserver" && (
+                  {form.kind !== "clickhouse" && (
                     <label className="span2">
                       Cursor columns (optional)
                       <textarea
                         autoComplete="off"
                         spellCheck={false}
-                        placeholder="orders rv"
+                        placeholder={
+                          form.kind === "sqlserver"
+                            ? "orders rv"
+                            : "orders updated_at"
+                        }
                         value={form.cursorColumns}
                         onChange={(e) =>
                           update("cursorColumns", e.target.value)
                         }
                       />
                       <small className="muted">
-                        One table and its <code>rowversion</code> column per
-                        line: syncs read only the rows changed since the last.
+                        {form.kind === "sqlserver" ? (
+                          <>
+                            One table and its <code>rowversion</code> column per
+                            line: syncs read only the rows changed since the
+                            last.
+                          </>
+                        ) : (
+                          "One table and the indexed column its application sets on every write per line: syncs read only the rows changed since the last. Deleted rows go at the next full read."
+                        )}
                       </small>
                     </label>
                   )}

@@ -199,7 +199,7 @@ func readColumns(ctx context.Context, conn *pgx.Conn, s postgresSettings, tables
 		return nil, connectFailure(err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }() // a no-op after Commit
-	if err := pgLongReads(ctx, tx); err != nil {
+	if err := pgWholeReads(ctx, tx); err != nil {
 		return nil, err
 	}
 	bounds, err := postgresTimeBounds(ctx, conn)
@@ -213,6 +213,9 @@ func readColumns(ctx context.Context, conn *pgx.Conn, s postgresSettings, tables
 		if !postgresCursorTypes[typ] {
 			w.Reset(t.Name, "cursor column")
 			continue
+		}
+		if err := pgWholeRead(ctx, conn, s.Schema, t.Name); err != nil {
+			return nil, err
 		}
 		lower, known := prev[t.Name]
 		if !known {

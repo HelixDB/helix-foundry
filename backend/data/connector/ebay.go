@@ -29,6 +29,10 @@ const (
 	ebayFulfillmentsDays = 90
 )
 
+// ebayShipmentsMost is about how many orders' shipping fulfillments a sync
+// attempt of 2 hours (foundry.sync.timeout) reads at ebayRate.
+var ebayShipmentsMost = 25_000
+
 // ebayTestTime bounds a test, inside the 60s the site waits for one.
 const ebayTestTime = 40 * time.Second
 
@@ -452,6 +456,11 @@ func (k *ebayKind) discover(ctx context.Context, src Source) (Discovery, error) 
 	}
 	if !src.ForSync {
 		d.Warnings = ebayWarnings(r)
+		if orders := 3 * probes.orders; orders > ebayShipmentsMost {
+			d.Warnings = append(d.Warnings, fmt.Sprintf("the seller had about %d orders in the last 90 days, and eBay gives shipping fulfillments one order a call: "+
+				"a full read has time for those of the newest %d or so and says which days it left. Leave %s and %s out if you don't need them",
+				orders, ebayShipmentsMost, ebayShippingTables[0], ebayShippingTables[1]))
+		}
 		r.settings.SellerID = r.user.UserID
 		if d.Settings, err = json.Marshal(r.settings); err != nil {
 			return Discovery{}, err
@@ -483,13 +492,18 @@ func (k *ebayKind) SyncDocuments(ctx context.Context, src Source, table Table, r
 	return written[0], err
 }
 
+// ebayShippingTables are what one call an order fills.
+var ebayShippingTables = []string{"shipping_fulfillments", "shipping_fulfillment_line_items"}
+
 // SyncPass reads each group its tables need once. A group's read starts at
 // its floor: stored rows from before it that eBay no longer serves are kept,
 // with their children; every other row the read leaves out was deleted, and
 // goes. A first day of history eBay still serves is all the person asked
 // for, so nothing before it is kept. Shipping fulfillments, one call per
-// order, are read for the orders of the last 90 days; older orders keep the
-// ones stored.
+// order, are read last, for the orders of the last 90 days, newest first;
+// older orders keep the ones stored, and so do those the attempt has no time
+// for or eBay stops answering for, whose days the sync names
+// (UnreadKeeper). When none of them could be read their tables fail alone.
 //
 // A list eBay fails alone (ebayOneLists) fails its own tables, and the
 // others go on; the syncer is told once all are read, since it reads a pass
@@ -566,6 +580,27 @@ func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, row
 			return tables, err
 		}
 	}
+	unread := map[string]bool{} // the orders whose fulfillments weren't read
+	for _, table := range ebayShippingTables {
+		if keeper, ok := w(table).(UnreadKeeper); ok {
+			if err := keeper.KeepUnread(func(row map[string]json.RawMessage) bool {
+				var id string
+				return json.Unmarshal(row["order_id"], &id) == nil && unread[id]
+			}); err != nil {
+				return tables, err
+			}
+		}
+	}
+	var shipped []ebayShipped
+	var ship func(ebayShipped) error
+	if asked[ebayShippingTables[0]] || asked[ebayShippingTables[1]] {
+		ship = func(o ebayShipped) error {
+			if !o.at.Before(fulfillments) {
+				shipped = append(shipped, o)
+			}
+			return nil
+		}
+	}
 	failed := map[string]*TableLimitError{}
 	for _, g := range []ebayGroup{ebayOrders, ebayDisputes, ebayTransactions, ebayPayouts, ebayFunds, ebayReturns,
 		ebayCancellations, ebayInquiries, ebayFeedback, ebayRatings} {
@@ -575,7 +610,13 @@ func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, row
 		var err error
 		switch g {
 		case ebayOrders:
-			err = r.orders(ctx, "creationdate", r.floor(g), r.now, asked["shipping_fulfillments"] || asked["shipping_fulfillment_line_items"], fulfillments, write)
+			from := r.floor(g)
+			if !asked["orders"] && !asked["order_line_items"] {
+				from = ebayLater(from, fulfillments)
+			}
+			if err = r.orders(ctx, "creationdate", from, r.now, write, ship); err != nil {
+				shipped = nil
+			}
 		case ebayDisputes:
 			err = r.disputes(ctx, r.floor(g), r.now, write)
 		case ebayTransactions:
@@ -607,6 +648,30 @@ func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, row
 			}
 			failed[t.name] = &TableLimitError{Message: fmt.Sprintf("table %s can't be synced: %s", t.name, why), Err: err, Passing: true}
 		}
+	}
+	orders := len(shipped)
+	left, why, err := r.shipments(ctx, shipped, write)
+	if err != nil {
+		return tables, err
+	}
+	for _, o := range left {
+		unread[o.id] = true
+	}
+	for _, table := range ebayShippingTables {
+		if !asked[table] || len(left) == 0 {
+			continue
+		}
+		keeper, ok := rows[table].(UnreadKeeper)
+		if _, fails := rows[table].(TableFailer); !fails {
+			return tables, refused(nil, "eBay's shipping fulfillments of %d of %d orders weren't read: %s", len(left), orders, why)
+		}
+		if !ok || len(left) == orders {
+			failed[table] = &TableLimitError{Message: fmt.Sprintf("table %s can't be synced: %s", table, why), Passing: true}
+			continue
+		}
+		// Newest first, so the days run from the last order left to the first.
+		keeper.Unread(ReadGap{Reason: fmt.Sprintf("the shipping fulfillments of %d of %d orders weren't read: %s", len(left), orders, why),
+			Start: left[len(left)-1].at, End: left[0].at.Add(time.Millisecond)})
 	}
 	for table, why := range failed {
 		if err := rows[table].(TableFailer).FailTable(why); err != nil {

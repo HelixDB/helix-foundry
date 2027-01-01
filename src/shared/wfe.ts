@@ -1267,7 +1267,8 @@ export type PostHogConnectorConfig = {
 /** v1GitHubConnectorConfig: a fine-grained (github_pat_) or classic (ghp_) token. */
 export type GitHubConnectorConfig = {
   token?: string;
-  // owner/name; empty syncs every repository the token reads, up to 100.
+  // owner/name, at most 100; empty syncs every repository the token reads,
+  // of more than 100 the ones pushed to last.
   repos?: string[];
   // Reviews of pull requests updated in this many days; 1 to 365, 0 means 90.
   reviewDays?: number;
@@ -1521,8 +1522,7 @@ export type DatabaseConnectorConfig = {
   // PEM bundle trusted besides the system roots.
   ca?: string;
   // Table to the column its application updates on every write; a change
-  // sync reads only rows past the column's last value. The site sets it for
-  // SQL Server only.
+  // sync reads only rows past the column's last value.
   cursorColumns?: Record<string, string>;
   // Change data capture (PostgreSQL and MySQL): syncs read the database's
   // log, or a PlanetScale database's VStream, on plans with log capture (Max).

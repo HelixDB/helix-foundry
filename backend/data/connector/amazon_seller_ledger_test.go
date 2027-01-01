@@ -139,8 +139,9 @@ func TestAmazonSellerLedgerDays(t *testing.T) {
 	day := func(n int) string { return today.AddDate(0, 0, n).Format(time.DateOnly) }
 	extra := `,"history_start":"` + day(-40) + `","extra_tables":["` + name + `"]`
 	k := newAmazonFake(t).kind()
-	if k.Capture(Source{}, name) != CaptureFull || k.FullReadEvery(name) != 24*time.Hour || k.FullReadEvery("marketplaces") != 0 || k.FullReadEvery("storage_fees") != 0 {
-		t.Fatal("the ledger alone is read in full once a day")
+	if k.Capture(Source{}, name) != CaptureFull || k.FullReadEvery(name) != 24*time.Hour || k.FullReadEvery("marketplaces") != 0 || k.FullReadEvery("order_items") != 0 ||
+		k.FullReadEvery("sales_traffic_asin_daily") != 24*time.Hour {
+		t.Fatal("the ledger, and each table followed once stored, is read in full once a day")
 	}
 	for _, tc := range []struct {
 		name, status string

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"regexp"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type postgresKind struct {
@@ -109,9 +111,24 @@ func (k *postgresKind) Discover(ctx context.Context, src Source) (Discovery, err
 	// or a cursor column's): its parent reads its rows already, so every
 	// table read would copy each row twice. A test of every table names the
 	// ones left out, since a connection that read one before no longer does.
+	//
+	// pg_class lists the schema's tables whatever the user may read
+	// (information_schema would leave out those it holds no grant on, as if
+	// they were dropped), so one that can't be read whole is unavailable: a
+	// sync keeps the rows it stored of it. Row-level security in force for
+	// the user is the same unless its policies plainly show every row
+	// (pgPoliciesOpen). They leave rows out without a word, and a sync would
+	// take those for deleted. Only the table's own counts: a partitioned
+	// table's partitions are read through it, under its policies.
 	tables := newTableSet()
 	var partitions []string
-	if err := pgRows(ctx, conn, `SELECT t.table_name, COALESCE(c.relispartition, false), (CASE
+	var unavailable []Unavailable
+	var hidden, denied int
+	var user, schema string // as SQL spells them
+	if err := conn.QueryRow(ctx, "SELECT quote_ident(current_user), quote_ident($1)", s.Schema).Scan(&user, &schema); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	if err := pgRows(ctx, conn, `SELECT c.relname, c.relispartition, (CASE
   WHEN c.relkind = 'p' THEN (
     WITH RECURSIVE tree(relid) AS (
       SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid
@@ -119,26 +136,63 @@ func (k *postgresKind) Discover(ctx context.Context, src Source) (Discovery, err
     SELECT SUM(p.reltuples) FROM tree JOIN pg_class p ON p.oid = tree.relid
     WHERE p.relkind <> 'p' AND p.reltuples >= 0 AND NOT (p.reltuples = 0 AND p.relpages = 0))
   WHEN c.reltuples < 0 OR c.reltuples = 0 AND c.relpages = 0 THEN NULL
-  ELSE c.reltuples END)::bigint
-FROM information_schema.tables t
-LEFT JOIN pg_namespace n ON n.nspname::text=t.table_schema::text
-LEFT JOIN pg_class c ON c.relnamespace=n.oid AND c.relname::text=t.table_name::text
-WHERE t.table_schema=$1 AND t.table_type='BASE TABLE'`, []any{s.Schema}, func(r pgx.Rows) error {
+  ELSE c.reltuples END)::bigint,
+  has_schema_privilege(n.oid, 'USAGE') AND (has_table_privilege(c.oid, 'SELECT') OR has_any_column_privilege(c.oid, 'SELECT')
+    AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+      AND NOT has_column_privilege(c.oid, a.attnum, 'SELECT'))),
+  row_security_active(c.oid) AND NOT (`+pgPoliciesOpen+`)
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = $1 AND c.relkind IN ('r', 'p')
+ORDER BY c.relname`, []any{s.Schema}, func(r pgx.Rows) error {
 		var name string
-		var partition bool
+		var partition, readable, filtered bool
 		var estimate *int64
-		if err := r.Scan(&name, &partition, &estimate); err != nil {
+		if err := r.Scan(&name, &partition, &estimate, &readable, &filtered); err != nil {
 			return err
 		}
-		if partition && !slices.Contains(s.Tables, name) && s.CursorColumns[name] == "" {
+		switch {
+		case partition && !slices.Contains(s.Tables, name) && s.CursorColumns[name] == "":
 			partitions = append(partitions, name)
-			return nil
+		case !readable:
+			denied++
+			unavailable = append(unavailable, Unavailable{Name: name, Reason: "the user may not SELECT from it, or not from all its columns"})
+		case filtered:
+			hidden++
+			unavailable = append(unavailable, Unavailable{Name: name, Reason: fmt.Sprintf("row-level security may hide some of its rows from %[1]s, "+
+				"and Helix can't tell which; run ALTER ROLE %[1]s WITH BYPASSRLS, give it a SELECT policy USING (true), "+
+				"or choose the tables to sync without it", user)})
+		default:
+			tables.table(name).EstimatedRows = estimate
 		}
-		tables.table(name).EstimatedRows = estimate
 		return nil
 	}); err != nil {
 		return Discovery{}, connectFailure(err)
 	}
+	// Never an empty source: a revoked grant, a renamed schema or row-level
+	// security on every table would otherwise read as every table gone. A
+	// schema of partitions alone, of another schema's tables, has its warning.
+	if len(tables.byName) == 0 && (len(partitions) == 0 || len(unavailable) > 0) {
+		switch {
+		case hidden > 0:
+			return Discovery{}, refused(nil, "row-level security may hide rows of every table %[1]s may SELECT from in schema %[2]s, and Helix can't tell which; "+
+				"run ALTER ROLE %[1]s WITH BYPASSRLS, or give it a SELECT policy USING (true) on each, then test again", user, schema)
+		case denied > 0:
+			return Discovery{}, refused(nil, "%[1]s may not SELECT from any table in schema %[2]s; "+
+				"GRANT USAGE ON SCHEMA %[2]s TO %[1]s and GRANT SELECT ON ALL TABLES IN SCHEMA %[2]s TO %[1]s, then test again", user, schema)
+		}
+		return Discovery{}, refused(nil, "schema %s has no tables; check the schema's name, then test again", schema)
+	}
+	// A test refuses a table its settings name and it can't read. A sync
+	// fails that table alone and reads the others.
+	chosen, cursorColumns := slices.Clone(s.Tables), maps.Clone(s.CursorColumns)
+	for _, u := range unavailable {
+		if !src.ForSync && (slices.Contains(chosen, u.Name) || cursorColumns[u.Name] != "") {
+			return Discovery{}, invalid("table %s can't be synced: %s", u.Name, u.Reason)
+		}
+		chosen = slices.DeleteFunc(chosen, func(name string) bool { return name == u.Name })
+		delete(cursorColumns, u.Name)
+	}
+	s.CursorColumns = cursorColumns
 	if err := pgRows(ctx, conn, `SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns
 WHERE table_schema=$1 ORDER BY table_name, ordinal_position`, []any{s.Schema}, func(r pgx.Rows) error {
 		var table, column, typ, nullable string
@@ -225,7 +279,8 @@ ORDER BY c.relname, ic.relname, k.ord`, []any{s.Schema}, func(r pgx.Rows) error 
 	}); err != nil {
 		return Discovery{}, connectFailure(err)
 	}
-	d, err := tables.discovery(s.Tables)
+	d, err := tables.discovery(chosen)
+	d.Unavailable = unavailable
 	if err == nil && (s.CDC != nil || len(s.CursorColumns) > 0) {
 		d, err = k.discoverFollowing(ctx, conn, src, s, d)
 	}
@@ -338,7 +393,7 @@ var _ SnapshotKind = (*postgresKind)(nil)
 // connection after it. A source the replication slot bound (Start) keeps
 // the slot's snapshot, which the slot's position matches, and holds nothing.
 // A role's statement_timeout, which would cancel a large table's one read,
-// is lifted the same way (pgLongReads).
+// is lifted the same way (pgWholeReads).
 //
 // What it costs the source: the row versions the snapshot sees, which
 // vacuum keeps until the full read ends.
@@ -365,7 +420,7 @@ func (k *postgresKind) SourceSnapshot(ctx context.Context, src Source) (SourceSn
 		end()
 		return SourceSnapshot{}, connectFailure(err)
 	}
-	if err := pgLongReads(ctx, tx); err != nil {
+	if err := pgWholeReads(ctx, tx); err != nil {
 		end()
 		return SourceSnapshot{}, err
 	}
@@ -374,19 +429,47 @@ func (k *postgresKind) SourceSnapshot(ctx context.Context, src Source) (SourceSn
 	return SourceSnapshot{Source: read, Close: end}, nil
 }
 
-// pgLongReads lifts, for tx alone (SET LOCAL, so never for a pooler's
-// server connection after it), the server's timeouts that would end a long
-// read: statement_timeout, which a role or database often sets and which
-// would cancel one large table's read on every sync, and
-// idle_in_transaction_session_timeout, which would end a transaction held
-// while each table is published.
-func pgLongReads(ctx context.Context, tx pgx.Tx) error {
-	for _, setting := range []string{"statement_timeout", "idle_in_transaction_session_timeout"} {
-		if _, err := tx.Exec(ctx, "SET LOCAL "+setting+" = 0"); err != nil {
-			return fmt.Errorf("lift %s for the read: %w", setting, err)
+// pgWholeReads has tx read each table whole or fail, for tx alone (SET
+// LOCAL, so never for a pooler's server connection after it). It lifts the
+// server's timeouts that would end a long read: statement_timeout, which a
+// role or database often sets and which would cancel one large table's read
+// on every sync, and idle_in_transaction_session_timeout, which would end a
+// transaction held while each table is published. And it turns row_security
+// off, under which PostgreSQL refuses a read whose rows a policy would
+// filter: Discover leaves such a table out, and one whose row-level security
+// was turned on since fails the read, rather than lose the rows a policy
+// hides. pgWholeRead turns it on again for a table whose policies hide none.
+func pgWholeReads(ctx context.Context, tx pgx.Tx) error {
+	for _, setting := range []string{"statement_timeout = 0", "idle_in_transaction_session_timeout = 0", "row_security = off"} {
+		if _, err := tx.Exec(ctx, "SET LOCAL "+setting); err != nil {
+			return fmt.Errorf("set %s for the read: %w", setting, err)
 		}
 	}
 	return nil
+}
+
+// pgPoliciesOpen is the SQL of row-level security on the table c (pg_class)
+// that shows the user every row: a policy for SELECT whose USING is true
+// applies to it, and no restrictive one says otherwise. Anything else a
+// policy says can't be judged here, so it counts as hiding rows.
+const pgPoliciesOpen = `COALESCE((SELECT bool_or(p.polpermissive AND pg_get_expr(p.polqual, p.polrelid) = 'true')
+    AND bool_and(p.polpermissive OR p.polqual IS NULL OR pg_get_expr(p.polqual, p.polrelid) = 'true')
+  FROM pg_policy p WHERE p.polrelid = c.oid AND p.polcmd IN ('r', '*')
+    AND EXISTS (SELECT 1 FROM unnest(p.polroles) role WHERE CASE WHEN role = 0 THEN true ELSE pg_has_role(role, 'USAGE') END)), false)`
+
+// pgWholeRead readies a transaction of pgWholeReads for a read of one table:
+// row_security, off for it, would refuse policies that show every row too.
+func pgWholeRead(ctx context.Context, q pgExecer, schema, table string) error {
+	if _, err := q.Exec(ctx, `SELECT set_config('row_security', CASE WHEN row_security_active(c.oid) AND `+pgPoliciesOpen+` THEN 'on' ELSE 'off' END, true)
+FROM pg_class c WHERE c.oid = $1::regclass`, pgx.Identifier{schema, table}.Sanitize()); err != nil {
+		return fmt.Errorf("read the policies of %s.%s: %w", schema, table, err)
+	}
+	return nil
+}
+
+// pgExecer is a *pgx.Conn or a pgx.Tx.
+type pgExecer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
 // pgRowJSON is how every read encodes a row of the table aliased t, so a row
@@ -423,7 +506,7 @@ func (k *postgresKind) copyRows(ctx context.Context, src Source, table string, w
 			return fmt.Errorf("import snapshot %s: %w", s.Snapshot, err)
 		}
 	}
-	if err := pgLongReads(ctx, tx); err != nil {
+	if err := pgWholeReads(ctx, tx); err != nil {
 		return err
 	}
 	if err := pgCopyRows(ctx, tx, s.Schema, table, w); err != nil {
@@ -434,6 +517,9 @@ func (k *postgresKind) copyRows(ctx context.Context, src Source, table string, w
 
 // pgCopyRows writes every row of schema.table, read on tx, to w.
 func pgCopyRows(ctx context.Context, tx pgx.Tx, schema, table string, w RowWriter) error {
+	if err := pgWholeRead(ctx, tx, schema, table); err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, "SELECT "+pgRowJSON+" FROM "+pgx.Identifier{schema, table}.Sanitize()+" t")
 	if err != nil {
 		return fmt.Errorf("read %s.%s: %w", schema, table, err)
