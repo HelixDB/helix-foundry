@@ -49,6 +49,8 @@ type ebayShop struct {
 	// downInFull those paths answer pages of more than 25 rows, which only a
 	// read, not Discover's probe, asks for.
 	down, downInFull map[string]int
+	// spent are the GraphQL fields whose calls are used up.
+	spent map[string]bool
 	// asked, when set, is told each path as it is asked for.
 	asked func(path string)
 	// since is the earliest time each path was asked from.
@@ -233,6 +235,10 @@ func (s *ebayShop) serve(t *testing.T) string {
 			_, search, _ := strings.Cut(body.Query, "{ ")
 			search, _, _ = strings.Cut(search, "(")
 			if s.fails(w, search, false) {
+				return
+			}
+			if s.spent[search] {
+				fmt.Fprint(w, `{"errors":[{"message":"Rate limited","extensions":{"errorCode":"RATE_LIMITED"}}],"data":null}`)
 				return
 			}
 			if s.denied[search] {
@@ -606,6 +612,97 @@ func TestEbayFailsOneListAlone(t *testing.T) {
 		}
 	})
 
+	t.Run("pro publishes the orders while their fulfillments can't be read", func(t *testing.T) {
+		t.Parallel()
+		shop := noPostOrder()
+		shop.down = map[string]int{orders + "/O1/shipping_fulfillment": http.StatusNotImplemented}
+		f := ebayFixture(t, "pro", shop, year, "")
+		shipping := []string{"shipping_fulfillments", "shipping_fulfillment_line_items"}
+		fails(t, f, "sync-1", shipping...)
+		if f.store.tables["orders"] == nil || f.store.tables["shipping_fulfillments"] != nil || f.store.connectors["conn-1"].ChangeCursor == nil {
+			t.Fatalf("tables = %v", slices.Sorted(maps.Keys(f.store.tables)))
+		}
+		shop.set(func() { shop.down = nil })
+		f.run(t, "sync-2")
+		if got := ebayRows(t, f, "shipping_fulfillments", "order_id", "fulfillment_id"); !slices.Equal(got, []string{"O1 F1"}) {
+			t.Fatalf("fulfillments = %v", got)
+		}
+		// Stored, they are followed through the orders that change.
+		shop.set(func() {
+			shop.orders["O1"]["lastModifiedDate"] = ebayStamp(time.Now())
+			shop.fulfillments["O1"] = append(shop.fulfillments["O1"], map[string]any{"fulfillmentId": "F2"})
+		})
+		if res := f.run(t, "sync-3"); res.Mode != model.ConnectorSyncChanges || !slices.Contains(res.Changed, "shipping_fulfillments") {
+			t.Fatalf("sync-3 = %+v", res)
+		}
+		if got := ebayRows(t, f, "shipping_fulfillments", "order_id", "fulfillment_id"); !slices.Equal(got, []string{"O1 F1", "O1 F2"}) {
+			t.Fatalf("fulfillments = %v", got)
+		}
+	})
+
+	t.Run("fulfillments left unread keep their rows, and the sync says so", func(t *testing.T) {
+		t.Parallel()
+		shop := noPostOrder()
+		older := time.Now().AddDate(0, 0, -15)
+		shop.orders["O0"] = ebayShopOrder("O0", older, older, "O0-1")
+		shop.orders["O0"]["fulfillmentHrefs"] = []any{"F0"}
+		shop.fulfillments["O0"] = []any{map[string]any{"fulfillmentId": "F0"}}
+		f := ebayFixture(t, "free", shop, month, "")
+		f.run(t, "sync-1")
+		shop.set(func() { shop.down = map[string]int{orders + "/O0/shipping_fulfillment": http.StatusNotImplemented} })
+		res := f.run(t, "sync-2")
+		if len(res.Gaps) != 2 || !strings.Contains(strings.Join(res.Gaps, " "), "shipping_fulfillments: the shipping fulfillments of 1 of 2 orders weren't read: eBay failed (HTTP 501)") ||
+			!strings.Contains(res.Gaps[0], older.UTC().Format(time.DateOnly)) {
+			t.Fatalf("gaps = %q", res.Gaps)
+		}
+		if got := ebayRows(t, f, "shipping_fulfillments", "order_id", "fulfillment_id"); !slices.Equal(got, []string{"O0 F0", "O1 F1"}) {
+			t.Fatalf("fulfillments = %v", got)
+		}
+	})
+
+	t.Run("pro asks the searches and the feedback every six hours", func(t *testing.T) {
+		t.Parallel()
+		shop := ebayWholeShop()
+		asked := 0
+		shop.asked = func(path string) {
+			if path == "/graphql" || path == feedback {
+				asked++
+			}
+		}
+		f := ebayFixture(t, "pro", shop, month, "")
+		now := time.Now()
+		f.syncer.Now = func() time.Time { return now }
+		f.run(t, "sync-1")
+		const probes = 4 // a page of each of the three searches and of the feedback
+		whole := asked
+		shop.set(func() {
+			shop.feedback["FB2"] = map[string]any{"feedbackId": "FB2", "feedbackEnteredDate": ebayStamp(time.Now())}
+			asked = 0
+		})
+		now = now.Add(time.Hour)
+		f.run(t, "sync-2")
+		if got := ebayRows(t, f, "feedback", "feedback_id"); asked != probes || !slices.Equal(got, []string{"FB1"}) || len(ebayRows(t, f, "returns", "return_id")) != 1 {
+			t.Fatalf("an hour later: %d calls, feedback = %v", asked, got)
+		}
+		asked = 0
+		now = now.Add(6 * time.Hour)
+		f.run(t, "sync-3")
+		if got := ebayRows(t, f, "feedback", "feedback_id"); asked != whole || !slices.Equal(got, []string{"FB1", "FB2"}) {
+			t.Fatalf("seven hours later: %d calls, want %d, feedback = %v", asked, whole, got)
+		}
+	})
+
+	t.Run("a search whose calls are used up fails alone", func(t *testing.T) {
+		t.Parallel()
+		shop := ebayWholeShop()
+		shop.spent = map[string]bool{"sellerOrderReturns": true}
+		f := ebayFixture(t, "pro", shop, month, "")
+		fails(t, f, "sync-1", "returns", "return_line_items")
+		if f.store.tables["orders"] == nil || f.store.tables["cancellations"] == nil || f.store.connectors["conn-1"].ChangeCursor == nil {
+			t.Fatalf("tables = %v", slices.Sorted(maps.Keys(f.store.tables)))
+		}
+	})
+
 	t.Run("pro misses no order changed while the orders were down", func(t *testing.T) {
 		t.Parallel()
 		shop := noPostOrder()
@@ -613,13 +710,13 @@ func TestEbayFailsOneListAlone(t *testing.T) {
 		f.run(t, "sync-1")
 		shop.set(func() {
 			shop.down = map[string]int{orders: http.StatusBadRequest}
-			shop.feedback["FB2"] = map[string]any{"feedbackId": "FB2", "feedbackEnteredDate": ebayStamp(time.Now())}
+			shop.disputes["D2"] = map[string]any{"paymentDisputeId": "D2", "openDate": ebayStamp(time.Now().Add(-time.Hour))}
 			// Changed further back than a change read of a later cursor reaches.
 			shop.orders["O2"] = ebayShopOrder("O2", month, time.Now().Add(-2*time.Hour), "O2-1")
 		})
 		fails(t, f, "sync-2", orderTables...)
-		if got := ebayRows(t, f, "feedback", "feedback_id"); !slices.Equal(got, []string{"FB1", "FB2"}) {
-			t.Fatalf("feedback = %v", got)
+		if got := ebayRows(t, f, "payment_disputes", "payment_dispute_id"); !slices.Equal(got, []string{"D1", "D2"}) {
+			t.Fatalf("disputes = %v", got)
 		}
 		if got := ebayRows(t, f, "orders", "order_id"); !slices.Equal(got, []string{"O1"}) {
 			t.Fatalf("orders = %v", got)
