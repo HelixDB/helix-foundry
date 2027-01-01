@@ -117,7 +117,7 @@ jobs:
           docker rm -f agent
   # Whether the e2e runs: always on a push or a run by hand. On a pull request,
   # unless every file it changes is in a tree the e2e neither builds nor reads:
-  # backend/ (but for backend/sample/, which the mock serves, and
+  # backend/ (but for backend/onboarding/sample/, which the mock serves, and
   # backend/integration/apps/, which mcp-apps.spec.ts loads), agent-host/,
   # integrations/ and deploy/. It fails closed: a diff that can't be read, or
   # names no file, runs the e2e.
@@ -143,7 +143,7 @@ jobs:
           files=$(git diff --no-renames --name-only HEAD^1 HEAD) || run "::warning::The pull request's changes can't be read: the e2e runs"
           [[ -n "$files" ]] || run "The pull request changes no file: the e2e runs"
           while IFS= read -r file; do
-            if [[ ! "$file" =~ ^(backend|agent-host|integrations|deploy)/ || "$file" =~ ^backend/(sample|integration/apps)/ ]]; then
+            if [[ ! "$file" =~ ^(backend|agent-host|integrations|deploy)/ || "$file" =~ ^backend/(onboarding/sample|integration/apps)/ ]]; then
               run "The e2e reads $file: it runs"
             fi
           done <<< "$files"
