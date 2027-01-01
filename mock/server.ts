@@ -77,7 +77,7 @@ import { handleWorkos } from "./workos";
 // slackUserSearch, slackSearchApi, slackSearchScopes, slackSearchRevoked,
 // slackConnectUser, gmail, gmailOwnProvider, gmailRevoked, gmailNeedsApproval,
 // gmailApprovalMs, gmailUrges, gmailClockDays, gmailSend, gmailSendOutcome,
-// gmailKeepsQuote, gmailCheckMs,
+// gmailAdds, gmailCheckMs,
 // relayAvailable, relayLinked, relayOnline, relayLinkOutcome,
 // partnerAppsAvailable, partnerAppInstalled, companyResearchMs,
 // companyResearchOutcome, auditScanWindow, subgraphSplit, subgraphFixture,

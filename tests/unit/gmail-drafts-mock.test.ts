@@ -149,10 +149,11 @@ describe("Founder drafting", () => {
         to: ["accounts@supplier.example.com"],
         subject: "Re: Renewal quote, second draft",
       },
+      below: expect.stringMatching(/^Attached is the renewal/),
       lines: [],
       sending: "FOUNDRY_GMAIL_SENDING_READY",
     });
-    for (const part of d.email!.body!.split("\n\n"))
+    for (const part of [...d.email!.body!.split("\n\n"), d.below!])
       expect(raw).not.toContain(part);
     expect(raw).not.toContain(d.why);
     expect(sentMail()).toEqual([]);
@@ -398,9 +399,15 @@ describe("a Send", () => {
         cc: [],
         subject: "Re: Renewal quote, second draft",
         body,
-        below: "",
+        // As Gmail quotes what the card showed: no second press.
+        below: expect.stringMatching(
+          new RegExp(
+            `^On .+, Maya Chen <\\naccounts@supplier\\.example\\.com> wrote:\\n\\n> ${d.below}\\n>$`,
+          ),
+        ),
       },
     ]);
+    expect(sent.below).toBeUndefined();
     expect(googleDrafts()).toEqual([]);
     const { events } = (await call("GET", `${W}/audit-events`)).body;
     const pressed = events.filter(
@@ -598,14 +605,16 @@ describe("a Send", () => {
     );
   });
 
-  it("shows what Gmail adds below before it sends it", async () => {
+  it("shows what else Gmail adds below before it sends it", async () => {
     await connect();
-    knobs.gmailKeepsQuote = true;
+    knobs.gmailAdds = "Sent with something new";
     const d = await drafted(),
       shown = (await press(d)).body.draft;
     expect(shown).toMatchObject({
       refusal: "FOUNDRY_GMAIL_DRAFT_REFUSAL_BELOW",
-      below: expect.stringContaining("Maya Chen wrote:"),
+      below: expect.stringMatching(
+        /^On [^]+ wrote:[^]+Attached is[^]+Sent with something new$/,
+      ),
       copies: true,
     });
     expect(sentMail()).toEqual([]);
@@ -615,6 +624,30 @@ describe("a Send", () => {
     expect(sentMail()).toEqual([
       expect.objectContaining({ below: shown.below }),
     ]);
+  });
+
+  it("keeps the email a reply answers through every change, and adds none to a new one", async () => {
+    await connect();
+    const d = await drafted();
+    await ask("make it shorter", {
+      threadId: d.threadId,
+      gmailDrafts: [
+        {
+          id: d.id,
+          revision: d.revision,
+          email: { ...d.email, body: "Hi Maya,\n\nYes. Go on.\n\nAda" },
+        },
+      ],
+    });
+    const now = await read(d.id!);
+    expect(now.revision).toBeGreaterThan(d.revision!);
+    expect(now.below).toBe(d.below);
+    const fresh = await read(
+      (await ask("Email dana@newco.example about the kickoff")).drafts[0]!,
+    );
+    expect(fresh.below).toBeUndefined();
+    await press(fresh);
+    expect(sentMail()).toEqual([expect.objectContaining({ below: "" })]);
   });
 
   it("is finished with, unsent, for good, as its person left it", async () => {
@@ -630,6 +663,7 @@ describe("a Send", () => {
       status: "FOUNDRY_GMAIL_DRAFT_STATUS_DONE",
       email: { body: "Mine" },
     });
+    expect((await read(d.id!)).below).toBeUndefined();
     expect((await press(d)).body.draft.status).toBe(
       "FOUNDRY_GMAIL_DRAFT_STATUS_DONE",
     );

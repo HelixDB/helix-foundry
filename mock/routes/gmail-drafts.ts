@@ -35,8 +35,9 @@ import {
 // "lost_unsent", once, a Send whose answer never comes, which left or didn't,
 // and which a read settles after `gmailCheckMs` (2 minutes, which the draft's
 // time says it is whatever the knob); "gone", once, finds its copy in their
-// Gmail gone. `gmailKeepsQuote: true` has Gmail put the email a reply answers
-// under it, which is shown before anything is sent.
+// Gmail gone. Gmail quotes the email a reply answers under it, whose text its
+// card shows from the start. `gmailAdds: "<text>"` has Gmail put that after
+// the quote too, which the card shows before anything is sent.
 
 export type MailSendOutcome =
   | "sent"
@@ -50,7 +51,7 @@ export type MailSendOutcome =
   | "asks_draft";
 type Knobs = {
   gmailSendOutcome?: MailSendOutcome;
-  gmailKeepsQuote?: boolean;
+  gmailAdds?: string;
   gmailCheckMs?: number;
 };
 const knobs = config as typeof config & Knobs;
@@ -79,6 +80,8 @@ export type StoredMailDraft = {
   // The thread it answers; none for a new email.
   answers: MailThread | null;
   why: string;
+  // The text its card shows under the body: of a reply, the email it answers,
+  // until Gmail puts something else there.
   below: string;
   before: Email | null;
   // The addresses its person put on its card.
@@ -112,7 +115,7 @@ onReset(() => {
   state.sent.length = 0;
   state.google.clear();
   delete knobs.gmailSendOutcome;
-  delete knobs.gmailKeepsQuote;
+  delete knobs.gmailAdds;
   delete knobs.gmailCheckMs;
 });
 
@@ -212,7 +215,7 @@ export function writeDraft(
     ...at,
     revision: 1,
     email,
-    below: "",
+    below: at.answers?.text ?? "",
     before: null,
     typed: [],
     wrote,
@@ -333,6 +336,10 @@ const CHOICES: Record<Tool, FoundryGmailDraftQuestion["choices"]> = {
 const audience = (address: string, d: StoredMailDraft) =>
   `${address} send ${lower(recipients(d.email)).sort().join()}`;
 
+/** The email a reply answers as Gmail quotes it under one. */
+const quoted = ({ people, from, text }: MailThread) =>
+  `On Mon, Nov 16, 2026 9:12 AM, ${people[0]!.name} <\n${from}> wrote:\n\n> ${text.replace(/\n/g, "\n> ")}\n>`;
+
 /** Carries a Send on as the mock Google has it, `allowed` the call its person just did. */
 function carryOn(d: StoredMailDraft, address: string, allowed?: Tool) {
   const outcome = knobs.gmailSendOutcome ?? "sent",
@@ -375,16 +382,21 @@ function carryOn(d: StoredMailDraft, address: string, allowed?: Tool) {
     if (outcome === "asks_draft" && wants("create_draft"))
       return asks("create_draft");
     d.google = id("r");
-    state.google.set(d.google, { ...d.email, from: address, below: "" });
+    state.google.set(d.google, {
+      ...d.email,
+      from: address,
+      below: d.answers
+        ? [quoted(d.answers), knobs.gmailAdds].filter(Boolean).join("\n\n")
+        : "",
+    });
   }
-  if (d.answers && knobs.gmailKeepsQuote) {
-    const quote = `On Monday, ${d.answers.people[0]!.name} wrote:\n\n${d.answers.text}\n\nSee https://${d.answers.from.split("@")[1]}/renewals`;
-    if (d.below !== quote) {
-      d.below = quote;
-      d.updatedAt = Date.now();
-      return reads("BELOW");
-    }
-    state.google.get(d.google)!.below = quote;
+  // What its card shows, as Gmail writes it.
+  const { below } = state.google.get(d.google)!,
+    shown = d.below === d.answers?.text ? quoted(d.answers) : d.below;
+  if (below !== shown) {
+    d.below = below;
+    d.updatedAt = Date.now();
+    return reads("BELOW");
   }
   if (outcome === "blocked") return open("BLOCKED");
   if (outcome === "limit") return open("LIMIT");
@@ -638,6 +650,7 @@ export const gmailDraftRoutes: MockRoute[] = [
           maybeSent: false,
           copies: d.copies || !!d.google,
           google: "",
+          below: "",
           updatedAt: Date.now(),
         } satisfies Partial<StoredMailDraft>);
       }

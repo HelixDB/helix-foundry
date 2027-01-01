@@ -433,7 +433,7 @@ describe("its words", () => {
   });
 
   it("says an outsider would get the email Gmail quotes", () => {
-    const d = draft({ below: "On Monday, Maya wrote: …" }),
+    const d = draft({ below: "Shall we renew?" }),
       to = (a: string) =>
         mailLines(d, { ...d.email, cc: [a] }).recipients.map((l) => l.text);
     expect(to("x@example.com")).toEqual([

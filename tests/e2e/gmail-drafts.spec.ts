@@ -11,6 +11,7 @@ import { expect, mock, signIn, test } from "./support/mock";
 
 const LEGAL = "legal@example.com",
   SUPPLIER = "accounts@supplier.example.com",
+  ANSWERED = "Attached is the renewal at last year's rate.",
   REPLY = "Reply to the supplier about the renewal";
 
 /** Signs Ada in, with her Gmail connected for reading, on a new chat with Founder. */
@@ -28,6 +29,9 @@ async function start(
   });
   await signIn(page);
   await page.goto("/data/gmail");
+  await expect(page.getByRole("main")).toContainText(
+    "A draft, with the email it answers, is kept, encrypted",
+  );
   await page.getByRole("button", { name: "Connect Gmail" }).click();
   await page.waitForURL(/\/mock\/google\/authorize\?/);
   await page.getByRole("button", { name: "Allow" }).click();
@@ -51,6 +55,9 @@ async function drafted(page: Page, text: string): Promise<Locator> {
 const send = (card: Locator) =>
   card.getByRole("button", { name: "Send", exact: true });
 const body = (card: Locator) => card.getByRole("textbox", { name: "Email" });
+/** The line that opens to the email a reply answers. */
+const below = (card: Locator) =>
+  card.getByText("Gmail adds the email you answer below", { exact: true });
 
 /** Lets Google allow sending from the card's first Send, and comes back to it. */
 async function allowSending(page: Page, card: Locator) {
@@ -98,6 +105,15 @@ test("a reply shows on a card, keeps its person's edits, and Founder changes it 
   await expect(card.locator(":focus")).toHaveCount(0);
   await shots(page, "reply");
   await shots(page, "reply-card", card);
+  // The email it answers goes under it: closed, and plain text once opened.
+  await expect(card.getByText(ANSWERED)).toBeHidden();
+  await below(card).click();
+  await expect(card.getByText(ANSWERED)).toBeVisible();
+  await expect(card).toContainText("It goes with its pictures and formatting.");
+  await expect(card.getByRole("group").getByRole("link")).toHaveCount(0);
+  await shots(page, "reply-open", card);
+  await below(card).click();
+  await expect(card.getByText(ANSWERED)).toBeHidden();
 
   const mine = "Hi Maya,\n\nYes to last year's rate. Send it over.\n\nAda";
   await body(card).fill(mine);
@@ -122,6 +138,7 @@ test("a reply shows on a card, keeps its person's edits, and Founder changes it 
   await expect(card).toContainText("Founder changed the text.");
   await expect(card).toHaveCount(1);
   await expect(body(card)).not.toHaveValue(mine);
+  await expect(below(card)).toBeVisible();
   await shots(page, "changed", card);
   await card.getByRole("button", { name: "Undo" }).click();
   await expect(body(card)).toHaveValue(mine);
@@ -131,6 +148,7 @@ test("a reply shows on a card, keeps its person's edits, and Founder changes it 
   await expect(card).toContainText(
     "You finished with this draft. Nothing was sent.",
   );
+  await expect(below(card)).toHaveCount(0);
   await shots(page, "done", card);
   expect(await mock.gmail()).toEqual({ sent: [], drafts: [] });
 });
@@ -189,7 +207,8 @@ test("the first Send asks Google to allow it, comes back to the same words, and 
       cc: [LEGAL],
       subject: "Re: Renewal quote, second draft",
       body: mine,
-      below: "",
+      // What the card showed from the start, so one press sent it.
+      below: expect.stringContaining(ANSWERED),
     },
   ]);
   expect(drafts).toEqual([]);
@@ -274,6 +293,7 @@ test("a recipient Founder found is warned about, and one its person typed isn't"
   await drafted(page, "Email dana@newco.example about the kickoff");
   await expect(card.getByRole("heading")).toHaveText("New email");
   await expect(card).not.toContainText("Check it before you send");
+  await expect(card).not.toContainText("Gmail adds");
 
   await page.goto("/ask/ont_acme_contracts?new=1");
   await drafted(page, REPLY);
@@ -284,10 +304,13 @@ test("a recipient Founder found is warned about, and one its person typed isn't"
   await expect(card).toContainText(
     "billing@supplier.example.com isn’t in this email thread, and you didn’t write it.",
   );
+  await expect(card).toContainText(
+    "billing@supplier.example.com would also get the email you answer, shown below.",
+  );
   await shots(page, "warned", card);
 });
 
-test("a Send Google never answered is settled, never repeated, and what Gmail adds is shown first", async ({
+test("a Send Google never answered is settled, never repeated, and what else Gmail adds is shown first", async ({
   page,
 }) => {
   await start(page, { gmailCheckMs: 6_000 });
@@ -334,17 +357,18 @@ test("a Send Google never answered is settled, never repeated, and what Gmail ad
   });
   expect((await mock.gmail()).sent).toEqual([]);
 
-  // Gmail's quote of the email it answers is shown whole before it goes, and
-  // someone who isn't in that thread would get it.
-  await mock.configure({ gmailKeepsQuote: true });
+  // Someone who isn't in the thread would get the email it answers, and what
+  // Gmail puts there beside that is shown before it goes.
+  await mock.configure({ gmailAdds: "Sent with something new" });
   await card.getByRole("button", { name: "Add Cc" }).click();
   await page.keyboard.type("sam@newco.example");
-  await send(card).click();
-  await expect(card).toContainText("Gmail adds the text below.");
-  await expect(card).toContainText("Maya Chen wrote:");
   await expect(card).toContainText(
     "sam@newco.example would also get the email you answer, shown below.",
   );
+  await send(card).click();
+  await expect(card).toContainText("Gmail adds the text below.");
+  await expect(card.getByText("Sent with something new")).toBeVisible();
+  await expect(card.getByText(ANSWERED)).toBeVisible();
   await expect(card.getByRole("group").getByRole("link")).toHaveCount(0);
   await shots(page, "below", card);
   expect((await mock.gmail()).sent).toEqual([]);
@@ -361,7 +385,7 @@ test("a Send Google never answered is settled, never repeated, and what Gmail ad
   await shots(page, "sent-lost", card);
   const { sent } = await mock.gmail();
   expect(sent).toHaveLength(1);
-  expect(sent[0]!.below).toContain("Maya Chen wrote:");
+  expect(sent[0]!.below).toContain("Sent with something new");
 });
 
 test("two replies are two cards, each sent alone, in the dock and on a phone", async ({

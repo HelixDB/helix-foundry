@@ -401,9 +401,9 @@ export const mock = {
     // person before each read of outside mail, how long its questions stay
     // open, Founder writing which choice to make, and how many days ahead a
     // chat's 30 are read (mock/routes/gmail.ts). Then Founder drafting
-    // emails: offered, what Google does with a Send, whether Gmail keeps the
-    // email a reply answers under it, and how long a lost Send takes to
-    // settle (mock/routes/gmail-drafts.ts).
+    // emails: offered, what Google does with a Send, text Gmail puts after the
+    // email a reply answers, and how long a lost Send takes to settle
+    // (mock/routes/gmail-drafts.ts).
     gmail?: boolean;
     gmailOwnProvider?: boolean;
     gmailRevoked?: boolean;
@@ -422,7 +422,7 @@ export const mock = {
       | "limit"
       | "asks"
       | "asks_draft";
-    gmailKeepsQuote?: boolean;
+    gmailAdds?: string;
     gmailCheckMs?: number;
     slackBackfillMs?: number;
     slackLossyDays?: number;
