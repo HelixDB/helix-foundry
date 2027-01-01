@@ -161,8 +161,9 @@ var (
 	// slows as they fill (metaAdsPaceOf). Tests lift it.
 	metaAdsPace = rate.Limit(20)
 	// metaAdsChunkDays are the days one report asks for; one Meta finds
-	// too large is halved. metaAdsPoll is the first wait between polls of
-	// a report, doubling to metaAdsPollMost. Tests shorten them.
+	// too large, or can't build, is halved. metaAdsPoll is the first wait
+	// between polls of a report, doubling to metaAdsPollMost. Tests shorten
+	// them.
 	metaAdsChunkDays = 92
 	metaAdsPoll      = 2 * time.Second
 	metaAdsPollMost  = 15 * time.Second
@@ -931,10 +932,10 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 
 // probe asks every account for one object of each probed edge, and the
 // stats of the first pixel each lists: the tables the token may not read
-// for some account (a permission Meta denies, or an edge or field it
-// refuses), with Meta's reason. The pixels' stats are unavailable with the
-// pixels. A rejected token, a blocked app or any other refusal fails the
-// read.
+// for some account (a permission Meta denies or a capability the app lacks,
+// or an edge or field it refuses or deprecated), with Meta's reason. The
+// pixels' stats are unavailable with the pixels. A rejected token, a blocked
+// app or any other refusal fails the read.
 func (c *metaAdsClient) probe(ctx context.Context, accounts []metaAdsAccount) ([]Unavailable, error) {
 	var out []Unavailable
 	has := func(name string) bool {
@@ -943,7 +944,7 @@ func (c *metaAdsClient) probe(ctx context.Context, accounts []metaAdsAccount) ([
 	lacks := func(name, account string, err error) error {
 		var e *metaAdsError
 		what := "the " + strings.ReplaceAll(name, "_", " ") + " of "
-		if !errors.As(err, &e) || e.rejected() || e.Code == 368 || !e.denied() && e.Code != 100 {
+		if !errors.As(err, &e) || e.rejected() || e.Code == 368 || !e.denied() && !slices.Contains([]int{3, 12, 100}, e.Code) {
 			return c.accountRefusal(err, account, what)
 		}
 		if !has(name) {
@@ -1448,14 +1449,15 @@ func (j *metaAdsJob) of(account string, r metaAdsReport) string {
 // to (UTC days, which Meta reads as the account's own), through Meta's
 // asynchronous reports, metaAdsChunkDays a report and metaAdsJobsAtOnce at
 // once. A report that couldn't start or finish is split in two when Meta
-// found it too large, and started again once when it failed or expired
-// (retry). Its rows are read only once it completed, and a page that fails
-// fails the read: reading a report again would write its rows twice. A row
-// of a day outside the report's days fails it too: a full read keeps the
-// days before from as stored. A product report asks for one day a report,
-// and fails on an ad that reaches metaAdsProductLimit products that day:
-// Meta may have left the rest of its products out. A read whose sync runs
-// out of time fails naming the report it was at.
+// found it too large or didn't finish it in time, and when it failed or
+// expired started again once, then split (retry). Its rows are read only
+// once it completed, and a page that fails fails the read: reading a report
+// again would write its rows twice. A row of a day outside the report's days
+// fails it too: a full read keeps the days before from as stored. A product
+// report asks for one day a report, and fails on an ad that reaches
+// metaAdsProductLimit products that day: Meta may have left the rest of its
+// products out. A read whose sync runs out of time fails naming the report
+// it was at.
 func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsReport, from, to time.Time, sink metaAdsSink) (err error) {
 	var at *metaAdsJob
 	defer func() {
@@ -1521,20 +1523,29 @@ func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsRep
 	return nil
 }
 
+// errMetaAdsUnfinished is a report Meta didn't finish in metaAdsReportWait.
+var errMetaAdsUnfinished = errors.New("meta ads: the report did not finish")
+
 // retry is what follows a report of r that couldn't start or finish with
-// err: its halves when Meta found it too large, itself once more when it
-// failed, expired or met a passing error, else the refusal. A product
-// report is one day, which can't be split: Meta finding it too large is a
-// limit of that table alone (TableLimitError).
+// err: its halves when Meta found it too large or didn't finish it in time,
+// itself once more when it failed, expired or met a passing error, then its
+// halves too when Meta couldn't build it, since it says so of a report that
+// is too much for it as well, else the refusal. A refusal of the token, the
+// app or what is asked for is never halved, nor an outage. A product report
+// is one day, which can't be split: Meta finding it too large is a limit of
+// that table alone (TableLimitError).
 func (c *metaAdsClient) retry(r metaAdsReport, job *metaAdsJob, err error, account string) ([]*metaAdsJob, error) {
 	var e *metaAdsError
+	graph := errors.As(err, &e)
+	heavy := errors.Is(err, errMetaAdsUnfinished) || graph && (e.tooLarge() ||
+		job.retried && (e.failedJob || e.Code == 1) && !e.rejected() && e.Code != 368 && !e.ofFields())
 	switch {
-	case !errors.As(err, &e):
-		return nil, err
-	case e.tooLarge() && job.to.After(job.from):
+	case heavy && job.to.After(job.from):
 		days := int(job.to.Sub(job.from).Hours()/24) + 1
 		middle := job.from.AddDate(0, 0, days/2)
 		return []*metaAdsJob{{from: job.from, to: middle.AddDate(0, 0, -1)}, {from: middle, to: job.to}}, nil
+	case !graph:
+		return nil, err
 	case !job.retried && (e.failedJob || e.transient()):
 		return []*metaAdsJob{{from: job.from, to: job.to, retried: true}}, nil
 	case r.products && e.tooLarge():
@@ -1544,7 +1555,7 @@ func (c *metaAdsClient) retry(r metaAdsReport, job *metaAdsJob, err error, accou
 	case r.products, r.option != "":
 		return nil, c.optionRefusal(err, account, r)
 	case e.failedJob:
-		return nil, refused(err, "Meta could not build a report of ad account act_%s: %s", account, e.Message)
+		return nil, refused(err, "Meta could not build the report of %s: %s", job.of(account, r), e.Message)
 	}
 	return nil, c.accountRefusal(err, account, "the insights of ")
 }
@@ -1634,7 +1645,7 @@ func (c *metaAdsClient) await(ctx context.Context, account string, r metaAdsRepo
 		if time.Now().After(deadline) {
 			slog.WarnContext(ctx, "meta ads report did not finish", "report_run_id", job.run, "status", run.Status,
 				"percent", run.Percent.String(), "waited", metaAdsReportWait)
-			return refused(nil, "Meta did not finish the report of %s, within %s (%s, %s%%); Helix will retry",
+			return refused(errMetaAdsUnfinished, "Meta did not finish the report of %s, within %s (%s, %s%%); Helix will retry",
 				job.of(account, r), metaAdsReportWait, run.Status, cmp.Or(run.Percent.String(), "0"))
 		}
 		select {

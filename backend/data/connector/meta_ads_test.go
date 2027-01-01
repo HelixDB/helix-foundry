@@ -978,13 +978,85 @@ func TestMetaAdsSyncReports(t *testing.T) {
 			t.Fatalf("reports %v, rows %v", got, sink.rows)
 		}
 	})
-	t.Run("refuses a report that fails twice", func(t *testing.T) {
+	span := func(run *metaRun) (since, until string, days int) {
+		var s struct{ Since, Until string }
+		_ = json.Unmarshal([]byte(run.form.Get("time_range")), &s)
+		from, _ := time.Parse(time.DateOnly, s.Since)
+		to, _ := time.Parse(time.DateOnly, s.Until)
+		return s.Since, s.Until, int(to.Sub(from).Hours()/24) + 1
+	}
+	for _, c := range []struct {
+		name  string
+		state string // a report of over 7 days, with code as Meta's only word of why
+		code  int
+		want  []string
+	}{
+		{"halves a report Meta fails to build twice", "Job Failed", 1, []string{"1 2026-12-01..2026-12-14", "1 2026-12-01..2026-12-14",
+			"1 2026-12-01..2026-12-07", "1 2026-12-08..2026-12-14"}},
+		{"halves a report Meta doesn't finish, without waiting for it again", "Job Running", 0, []string{"1 2026-12-01..2026-12-14",
+			"1 2026-12-01..2026-12-07", "1 2026-12-08..2026-12-14"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			metaClock(t)
+			saved := metaAdsReportWait
+			metaAdsReportWait = 50 * time.Millisecond
+			t.Cleanup(func() { metaAdsReportWait = saved })
+			f := newMetaFake(t)
+			f.accounts = f.accounts[:1]
+			f.status = func(run *metaRun) (string, int, int) {
+				if _, _, days := span(run); days > 7 {
+					return c.state, c.code, 0
+				}
+				return "Job Completed", 0, 0
+			}
+			f.insights = []map[string]any{metaInsight("2026-12-01", "", nil), metaInsight("2026-12-07", "", nil), metaInsight("2026-12-08", "", nil)}
+			var sink rowSink
+			if _, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-12-01"}`), Table{Name: "ad_insights_daily"}, &sink); err != nil || len(sink.rows) != 3 {
+				t.Fatalf("rows %v, err %v", sink.rows, err)
+			}
+			if got := f.reports(""); !slices.Equal(got, c.want) {
+				t.Fatalf("reports %v", got)
+			}
+		})
+	}
+	t.Run("refuses a day Meta fails to build twice", func(t *testing.T) {
 		metaClock(t)
 		f := newMetaFake(t)
-		f.status = func(*metaRun) (string, int, int) { return "Job Failed", 1, 0 }
+		f.status = func(run *metaRun) (string, int, int) {
+			if since, until, _ := span(run); since <= "2026-12-05" && until >= "2026-12-05" {
+				return "Job Failed", 1, 0
+			}
+			return "Job Completed", 0, 0
+		}
 		_, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-12-01"}`), Table{Name: "ad_insights_daily"}, &rowSink{})
-		if metaRefusal(err) != "Meta could not build a report of ad account act_1: the report failed" || len(f.reports("")) != 2 {
-			t.Fatalf("err = %v, reports %v", err, f.reports(""))
+		got := f.reports("")
+		if metaRefusal(err) != "Meta could not build the report of ad_insights_daily of ad account act_1, 2026-12-05 to 2026-12-05: the report failed" ||
+			!slices.Equal(got[len(got)-2:], []string{"1 2026-12-05..2026-12-05", "1 2026-12-05..2026-12-05"}) {
+			t.Fatalf("err = %v, reports %v", err, got)
+		}
+	})
+	t.Run("never halves a report Meta refuses", func(t *testing.T) {
+		metaClock(t)
+		for _, code := range []int{100, 200, 12} {
+			f := newMetaFake(t)
+			f.status = func(*metaRun) (string, int, int) { return "Job Failed", code, 0 }
+			_, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-12-01"}`), Table{Name: "ad_insights_daily"}, &rowSink{})
+			if err == nil || len(f.reports("")) != 2 {
+				t.Fatalf("%d: err = %v, reports %v", code, err, f.reports(""))
+			}
+		}
+	})
+	t.Run("an outage isn't halved", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		starts := 0
+		f.start = func(url.Values) (int, string) {
+			starts++
+			return http.StatusServiceUnavailable, metaError(2, 0, "service temporarily unavailable")
+		}
+		_, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-12-01"}`), Table{Name: "ad_insights_daily"}, &rowSink{})
+		if err == nil || starts != 2*(maxRetries+1) {
+			t.Fatalf("err = %v after %d starts", err, starts)
 		}
 	})
 	t.Run("says while it waits for a report", func(t *testing.T) {
