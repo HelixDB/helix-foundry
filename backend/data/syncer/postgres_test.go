@@ -55,7 +55,9 @@ func TestSyncerPostgresUnreadableTable(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct{ lose, regain, want string }{
 		"row-level security": {"ALTER TABLE %[1]s.a ENABLE ROW LEVEL SECURITY", "ALTER ROLE %[1]s WITH BYPASSRLS", "WITH BYPASSRLS"},
-		"a lost grant":       {"REVOKE SELECT ON %[1]s.a FROM %[1]s", "GRANT SELECT ON %[1]s.a TO %[1]s", "the user may not SELECT from it"},
+		"row-level security, then a policy that shows every row": {"ALTER TABLE %[1]s.a ENABLE ROW LEVEL SECURITY",
+			"CREATE POLICY every_row ON %[1]s.a FOR SELECT TO %[1]s USING (true)", "SELECT policy USING (true)"},
+		"a lost grant": {"REVOKE SELECT ON %[1]s.a FROM %[1]s", "GRANT SELECT ON %[1]s.a TO %[1]s", "the user may not SELECT from it"},
 	} {
 		for follow, settings := range map[string]map[string]any{
 			"read in full":              nil,

@@ -30,10 +30,11 @@ func postgresLimitedReader(t *testing.T, attributes, statements string) (schema 
 // A table the user may not read, or not whole, is listed as unavailable with
 // what to do about it, never left out as if the source had dropped it.
 func TestPostgresUnreadableTables(t *testing.T) {
+	const guarded = "GRANT SELECT ON ALL TABLES IN SCHEMA READER TO READER; ALTER TABLE orders ENABLE ROW LEVEL SECURITY;"
 	const everyRow = "CREATE POLICY every_row ON orders FOR SELECT TO READER USING (true);"
 	hides := func(role string) string {
-		return fmt.Sprintf("row-level security may hide some of its rows from %[1]s, and Helix can't tell which; run ALTER ROLE %[1]s WITH BYPASSRLS "+
-			"(a policy that lets the role read isn't enough), or choose the tables to sync without it", role)
+		return fmt.Sprintf("row-level security may hide some of its rows from %[1]s, and Helix can't tell which; run ALTER ROLE %[1]s WITH BYPASSRLS, "+
+			"give it a SELECT policy USING (true), or choose the tables to sync without it", role)
 	}
 	const denied = "the user may not SELECT from it, or not from all its columns"
 	cases := []struct {
@@ -49,9 +50,19 @@ func TestPostgresUnreadableTables(t *testing.T) {
 		// Supabase turns row-level security on with no policy, which shows a role no row.
 		{name: "row-level security without a policy", statements: "GRANT SELECT ON ALL TABLES IN SCHEMA READER TO READER; ALTER TABLE orders ENABLE ROW LEVEL SECURITY;",
 			tables: []string{"customers", "notes"}, hidden: []string{"orders"}},
-		// PostgreSQL itself won't say that a policy hides nothing.
 		{name: "row-level security with a policy that shows every row",
-			statements: "GRANT SELECT ON ALL TABLES IN SCHEMA READER TO READER; ALTER TABLE orders ENABLE ROW LEVEL SECURITY;" + everyRow,
+			statements: guarded + everyRow, tables: []string{"customers", "notes", "orders"}},
+		{name: "row-level security with such a policy for everyone, of every command, beside one that shows some",
+			statements: guarded + "CREATE POLICY all_of_it ON orders USING (true); CREATE POLICY few ON orders FOR SELECT USING (id > 1);",
+			tables:     []string{"customers", "notes", "orders"}},
+		{name: "row-level security with a policy that shows some rows",
+			statements: guarded + "CREATE POLICY few ON orders FOR SELECT TO READER USING (id > 1);",
+			tables:     []string{"customers", "notes"}, hidden: []string{"orders"}},
+		{name: "row-level security with a restrictive policy beside the one that shows every row",
+			statements: guarded + everyRow + "CREATE POLICY but ON orders AS RESTRICTIVE FOR SELECT TO READER USING (id > 1);",
+			tables:     []string{"customers", "notes"}, hidden: []string{"orders"}},
+		{name: "row-level security with such a policy for another role, and for another command",
+			statements: guarded + "CREATE POLICY other ON orders FOR SELECT TO pg_monitor USING (true); CREATE POLICY gone ON orders FOR DELETE TO READER USING (true);",
 			tables:     []string{"customers", "notes"}, hidden: []string{"orders"}},
 		{name: "row-level security past a role that bypasses it", attributes: "BYPASSRLS",
 			statements: "GRANT SELECT ON ALL TABLES IN SCHEMA READER TO READER; ALTER TABLE orders ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;",
@@ -90,13 +101,12 @@ ALTER TABLE guarded ENABLE ROW LEVEL SECURITY; GRANT SELECT ON ALL TABLES IN SCH
 		})
 	}
 
-	const guardOrders = "GRANT SELECT ON ALL TABLES IN SCHEMA READER TO READER; ALTER TABLE orders ENABLE ROW LEVEL SECURITY;"
 	for name, set := range map[string]map[string]any{
 		"chosen":          {"tables": []string{"customers", "orders"}},
 		"a cursor column": {"cursor_columns": map[string]string{"orders": "id", "customers": "id"}},
 	} {
 		t.Run("refuses at a test, and leaves out of a sync, a table the settings name: "+name, func(t *testing.T) {
-			schema, settings := postgresLimitedReader(t, "", guardOrders)
+			schema, settings := postgresLimitedReader(t, "", guarded)
 			for k, v := range set {
 				settings[k] = v
 			}
@@ -120,9 +130,9 @@ ALTER TABLE guarded ENABLE ROW LEVEL SECURITY; GRANT SELECT ON ALL TABLES IN SCH
 		"no use of the schema": {"GRANT SELECT ON ALL TABLES IN SCHEMA READER TO READER; REVOKE USAGE ON SCHEMA READER FROM READER;",
 			"READER may not SELECT from any table in schema READER; GRANT USAGE ON SCHEMA READER TO READER and " +
 				"GRANT SELECT ON ALL TABLES IN SCHEMA READER TO READER, then test again"},
-		"row-level security on every table": {guardOrders + "ALTER TABLE customers ENABLE ROW LEVEL SECURITY; ALTER TABLE notes ENABLE ROW LEVEL SECURITY;",
+		"row-level security on every table": {guarded + "ALTER TABLE customers ENABLE ROW LEVEL SECURITY; ALTER TABLE notes ENABLE ROW LEVEL SECURITY;",
 			"row-level security may hide rows of every table READER may SELECT from in schema READER, and Helix can't tell which; " +
-				"run ALTER ROLE READER WITH BYPASSRLS (a policy that lets the role read isn't enough), then test again"},
+				"run ALTER ROLE READER WITH BYPASSRLS, or give it a SELECT policy USING (true) on each, then test again"},
 		"no grant on a partitioned table": {"DROP TABLE customers, orders, notes; CREATE TABLE parts (id INT) PARTITION BY RANGE (id); " +
 			"CREATE TABLE parts_1 PARTITION OF parts FOR VALUES FROM (0) TO (10);", "READER may not SELECT from any table in schema READER; " +
 			"GRANT USAGE ON SCHEMA READER TO READER and GRANT SELECT ON ALL TABLES IN SCHEMA READER TO READER, then test again"},
@@ -182,6 +192,14 @@ func TestPostgresRowSecurityFailsReads(t *testing.T) {
 		if len(sink.rows) != 0 || len(log.upserts) != 0 || len(log.deletes) != 0 {
 			t.Errorf("read %v, changes %+v", sink.rows, log)
 		}
+		// Policies turned on with one that shows every row refuse nothing.
+		seedPostgres(t, schema, "CREATE POLICY every_row ON customers USING (true)")
+		if got := postgresFullRead(t, src, "customers"); len(got) != 1 {
+			t.Errorf("full read past an open policy = %v, want the row", got)
+		}
+		if _, err := k.Changes(ctx, src, tables, start.Cursor, log); err != nil || len(log.upserts) != 1 {
+			t.Errorf("change read past an open policy = %+v, %v; want the row", log, err)
+		}
 	})
 	t.Run("the log's", func(t *testing.T) {
 		schema, settings := postgresLimitedReader(t, "REPLICATION", grants)
@@ -206,6 +224,10 @@ func TestPostgresRowSecurityFailsReads(t *testing.T) {
 		refusedRead(t, "change read", err)
 		if len(log.upserts) != 0 || len(log.deletes) != 0 {
 			t.Errorf("changes = %+v, want none: the row is there, hidden", log)
+		}
+		seedPostgres(t, schema, "CREATE POLICY every_row ON customers USING (true)")
+		if _, err := k.Changes(ctx, src, tables, start.Cursor, log); err != nil || len(log.upserts) != 1 || len(log.deletes) != 0 {
+			t.Errorf("change read past an open policy = %+v, %v; want the changed row", log, err)
 		}
 	})
 }

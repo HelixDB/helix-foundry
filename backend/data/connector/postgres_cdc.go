@@ -520,6 +520,9 @@ func (l *postgresLog) fetch(ctx context.Context, conn *pgx.Conn) error {
 		if c.reset || len(c.keys) == 0 {
 			continue
 		}
+		if err := pgWholeRead(ctx, conn, l.schema, name); err != nil {
+			return err
+		}
 		query, err := fetchQuery(ctx, conn, l.schema, c.table)
 		if err != nil {
 			return err

@@ -214,6 +214,9 @@ func readColumns(ctx context.Context, conn *pgx.Conn, s postgresSettings, tables
 			w.Reset(t.Name, "cursor column")
 			continue
 		}
+		if err := pgWholeRead(ctx, conn, s.Schema, t.Name); err != nil {
+			return nil, err
+		}
 		lower, known := prev[t.Name]
 		if !known {
 			w.Reset(t.Name, "new")

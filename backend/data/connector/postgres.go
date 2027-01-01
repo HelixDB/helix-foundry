@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type postgresKind struct {
@@ -115,11 +116,9 @@ func (k *postgresKind) Discover(ctx context.Context, src Source) (Discovery, err
 	// (information_schema would leave out those it holds no grant on, as if
 	// they were dropped), so one that can't be read whole is unavailable: a
 	// sync keeps the rows it stored of it. Row-level security in force for
-	// the user is the same. Its policies leave rows out without a word, and
-	// a sync would take those for deleted; whether they leave any out now
-	// can't be asked, as PostgreSQL itself refuses every read they bear on
-	// once row_security is off (pgWholeReads), a policy that lets the role
-	// read everything included. Only the table's own counts: a partitioned
+	// the user is the same unless its policies plainly show every row
+	// (pgPoliciesOpen). They leave rows out without a word, and a sync would
+	// take those for deleted. Only the table's own counts: a partitioned
 	// table's partitions are read through it, under its policies.
 	tables := newTableSet()
 	var partitions []string
@@ -141,7 +140,7 @@ func (k *postgresKind) Discover(ctx context.Context, src Source) (Discovery, err
   has_schema_privilege(n.oid, 'USAGE') AND (has_table_privilege(c.oid, 'SELECT') OR has_any_column_privilege(c.oid, 'SELECT')
     AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
       AND NOT has_column_privilege(c.oid, a.attnum, 'SELECT'))),
-  row_security_active(c.oid)
+  row_security_active(c.oid) AND NOT (`+pgPoliciesOpen+`)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = $1 AND c.relkind IN ('r', 'p')
 ORDER BY c.relname`, []any{s.Schema}, func(r pgx.Rows) error {
@@ -160,7 +159,7 @@ ORDER BY c.relname`, []any{s.Schema}, func(r pgx.Rows) error {
 		case filtered:
 			hidden++
 			unavailable = append(unavailable, Unavailable{Name: name, Reason: fmt.Sprintf("row-level security may hide some of its rows from %[1]s, "+
-				"and Helix can't tell which; run ALTER ROLE %[1]s WITH BYPASSRLS (a policy that lets the role read isn't enough), "+
+				"and Helix can't tell which; run ALTER ROLE %[1]s WITH BYPASSRLS, give it a SELECT policy USING (true), "+
 				"or choose the tables to sync without it", user)})
 		default:
 			tables.table(name).EstimatedRows = estimate
@@ -176,7 +175,7 @@ ORDER BY c.relname`, []any{s.Schema}, func(r pgx.Rows) error {
 		switch {
 		case hidden > 0:
 			return Discovery{}, refused(nil, "row-level security may hide rows of every table %[1]s may SELECT from in schema %[2]s, and Helix can't tell which; "+
-				"run ALTER ROLE %[1]s WITH BYPASSRLS (a policy that lets the role read isn't enough), then test again", user, schema)
+				"run ALTER ROLE %[1]s WITH BYPASSRLS, or give it a SELECT policy USING (true) on each, then test again", user, schema)
 		case denied > 0:
 			return Discovery{}, refused(nil, "%[1]s may not SELECT from any table in schema %[2]s; "+
 				"GRANT USAGE ON SCHEMA %[2]s TO %[1]s and GRANT SELECT ON ALL TABLES IN SCHEMA %[2]s TO %[1]s, then test again", user, schema)
@@ -439,7 +438,7 @@ func (k *postgresKind) SourceSnapshot(ctx context.Context, src Source) (SourceSn
 // off, under which PostgreSQL refuses a read whose rows a policy would
 // filter: Discover leaves such a table out, and one whose row-level security
 // was turned on since fails the read, rather than lose the rows a policy
-// hides.
+// hides. pgWholeRead turns it on again for a table whose policies hide none.
 func pgWholeReads(ctx context.Context, tx pgx.Tx) error {
 	for _, setting := range []string{"statement_timeout = 0", "idle_in_transaction_session_timeout = 0", "row_security = off"} {
 		if _, err := tx.Exec(ctx, "SET LOCAL "+setting); err != nil {
@@ -447,6 +446,30 @@ func pgWholeReads(ctx context.Context, tx pgx.Tx) error {
 		}
 	}
 	return nil
+}
+
+// pgPoliciesOpen is the SQL of row-level security on the table c (pg_class)
+// that shows the user every row: a policy for SELECT whose USING is true
+// applies to it, and no restrictive one says otherwise. Anything else a
+// policy says can't be judged here, so it counts as hiding rows.
+const pgPoliciesOpen = `COALESCE((SELECT bool_or(p.polpermissive AND pg_get_expr(p.polqual, p.polrelid) = 'true')
+    AND bool_and(p.polpermissive OR p.polqual IS NULL OR pg_get_expr(p.polqual, p.polrelid) = 'true')
+  FROM pg_policy p WHERE p.polrelid = c.oid AND p.polcmd IN ('r', '*')
+    AND EXISTS (SELECT 1 FROM unnest(p.polroles) role WHERE CASE WHEN role = 0 THEN true ELSE pg_has_role(role, 'USAGE') END)), false)`
+
+// pgWholeRead readies a transaction of pgWholeReads for a read of one table:
+// row_security, off for it, would refuse policies that show every row too.
+func pgWholeRead(ctx context.Context, q pgExecer, schema, table string) error {
+	if _, err := q.Exec(ctx, `SELECT set_config('row_security', CASE WHEN row_security_active(c.oid) AND `+pgPoliciesOpen+` THEN 'on' ELSE 'off' END, true)
+FROM pg_class c WHERE c.oid = $1::regclass`, pgx.Identifier{schema, table}.Sanitize()); err != nil {
+		return fmt.Errorf("read the policies of %s.%s: %w", schema, table, err)
+	}
+	return nil
+}
+
+// pgExecer is a *pgx.Conn or a pgx.Tx.
+type pgExecer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
 // pgRowJSON is how every read encodes a row of the table aliased t, so a row
@@ -494,6 +517,9 @@ func (k *postgresKind) copyRows(ctx context.Context, src Source, table string, w
 
 // pgCopyRows writes every row of schema.table, read on tx, to w.
 func pgCopyRows(ctx context.Context, tx pgx.Tx, schema, table string, w RowWriter) error {
+	if err := pgWholeRead(ctx, tx, schema, table); err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, "SELECT "+pgRowJSON+" FROM "+pgx.Identifier{schema, table}.Sanitize()+" t")
 	if err != nil {
 		return fmt.Errorf("read %s.%s: %w", schema, table, err)
