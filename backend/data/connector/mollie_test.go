@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -369,6 +371,51 @@ func TestMollieProjectsNestedFields(t *testing.T) {
 		if row := read(name); !reflect.DeepEqual(row, expected) {
 			t.Errorf("%s: %#v", name, row)
 		}
+	}
+}
+
+// What reached the account is read from a settlement's own lists alone, which
+// keep it past 1 February 2027: on the others it would turn empty, history
+// included, so they don't have it even while Mollie still sends it.
+func TestMollieSettledAmounts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/permissions" {
+			fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"settlements.read","granted":true},{"id":"payments.read","granted":true},{"id":"refunds.read","granted":true},{"id":"profiles.read","granted":true}]},"_links":{}}`)
+			return
+		}
+		row := `{"id":"x_1"}`
+		key := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+		if slices.Contains([]string{"payments", "captures", "refunds", "chargebacks"}, key) {
+			row = `{"id":"x_1","profileId":"x_1","paymentId":"x_1","captureMode":"manual","authorizedAt":"2026-01-02T03:04:05+00:00","method":"ideal","amount":{"value":"12.00","currency":"USD"},"settlementAmount":{"value":"11.00","currency":"EUR"},"_embedded":{"payment":{"id":"x_1","method":"ideal"}}}`
+		}
+		fmt.Fprintf(w, `{"_embedded":{%q:[%s]},"_links":{}}`, key, row)
+	}))
+	defer server.Close()
+	k := kindOf(t, NewCatalog(Endpoints{Mollie: server.URL + "/v2"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie")
+	src := Source{Settings: json.RawMessage("{}"), Secret: "synthetic"}
+	d, err := k.Discover(t.Context(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]any{}
+	for _, table := range d.Tables {
+		if strings.HasSuffix(table.Name, "settlements") {
+			continue
+		}
+		w := new(mollieTestRows)
+		if _, err := k.Sync(t.Context(), src, table, w); err != nil || len(w.rows) != 1 || w.rows[0]["amount_value"] != json.Number("12.00") {
+			t.Fatalf("%s: %v, %v", table.Name, w.rows, err)
+		}
+		_, sent := w.rows[0]["settlement_amount_value"]
+		if listed := mollieHasColumn(table, "settlement_amount_value") && mollieHasColumn(table, "settlement_amount_currency"); listed != sent {
+			t.Errorf("%s lists the amount: %t, sends it: %t", table.Name, listed, sent)
+		}
+		got[table.Name] = w.rows[0]["settlement_amount_value"]
+	}
+	settled := json.Number("11.00")
+	if want := map[string]any{"payments": nil, "captures": nil, "refunds": nil, "chargebacks": nil,
+		"settlement_payments": settled, "settlement_captures": settled, "settlement_refunds": settled, "settlement_chargebacks": settled}; !reflect.DeepEqual(got, want) {
+		t.Errorf("settled amounts = %v, want %v", got, want)
 	}
 }
 
