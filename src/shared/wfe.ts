@@ -1921,6 +1921,10 @@ export type S3ConnectorConfig = {
   region?: string;
   // Tables to sync; empty means every table.
   tables?: string[];
+  // Whether a JSON file that is one object is one record (unless it is an
+  // API's answer), or the list in it alone, as connections from before the
+  // choice read it. Unset is true in a new connection, and keeps an update's.
+  wholeRecords?: boolean;
 } & ({ role: S3RoleAuth } | { keys: S3KeyAuth });
 /** v1RedshiftPasswordAuth: a database user; the password is write-only. */
 export type RedshiftPasswordAuth = { user?: string; password?: string };

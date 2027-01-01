@@ -502,14 +502,16 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 // keepUnset is config with the connection's stored choice in it where config
 // leaves it unset, so an update from a client that doesn't know the choice
 // never changes it: a Notion connection's pages, which would widen it to
-// every shared page, and a Google Workspace connection's PDF set per folder,
-// which would take its PDFs out of the sets its ontologies read. The rest is
+// every shared page, a Google Workspace connection's PDF set per folder,
+// which would take its PDFs out of the sets its ontologies read, and how an
+// Amazon S3 connection reads a JSON file that is one object. The rest is
 // config's own, as every kind's is: an update sends the whole choice.
 func keepUnset(current *foundrymodel.Connector, config *foundryv1.ConnectorConfig) (*foundryv1.ConnectorConfig, error) {
 	notion, folders := config.GetNotion(), config.GetGoogle().GetDriveFolders()
 	unsetPages := current.Kind == "notion" && notion != nil && notion.Pages == nil
 	unsetPDFSets := current.Kind == "google" && folders != nil && folders.PdfSetPerFolder == nil
-	if !unsetPages && !unsetPDFSets {
+	unsetRecords := current.Kind == "s3" && config.GetS3() != nil && config.GetS3().WholeRecords == nil
+	if !unsetPages && !unsetPDFSets && !unsetRecords {
 		return config, nil
 	}
 	stored, err := configToProto(current.Kind, current.Config)
@@ -517,9 +519,12 @@ func keepUnset(current *foundrymodel.Connector, config *foundryv1.ConnectorConfi
 		return nil, status.Errorf(codes.Internal, "read connector %s settings: %v", current.ID, err)
 	}
 	config = proto.Clone(config).(*foundryv1.ConnectorConfig)
-	if unsetPages {
+	switch {
+	case unsetPages:
 		config.GetNotion().Pages = stored.GetNotion().Pages
-	} else {
+	case unsetRecords:
+		config.GetS3().WholeRecords = stored.GetS3().WholeRecords
+	default:
 		config.GetGoogle().GetDriveFolders().PdfSetPerFolder = stored.GetGoogle().GetDriveFolders().PdfSetPerFolder
 	}
 	return config, nil

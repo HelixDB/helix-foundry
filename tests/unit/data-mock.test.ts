@@ -7150,6 +7150,32 @@ describe("S3", () => {
     call("POST", `${base(ws)}/connectors:test`, { config });
   const message = (config: unknown) => refusal(test(config)).message;
 
+  it("reads a file of one object whole in a new connection, and as before in an old one", () => {
+    const whole = (r: unknown) =>
+      (r as { connector: { id: string; config: { s3: unknown } } }).connector;
+    const made = whole(
+      ok(
+        call("POST", `${base()}/connectors`, {
+          name: "Exports",
+          config: viaRole(),
+        }),
+      ),
+    );
+    expect(made.config.s3).toMatchObject({ wholeRecords: true });
+    const edit = (extra: object) =>
+      whole(
+        ok(
+          call("PATCH", `${base()}/connectors/${made.id}`, {
+            config: viaRole(extra),
+          }),
+        ),
+      ).config.s3;
+    expect(edit({ wholeRecords: false })).toMatchObject({
+      wholeRecords: false,
+    });
+    expect(edit({})).toMatchObject({ wholeRecords: false });
+  });
+
   it("checks the settings as Prepare does (M1-M10, M19)", () => {
     const M1 = "enter the bucket name, like acme-exports";
     for (const bucket of [
@@ -7333,6 +7359,7 @@ describe("S3", () => {
         prefix: "e2e/",
         region: "eu-west-2",
         tables: [],
+        wholeRecords: true,
         role: { roleArn: role },
       },
     });
@@ -7397,6 +7424,7 @@ describe("S3", () => {
         prefix: "e2e/",
         region: "eu-west-2",
         tables: ["orders", "customers"],
+        wholeRecords: true,
         keys: {
           accessKeyId: "AKIAEXAMPLE",
           secretAccessKey: "",
@@ -7489,6 +7517,7 @@ describe("S3", () => {
       prefix: "e2e/",
       region: "eu-west-2",
       tables: [],
+      wholeRecords: true,
       role: { roleArn: role },
     });
     // Back to keys: the old key is gone, so the secret is needed again.

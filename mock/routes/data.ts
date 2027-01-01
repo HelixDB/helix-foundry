@@ -1287,6 +1287,7 @@ function responseConfig(
         prefix: s.prefix || "",
         region: s.region || "",
         tables: s.tables || [],
+        wholeRecords: !!s.wholeRecords,
         // The auth oneof: only the member set is emitted.
         ...("keys" in s
           ? {
@@ -2075,7 +2076,8 @@ export const dataRoutes: MockRoute[] = [
           );
         // Notion's pages mode left out keeps the stored one, as the WFE's
         // keepUnset does: an older client never widens it unasked. Nor does
-        // one that doesn't know Google's PDF set per folder change it.
+        // one that doesn't know Google's PDF set per folder, or how Amazon
+        // S3 reads a JSON file that is one object, change it.
         if (
           c.kind === "notion" &&
           config.notion &&
@@ -2092,6 +2094,13 @@ export const dataRoutes: MockRoute[] = [
         )
           config.google.driveFolders.pdfSetPerFolder =
             c.source.settings.google.driveFolders?.pdfSetPerFolder;
+        if (
+          c.kind === "s3" &&
+          config.s3 &&
+          config.s3.wholeRecords === undefined &&
+          "s3" in c.source.settings
+        )
+          config.s3.wholeRecords = !!c.source.settings.s3.wholeRecords;
         if (takesPieces(c.kind)) {
           // UpdateEventSource, under the lock sends take: the description
           // and the text field, each only when sent, and an update that
