@@ -208,6 +208,15 @@ func (f *securityState) userToken() *foundrymodel.SlackUserToken {
 		Token: foundrymodel.SlackSealedToken{Sealed: []byte("xoxp"), KeyID: "k1"}, Scopes: []string{"search:read.public"}}
 }
 
+// gmail is the person's Gmail sign-in, and sealGmail its token's seal.
+func (f *securityState) gmail() foundrymodel.GmailConnection {
+	return foundrymodel.GmailConnection{NewID: f.other, WorkspaceID: f.ws, UserID: auditTxUser, GoogleSub: "sub-" + f.ws, Address: "ada@example.com"}
+}
+
+func sealGmail(string) (foundrymodel.GmailLive, error) {
+	return foundrymodel.GmailLive{Sealed: []byte("sealed"), KeyID: "k1"}, nil
+}
+
 func (f *securityState) dashboard() *foundrymodel.FoundryDashboard {
 	token := "create-" + f.other
 	return &foundrymodel.FoundryDashboard{ID: f.other, WorkspaceID: f.ws, Name: "Revenue", Spec: json.RawMessage(`{"v":1,"tiles":[],"layout":{"rows":[]}}`),
@@ -619,6 +628,32 @@ func securityFixtures() []securityFixture {
 			changed: exists(`SELECT COUNT(*) = 0 FROM foundry_slack_user_tokens WHERE install_id=?`, byInstall),
 			want: func(f *securityState) audit.Resource {
 				return audit.Resource{Type: audit.ResourceTypeSlackLink, ID: f.slackUser}
+			}},
+		{name: "a person's Gmail", method: foundryv1.FoundryService_FinishFoundryGmail_FullMethodName,
+			req: func(f *securityState) proto.Message {
+				return &foundryv1.FinishFoundryGmailRequest{WorkspaceId: f.ws, State: "state", Answer: &foundryv1.FinishFoundryGmailRequest_Code{Code: "code"}}
+			},
+			change: func(ctx context.Context, st foundrystore.Store, f *securityState) error {
+				_, _, err := st.ConnectFoundryGmail(ctx, f.gmail(), sealGmail)
+				return err
+			},
+			changed: exists(`SELECT COUNT(*) = 1 FROM foundry_gmail_accounts WHERE workspace_id=?`, byWorkspace),
+			want: func(f *securityState) audit.Resource {
+				return audit.Resource{Type: audit.ResourceTypeGmailAccount, ID: f.gmail().NewID}
+			}},
+		{name: "a person's Gmail's delete", method: foundryv1.FoundryService_DeleteFoundryGmail_FullMethodName,
+			seed: func(t *testing.T, st foundrystore.Store, f *securityState) {
+				_, _, err := st.ConnectFoundryGmail(ctx, f.gmail(), sealGmail)
+				seeding(t, err)
+			},
+			req: func(f *securityState) proto.Message { return &foundryv1.DeleteFoundryGmailRequest{WorkspaceId: f.ws} },
+			change: func(ctx context.Context, st foundrystore.Store, f *securityState) error {
+				_, err := st.RemoveFoundryGmailAccount(ctx, f.ws, user)
+				return err
+			},
+			changed: exists(`SELECT COUNT(*) = 0 FROM foundry_gmail_accounts WHERE workspace_id=?`, byWorkspace),
+			want: func(f *securityState) audit.Resource {
+				return audit.Resource{Type: audit.ResourceTypeGmailAccount, ID: f.gmail().NewID}
 			}},
 		{name: "Slack access", method: foundryv1.FoundryService_SetFoundrySlackAccess_FullMethodName, seed: installed,
 			req: func(f *securityState) proto.Message {

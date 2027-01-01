@@ -4,13 +4,14 @@ import "../ontology/ontology.css";
 import "../documents/documents.css";
 import "./data.css";
 import { Link, matchPath, useLocation } from "react-router-dom";
-import { TEAM } from "../../../shared/deployment";
+import { SELF_HOSTED, TEAM } from "../../../shared/deployment";
 import { useQuery } from "@tanstack/react-query";
 import {
   AppWindow,
   Cable,
   Database,
   FileText,
+  Mail,
   Slack,
   type LucideIcon,
 } from "lucide-react";
@@ -18,6 +19,7 @@ import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { documentSetQueries } from "../documents/documents-api";
 import { connectorsQuery } from "./data-api";
+import { gmailQuery, showsGmail } from "./gmail-api";
 import { DocumentsTree } from "./documents-tree";
 import {
   categoryCounts,
@@ -26,7 +28,8 @@ import {
 } from "./model";
 
 // The Connectors panel: a list of the section's pages, each with how many
-// it holds: All connectors, Databases, Applications, Slack and Documents.
+// it holds: All connectors, Databases, Applications, Slack, Gmail (the
+// caller's own, where the workspace offers it) and Documents.
 // The page open is marked: its own entry (aria-current="page"), or, for a
 // connection's page or a kind's form, its category's (aria-current="true"). On the Documents
 // pages the panel is the documents' tree instead (./documents-tree.tsx),
@@ -58,10 +61,12 @@ function ConnectorsNav({
   onNavigate?: () => void;
 }) {
   const { id, grantee } = useWorkspace(),
-    // A grantee reads Founder in Slack alone: no connections or documents.
+    // A grantee reads Founder in Slack and its own Gmail alone: no
+    // connections or documents.
     connectors = useQuery({ ...connectorsQuery(id), enabled: !grantee }).data
       ?.connectors,
-    sets = useQuery({ ...documentSetQueries.list(id), enabled: !grantee }).data;
+    sets = useQuery({ ...documentSetQueries.list(id), enabled: !grantee }).data,
+    gmail = useQuery({ ...gmailQuery(id), enabled: !SELF_HOSTED }).data;
   const counts = connectors && categoryCounts(connectors),
     // The category of the connection or kind the page is about.
     connectorId = matchPath("/data/connections/:connectorId/*", pathname)
@@ -100,6 +105,17 @@ function ConnectorsNav({
     category("applications", "Applications", AppWindow),
     // A team install has no Slack: Slack's app is Helix's.
     ...(TEAM ? [] : [category("slack", "Slack", Slack)]),
+    ...(showsGmail(gmail)
+      ? [
+          {
+            to: paths.dataGmail(),
+            label: "Gmail",
+            icon: Mail,
+            current:
+              pathname === paths.dataGmail() ? ("page" as const) : undefined,
+          },
+        ]
+      : []),
     {
       to: paths.dataDocuments(),
       label: "Documents",
@@ -111,7 +127,12 @@ function ConnectorsNav({
     <nav className="dp-nav" aria-label="Connectors pages">
       <ul>
         {entries
-          .filter((e) => !grantee || e.to === paths.dataCategory("slack"))
+          .filter(
+            (e) =>
+              !grantee ||
+              e.to === paths.dataCategory("slack") ||
+              e.to === paths.dataGmail(),
+          )
           .map((e) => (
             <li key={e.to}>
               <Link

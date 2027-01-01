@@ -16,6 +16,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/data/connector"
 	"github.com/helixdb/helix-foundry/backend/data/snapshot"
+	"github.com/helixdb/helix-foundry/backend/gmail"
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	foundryplan "github.com/helixdb/helix-foundry/backend/host/ports/plan"
 	"github.com/helixdb/helix-foundry/backend/integration"
@@ -108,6 +109,9 @@ type runtimeDeps struct {
 	// page an install starts at.
 	Slack    *slack.Client
 	SlackURL string
+	// Gmail signs people in to their own Gmail (foundry.gmail), and revokes
+	// that wherever the setting is off too.
+	Gmail *gmail.Client
 	// Emails is nil only where Slack accounts aren't linked: foundry.slack
 	// off, or a standalone install (New).
 	Emails UserEmails
@@ -142,6 +146,10 @@ func New(d Deps) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.Foundry.Gmail.On() && (connectorKeys == nil || d.People == nil) {
+		return nil, errors.New("api: foundry.gmail lists workspaces but the host gives no people (Deps.People) or no connector keyring: " +
+			"no one's Gmail could be connected")
+	}
 	aiDeployment, err := ai.NewDeployment(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("api: %w", err)
@@ -175,6 +183,7 @@ func New(d Deps) (*Service, error) {
 		AI: aiDeployment, AIPlans: ai.NewPlans(d.Plans), Databases: d.Databases, Graph: d.Graph, People: d.People, Accounts: d.Accounts,
 		LocalAI: d.LocalAI, AgentSessions: d.AgentSessions, AgentHosts: d.AgentHosts, AgentHostURL: d.AgentHostURL,
 		Slack: slackClient, SlackURL: slackURL, Emails: d.Emails, BotCredentials: d.BotCredentials, Relay: d.Relay,
+		Gmail: gmail.New(cfg.Foundry.Gmail.ClientID, cfg.Foundry.Gmail.ClientSecret, cfg.Foundry.Gmail.SiteURL),
 		Sites: companyresearch.NewFetcher(), GatewayLimits: newGatewayLimits(cfg.Foundry.Events),
 	}}
 	if d.Documents != nil {

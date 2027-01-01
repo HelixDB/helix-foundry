@@ -932,8 +932,10 @@ func (s *Service) liveTokenSource(ctx context.Context, workspaceID, connectorID 
 }
 
 // updateEventSource is UpdateConnector for an event source: a new name,
-// description, text field or a Clay source's key column, each only when the
-// request carries it, nothing else. Its schema, change cursor, next sync and sealed secret are its
+// description, text field, an API source's declared fields and id field or a
+// Clay source's key column, each only when the request carries it, nothing else.
+// Declared fields replace those of a source nothing was ever sent to; once
+// something was, any but those it has are FAILED_PRECONDITION. Its schema, change cursor, next sync and sealed secret are its
 // sends' and syncs', so store.UpdateEventSource sets the description and
 // the text field in place under the row lock a send takes: a field a
 // concurrent send learns, and the sync it schedules, both stay. A text field
@@ -972,13 +974,21 @@ func (s *Service) updateEventSource(ctx context.Context, catalog *connector.Cata
 		if err := json.Unmarshal(settings, &prepared); err != nil {
 			return nil, status.Errorf(codes.Internal, "read API source settings: %v", err)
 		}
-		update.Description, update.KeyColumn = prepared.Description, prepared.KeyColumn
+		update.Description, update.KeyColumn, update.IDField = prepared.Description, prepared.KeyColumn, prepared.IDField
+		// events-only: a Clay source's fields are only ever its rows'.
+		if fields := req.GetConfig().GetEvents().GetFields(); len(fields) > 0 {
+			schema, err := s.declaredFields(fields)
+			if err != nil {
+				return nil, err
+			}
+			update.Fields = &foundrymodel.EventSourceFields{Schema: schema, MaxFields: s.deps.Cfg.Foundry.Events.MaxFields}
+		}
 	}
-	if update.Name == nil && update.Description == nil && update.KeyColumn == nil && prepared.TextField == nil {
+	if update.Name == nil && update.Description == nil && update.KeyColumn == nil && update.IDField == nil && update.Fields == nil && prepared.TextField == nil {
 		if current.Kind == foundrymodel.ConnectorKindClay {
 			return nil, status.Error(codes.InvalidArgument, "set a name, description, text field or key column to update")
 		}
-		return nil, status.Error(codes.InvalidArgument, "set a name, description or text field to update")
+		return nil, status.Error(codes.InvalidArgument, "set a name, description, text field, id field or fields to update")
 	}
 	var stored struct {
 		TextField string `json:"text_field"`
@@ -993,7 +1003,7 @@ func (s *Service) updateEventSource(ctx context.Context, catalog *connector.Cata
 		}
 	}
 	// A text field the source already has, alone, leaves nothing to write.
-	if update.Name != nil || update.Description != nil || update.KeyColumn != nil || update.Text != nil {
+	if update.Name != nil || update.Description != nil || update.KeyColumn != nil || update.IDField != nil || update.Fields != nil || update.Text != nil {
 		var taken *foundrystore.EventSourceNameTakenError
 		var refusal *events.Refusal
 		switch err := s.deps.DB.UpdateEventSource(ctx, current.WorkspaceID, current.ID, update); {
@@ -1001,6 +1011,8 @@ func (s *Service) updateEventSource(ctx context.Context, catalog *connector.Cata
 			return nil, status.Errorf(codes.AlreadyExists, "the API source %s already has this name; choose another", taken.ConnectorID)
 		case errors.Is(err, foundrystore.ErrConflict):
 			return nil, status.Error(codes.FailedPrecondition, "a sync of this API source is running; change its text field in a minute")
+		case errors.Is(err, foundrystore.ErrEventSourceSent):
+			return nil, status.Error(codes.FailedPrecondition, "data has arrived at this API source, so its fields are now its data's: a new field joins them with the first send that has it")
 		case errors.As(err, &refusal):
 			return nil, eventSourceError("", current.ID, err)
 		case errors.Is(err, foundrystore.ErrNotFound):
@@ -1019,19 +1031,25 @@ func (s *Service) updateEventSource(ctx context.Context, catalog *connector.Cata
 // createEventSource stores c, a new event source, under its workspace's
 // lock: a name a live event source of the workspace has is ALREADY_EXISTS
 // naming that source, and a workspace has at most
-// foundry.events.max_sources_per_workspace live sources. A text field in
-// c's settings is locked as a string in its schema (events.Schema.WithText),
-// its first field, so the source's first pieces must comply.
-func (s *Service) createEventSource(ctx context.Context, c *foundrymodel.Connector) error {
+// foundry.events.max_sources_per_workspace live sources. The fields its
+// maker declares (an API source's config.fields) are its schema from the
+// start (events.Declare), and a text field in c's settings is locked as a
+// string in it (events.Schema.WithText), so its first pieces must comply.
+func (s *Service) createEventSource(ctx context.Context, c *foundrymodel.Connector, fields []*foundryv1.EventSourceField) error {
 	var settings connector.EventsSettings
 	if err := json.Unmarshal(c.Config, &settings); err != nil {
 		return status.Errorf(codes.Internal, "read API source settings: %v", err)
 	}
+	schema, err := s.declaredFields(fields)
+	if err != nil {
+		return err
+	}
 	if field := settings.TextField; field != nil && *field != "" {
-		schema, err := events.Schema{}.WithText(*field, s.deps.Cfg.Foundry.Events.MaxFields)
-		if err != nil {
+		if schema, err = schema.WithText(*field, s.deps.Cfg.Foundry.Events.MaxFields); err != nil {
 			return eventSourceError("", c.ID, err)
 		}
+	}
+	if schema.Len() > 0 {
 		if c.Config, err = json.Marshal(struct {
 			connector.EventsSettings
 			Schema events.Schema `json:"schema"`
@@ -1054,15 +1072,34 @@ func (s *Service) createEventSource(ctx context.Context, c *foundrymodel.Connect
 	return nil
 }
 
+// declaredFields is the schema of the fields an API source's maker declares:
+// each name one a piece may carry, each type a JSON type's name.
+func (s *Service) declaredFields(fields []*foundryv1.EventSourceField) (events.Schema, error) {
+	declared := make([]events.Field, len(fields))
+	for i, f := range fields {
+		declared[i].Name = f.GetName()
+		if err := declared[i].Type.UnmarshalText([]byte(f.GetType())); err != nil {
+			return events.Schema{}, status.Errorf(codes.InvalidArgument,
+				"field %q has the type %q; use string, number, boolean, object, array, or null for one its first value decides", f.GetName(), f.GetType())
+		}
+	}
+	schema, err := events.Declare(declared, s.deps.Cfg.Foundry.Events.MaxFields)
+	if err != nil {
+		return events.Schema{}, eventSourceError("", "", err)
+	}
+	return schema, nil
+}
+
 // eventsConfigToProto rebuilds an event source's config, an API source's or
 // a Clay source's by kind, from its stored settings: its description, its
-// text field ("" for none) and the fields its sends learned, the text
-// field's lock included, and a Clay source's key column ("" for none).
+// text field ("" for none) and the fields it was declared with or its sends
+// learned, the text field's lock included, an API source's id field and a Clay source's key column ("" for none).
 func eventsConfigToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorConfig, error) {
 	var stored struct {
 		Description string        `json:"description"`
 		TextField   string        `json:"text_field"`
 		KeyColumn   string        `json:"key_column"`
+		IDField     string        `json:"id_field"`
 		Schema      events.Schema `json:"schema"`
 	}
 	if err := json.Unmarshal(settings, &stored); err != nil {
@@ -1077,6 +1114,7 @@ func eventsConfigToProto(kind string, settings json.RawMessage) (*foundryv1.Conn
 	}
 	return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Events{Events: &foundryv1.EventsConnectorConfig{
 		Description: proto.String(stored.Description), TextField: proto.String(stored.TextField), Fields: fields,
+		IdField: proto.String(stored.IDField),
 	}}}, nil
 }
 

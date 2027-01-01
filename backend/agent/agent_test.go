@@ -110,8 +110,95 @@ type memStore struct {
 	continued *model.FoundryAgentTurn
 	first     json.RawMessage
 	live      bool
-	// threadErr fails every read of a thread.
-	threadErr error
+	// threadErr fails every read of a thread, and markErr every mark of one
+	// as reading mail.
+	threadErr, markErr error
+	// approvals are what Google asked, by the turn that ended on it, and
+	// crash stops a worker at one of crashes, once.
+	approvals map[string]*model.GmailApproval
+	crash     crashAt
+}
+
+// crashAt is where a worker stops around what Google asks: before or after
+// the store wrote it down, or handed the answers over, or once it kept the
+// turn's last words.
+type crashAt string
+
+const (
+	beforeAsk  crashAt = "before the questions are kept"
+	afterAsk   crashAt = "after the questions are kept"
+	beforeTake crashAt = "before the answers are taken"
+	afterTake  crashAt = "after the answers are taken"
+	afterWords crashAt = "after the last words are kept"
+)
+
+var errCrashed = errors.New("the worker stopped")
+
+// crashes reports a worker that stops at at, once.
+func (s *memStore) crashes(at crashAt) bool {
+	stops := s.crash == at
+	if stops {
+		s.crash = ""
+	}
+	return stops
+}
+
+// AskFoundryGmail keeps what Google asked with the reply's results, as the
+// store does, and only once.
+func (s *memStore) AskFoundryGmail(ctx context.Context, workerID string, approval model.GmailApproval, messages []model.FoundryAgentMessage, keep int) error {
+	if s.crashes(beforeAsk) {
+		return errCrashed
+	}
+	if err := approval.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.asked == nil {
+		s.asked = map[string]*model.FoundryAgentAsked{}
+	}
+	if _, asked := s.asked[approval.TurnID]; asked {
+		s.mu.Unlock()
+		return foundrystore.ErrConflict
+	}
+	if s.approvals == nil {
+		s.approvals = map[string]*model.GmailApproval{}
+	}
+	s.asked[approval.TurnID], s.approvals[approval.TurnID] = model.GmailAsked(), &approval
+	for _, t := range s.turns {
+		if t.ID == approval.TurnID {
+			t.Asked = model.GmailAsked()
+		}
+	}
+	s.mu.Unlock()
+	if err := s.AppendFoundryAgentMessages(ctx, approval.TurnID, workerID, messages, keep); err != nil {
+		return err
+	}
+	if s.crashes(afterAsk) {
+		return errCrashed
+	}
+	return nil
+}
+
+func (s *memStore) TakeFoundryGmailApproval(ctx context.Context, turnID, _ string) (*model.GmailApproval, error) {
+	if s.crashes(beforeTake) {
+		return nil, errCrashed
+	}
+	if s.lost {
+		return nil, foundrystore.ErrNotFound
+	}
+	turn, err := s.GetFoundryAgentTurn(ctx, ws, turnID)
+	if err != nil {
+		return nil, err
+	}
+	taken, ok := s.approvals[turn.Input]
+	if !ok || taken.Choices == nil {
+		return nil, foundrystore.ErrConflict
+	}
+	delete(s.approvals, turn.Input)
+	if s.crashes(afterTake) {
+		return nil, errCrashed
+	}
+	return taken, nil
 }
 
 // thread is the thread id, as a restricted member made it unless a test
@@ -202,6 +289,24 @@ func (s *memStore) MarkFoundryAgentThreadSlackSearched(_ context.Context, _, id 
 		return foundrystore.ErrNotFound
 	}
 	s.thread(id).SlackSearched = true
+	return nil
+}
+
+// MarkFoundryAgentThreadMailRead marks a thread as reading mail through
+// accountID, as the store does: once, for good, and never through two.
+func (s *memStore) MarkFoundryAgentThreadMailRead(_ context.Context, _, id, accountID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.markErr != nil {
+		return s.markErr
+	}
+	t := s.thread(id)
+	switch {
+	case s.lost, t.MailRead != nil && t.MailRead.AccountID != accountID:
+		return foundrystore.ErrNotFound
+	case t.MailRead == nil:
+		t.MailRead = &model.FoundryThreadMailRead{AccountID: accountID, At: time.Now()}
+	}
 	return nil
 }
 
@@ -373,6 +478,9 @@ func (s *memStore) AppendFoundryAgentMessages(_ context.Context, _, _ string, me
 	for _, m := range messages {
 		m.Seq = len(s.messages) + 1
 		s.messages = append(s.messages, m)
+	}
+	if last := messages[len(messages)-1]; last.Role == model.FoundryAgentRole(llm.Assistant) && !strings.Contains(string(last.Content), `"tool_use"`) && s.crashes(afterWords) {
+		return errCrashed
 	}
 	return nil
 }
@@ -998,11 +1106,13 @@ func (h *sessions) Session(ctx context.Context, actor ports.Actor, confirm integ
 type fixedAI struct {
 	err   error
 	check ai.AssistantCheck
+	// source is whose provider it is: Helix's own unless a test says.
+	source ai.Source
 }
 
 func (f fixedAI) Resolve(context.Context, string) (ai.Resolved, error) {
 	return ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: ai.Roles{Ask: ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}}}},
-		Report: ai.ProbeReport{Assistant: f.check}}, f.err
+		Source: f.source, Report: ai.ProbeReport{Assistant: f.check}}, f.err
 }
 
 type harness struct {
@@ -1090,10 +1200,11 @@ func TestToolsAreAClosedList(t *testing.T) {
 		assert.NotContains(t, offered, name)
 	}
 	// Every name the list allows is a tool a full session offers, so none is
-	// misspelled; the report is an automation's turn's alone, and Slack's
-	// search a person's who connected Slack (slacksearch_test.go).
+	// misspelled; the report is an automation's turn's alone, Slack's search
+	// a person's who connected Slack (slacksearch_test.go), and mail's tools
+	// one's who connected Gmail (mail_test.go).
 	for name := range Tools {
-		if name == toolReport || name == toolSlackSearch {
+		if name == toolReport || personalTool(name) {
 			assert.NotContains(t, offered, name)
 			continue
 		}
@@ -1476,7 +1587,7 @@ func TestPromptKeepsWhatAModelNeeds(t *testing.T) {
 func TestPromptOffersEveryRuntimeAnOwnerMayChoose(t *testing.T) {
 	// An owner who confirmed Codex asks for it: the Assistant must know it is a runtime.
 	assert.Contains(t, systemPrompt, "{runtime}: api, claude_code or codex (codex only once the owner confirmed it in Settings › AI models")
-	assert.Equal(t, "assistant-27", PromptVersion)
+	assert.Equal(t, "assistant-29", PromptVersion)
 }
 
 func TestTitle(t *testing.T) {

@@ -28,7 +28,7 @@ const foundryAgentThreadScans = 10
 // transcript are written only while its worker holds its lease.
 
 const foundryAgentThreadColumns = `id, workspace_id, principal_kind, user_id, kind, title, runtime, runtime_session_id, granted_targets, slack_searched,
-  pinned_at, group_id, settle_mark, settle_marked_at, created_at, updated_at,
+  gmail_account_id, gmail_read_at, pinned_at, group_id, settle_mark, settle_marked_at, created_at, updated_at,
   (SELECT JSON_ARRAYAGG(JSON_ARRAY(i.connector_id, i.item_key)) FROM foundry_agent_thread_source_items i WHERE i.thread_id = foundry_agent_threads.id)`
 
 // foundryAgentThreadReads are a thread's first turn's surface, whether a
@@ -76,7 +76,9 @@ const claimFoundryAgentTurnTries = 20
 //   - answers (t.Answers, checked by the caller against the questions) answer
 //     the thread's newest turn, t.Input, which ended done having asked its
 //     person (FoundryAgentQuestionsClosed otherwise: answered, or the thread
-//     went on);
+//     went on). t.GmailChoices, exactly for one Google asked in, are kept for
+//     the worker (TakeFoundryGmailApproval) while the questions wait
+//     (FoundryAgentQuestionsClosed too once they don't);
 //   - the principal has no turn with t's client token (ErrConflict: a
 //     double click, which the caller answers with that turn);
 //   - a message on Foundry's site (model.FoundryAgentSurfaceSite) sent while
@@ -89,6 +91,9 @@ const claimFoundryAgentTurnTries = 20
 //   - a Slack turn that isn't private (its answer posts to a channel) goes
 //     to no thread a turn of which searched Slack (FoundryAgentSlackSearched):
 //     that thread's answers may hold what someone's own search found;
+//   - no Slack turn, a private one neither, goes to a thread a turn of which
+//     read its person's Gmail (FoundryAgentMailRead): Foundry erases that
+//     thread, and can't erase what Slack was sent of it;
 //   - the principal sent fewer than limits.PerHour messages and answers in
 //     the last hour (a bot counts its own, apart from every person's);
 //   - what the month's people's turns and automation suggestions settled,
@@ -108,7 +113,7 @@ func (s *mysqlDB) CreateFoundryAgentTurn(ctx context.Context, t *model.FoundryAg
 		return fmt.Errorf("foundry agent turn is missing an id")
 	case t.Kind != model.FoundryAgentTurnMessage && !answering || strings.TrimSpace(t.Input) == "" || t.MaxUSDMicros <= 0:
 		return fmt.Errorf("foundry agent turn %s is no message or answers with a cap", t.ID)
-	case answering != (t.Answers != nil) || answering && thread != nil || t.Asked != nil:
+	case answering != (t.Answers != nil) || !answering && t.GmailChoices != nil || answering && thread != nil || t.Asked != nil:
 		return fmt.Errorf("foundry agent turn %s: answers come exactly with an answers turn, of a thread that asked", t.ID)
 	case thread != nil && (thread.ID != t.ThreadID || thread.WorkspaceID != t.WorkspaceID || thread.Principal != t.Principal):
 		return fmt.Errorf("foundry agent turn %s isn't of its new thread", t.ID)
@@ -151,12 +156,17 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 			if err := tx.lockFoundryAgentThread(ctx, t.WorkspaceID, principal, t.ThreadID); err != nil {
 				return err
 			}
-			var searched bool
-			if err := tx.db.QueryRowContext(ctx, `SELECT runtime, slack_searched FROM foundry_agent_threads WHERE id=?`, t.ThreadID).
-				Scan(&runtime, &searched); err != nil {
+			var searched, readMail bool
+			if err := tx.db.QueryRowContext(ctx, `SELECT runtime, slack_searched, gmail_account_id IS NOT NULL FROM foundry_agent_threads WHERE id=?`,
+				t.ThreadID).Scan(&runtime, &searched, &readMail); err != nil {
 				return err
 			}
-			if searched && t.Surface == model.FoundryAgentSurfaceSlack && !slackPrivate {
+			inSlack := t.Surface == model.FoundryAgentSurfaceSlack
+			switch {
+			case inSlack && readMail:
+				return model.FoundryAgentRefusal{Reason: model.FoundryAgentMailRead,
+					Detail: "Founder read someone's own email in this thread, so it doesn't answer it in Slack: start a new thread"}
+			case inSlack && !slackPrivate && searched:
 				return model.FoundryAgentRefusal{Reason: model.FoundryAgentSlackSearched,
 					Detail: "Founder searched someone's own Slack in this thread, so it doesn't answer it in a channel: start a new thread"}
 			}
@@ -200,7 +210,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 			status = model.FoundryAgentTurnHeld
 		}
 		if answering {
-			if err := tx.openFoundryAgentQuestions(ctx, t.ThreadID, t.Input); err != nil {
+			if err := tx.openFoundryAgentQuestions(ctx, t); err != nil {
 				if sent, sentErr := tx.sentFoundryAgentTurn(ctx, t); sentErr != nil || sent {
 					return cmp.Or(sentErr, ErrConflict)
 				}
@@ -274,25 +284,42 @@ SELECT ?, ?, ?, ?, ?, runtime, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM foundr
 	})
 }
 
-// openFoundryAgentQuestions refuses answers to askedID unless it is the
-// locked thread's newest turn, done, and asked its person: the questions it
-// asked close once anything follows it (its answers among them).
-func (s *mysqlDB) openFoundryAgentQuestions(ctx context.Context, threadID, askedID string) error {
+// wentOnFoundryAgentTurn is a turn its thread went on with: not a message
+// still held, or removed before it started.
+const wentOnFoundryAgentTurn = `status<>'held' AND NOT (status='cancelled' AND started_at IS NULL)`
+
+// openFoundryAgentQuestions refuses the answers of t to the turn t.Input
+// unless that is the locked thread's newest turn, done, and asked its person:
+// the questions it asked close once anything follows it (its answers among
+// them). Answers to Google's are kept with them (GmailChoices), once.
+func (s *mysqlDB) openFoundryAgentQuestions(ctx context.Context, t *model.FoundryAgentTurn) error {
+	closed := model.FoundryAgentRefusal{Reason: model.FoundryAgentQuestionsClosed,
+		Detail: "these questions are no longer open: they were answered, or the conversation went on since"}
 	var newest, status string
-	var asked bool
-	// A message still held, or removed before it started, never went on
-	// from the questions.
-	err := s.db.QueryRowContext(ctx, `SELECT id, status, asked IS NOT NULL FROM foundry_agent_turns
-WHERE thread_id=? AND status<>'held' AND NOT (status='cancelled' AND started_at IS NULL)
-ORDER BY created_at DESC, id DESC LIMIT 1`, threadID).Scan(&newest, &status, &asked)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var asked, gmail bool
+	err := s.db.QueryRowContext(ctx, `SELECT id, status, asked IS NOT NULL, COALESCE(JSON_EXTRACT(asked, '$.gmail') = TRUE, FALSE) FROM foundry_agent_turns
+WHERE thread_id=? AND `+wentOnFoundryAgentTurn+`
+ORDER BY created_at DESC, id DESC LIMIT 1`, t.ThreadID).Scan(&newest, &status, &asked, &gmail)
+	switch {
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
+		return err
+	case newest != t.Input || status != string(model.FoundryAgentTurnDone) || !asked:
+		return closed
+	case gmail != (len(t.GmailChoices) > 0):
+		return fmt.Errorf("foundry agent turn %s: Google's questions, and only they, are answered with choices", t.ID)
+	case !gmail:
+		return nil
+	}
+	choices, err := json.Marshal(t.GmailChoices)
+	if err != nil {
 		return err
 	}
-	if newest != askedID || status != string(model.FoundryAgentTurnDone) || !asked {
-		return model.FoundryAgentRefusal{Reason: model.FoundryAgentQuestionsClosed,
-			Detail: "these questions are no longer open: they were answered, or the conversation went on since"}
+	err = execOrNotFound(ctx, s.db, `UPDATE foundry_gmail_approvals SET choices=CAST(? AS JSON), expires_at=LEAST(expires_at, NOW(6) + INTERVAL ? MICROSECOND)
+WHERE turn_id=? AND choices IS NULL AND expires_at > NOW(6)`, string(choices), model.GmailAnswerKept.Microseconds(), t.Input)
+	if errors.Is(err, ErrNotFound) {
+		return closed
 	}
-	return nil
+	return err
 }
 
 // AskFoundryAgentQuestions records what turnID asked its person, once, with
@@ -754,7 +781,8 @@ func parseGrantedTargets(raw string) (*model.FoundryAgentThreadGrants, error) {
 // it isn't theirs.
 // A thread started from Slack has its Slack-born text purged with it, and
 // its Slack mapping deleted (purgeFoundrySlackThreadsOf), so the Slack
-// sweep never looks for deleted threads.
+// sweep never looks for deleted threads. One that read its person's Gmail
+// has its text erased at once too (purgeFoundryAgentThreadText).
 func (s *mysqlDB) DeleteFoundryAgentThread(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id string) error {
 	p, err := foundryAgentPrincipalColumns(principal)
 	if err != nil {
@@ -771,8 +799,44 @@ WHERE thread_id=? AND status IN ('held', 'queued', 'running')`, id); err != nil 
 		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_threads SET deleted_at=NOW(6) WHERE id=?`, id); err != nil {
 			return err
 		}
+		var readMail bool
+		if err := tx.db.QueryRowContext(ctx, `SELECT gmail_account_id IS NOT NULL FROM foundry_agent_threads WHERE id=?`, id).Scan(&readMail); err != nil {
+			return err
+		}
+		if readMail {
+			if err := tx.purgeFoundryAgentThreadText(ctx, id); err != nil {
+				return err
+			}
+		}
 		return tx.purgeFoundrySlackThreadsOf(ctx, id)
 	})
+}
+
+// purgeFoundryAgentThreadText erases what the thread id says, whose lock the
+// caller holds, and hides it: its live and held turns are cancelled
+// (charging what the live one reserved); its messages, events and actions
+// are deleted; its turns are kept for the spend sums that read them, with
+// their text blanked; what Google asked in them is deleted; its title is
+// blanked; and the mark that it read Gmail goes, so SweepFoundryGmail never takes an erased thread again.
+func (s *mysqlDB) purgeFoundryAgentThreadText(ctx context.Context, id string) error {
+	for _, stmt := range []string{
+		`UPDATE foundry_agent_turns SET status='cancelled', ` + endedFoundryAgentTurn + `
+WHERE thread_id=? AND status IN ('held', 'queued', 'running')`,
+		`DELETE e FROM foundry_agent_events e JOIN foundry_agent_turns t ON t.id=e.turn_id WHERE t.thread_id=?`,
+		`DELETE a FROM foundry_gmail_approvals a JOIN foundry_agent_turns t ON t.id=a.turn_id WHERE t.thread_id=?`,
+		`DELETE FROM foundry_agent_messages WHERE thread_id=?`,
+		`DELETE FROM foundry_agent_actions WHERE thread_id=?`,
+		// An answers turn's input is the asking turn's id, an action
+		// result's the action's: only a message's is text.
+		`UPDATE foundry_agent_turns SET input=IF(kind='message', '', input), answers=IF(answers IS NULL, NULL, JSON_ARRAY()), asked=NULL,
+  page_context=NULL WHERE thread_id=?`,
+		`UPDATE foundry_agent_threads SET title='', gmail_account_id=NULL, gmail_read_at=NULL, deleted_at=COALESCE(deleted_at, NOW(6)) WHERE id=?`,
+	} {
+		if _, err := s.db.ExecContext(ctx, stmt, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // scanFoundryAgentThreadReads scans a thread read with
@@ -794,10 +858,10 @@ func scanFoundryAgentThreadReads(scanner rowScanner) (*model.FoundryAgentThread,
 func scanFoundryAgentThread(scanner rowScanner, extra ...any) (*model.FoundryAgentThread, error) {
 	var t model.FoundryAgentThread
 	var runtime, kind, principalKind, owner string
-	var session, granted, items, group, mark sql.NullString
-	var pinned, marked sql.NullTime
+	var session, granted, items, mailAccount, group, mark sql.NullString
+	var mailRead, pinned, marked sql.NullTime
 	if err := scanner.Scan(append([]any{&t.ID, &t.WorkspaceID, &principalKind, &owner, &kind, &t.Title, &runtime, &session, &granted, &t.SlackSearched,
-		&pinned, &group, &mark, &marked, &t.CreatedAt, &t.UpdatedAt, &items}, extra...)...); err != nil {
+		&mailAccount, &mailRead, &pinned, &group, &mark, &marked, &t.CreatedAt, &t.UpdatedAt, &items}, extra...)...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -807,6 +871,12 @@ func scanFoundryAgentThread(scanner rowScanner, extra ...any) (*model.FoundryAge
 	var err error
 	if t.Principal, err = model.ParseFoundryAgentPrincipal(principalKind, owner); err != nil {
 		return nil, fmt.Errorf("read foundry agent thread %s: %w", t.ID, err)
+	}
+	if mailAccount.Valid != mailRead.Valid {
+		return nil, fmt.Errorf("read foundry agent thread %s: a thread that read Gmail has the sign-in and the time, and only one that did", t.ID)
+	}
+	if mailAccount.Valid {
+		t.MailRead = &model.FoundryThreadMailRead{AccountID: mailAccount.String, At: mailRead.Time}
 	}
 	if pinned.Valid {
 		t.PinnedAt = &pinned.Time

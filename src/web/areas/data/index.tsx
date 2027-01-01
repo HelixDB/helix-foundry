@@ -11,7 +11,7 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
-import { CLAY, TEAM } from "../../../shared/deployment";
+import { CLAY, SELF_HOSTED, TEAM } from "../../../shared/deployment";
 import { paths } from "../../paths";
 import { NotFound } from "../../shell/ErrorBoundary";
 import { ConnectCallbackPage } from "./connect-callback";
@@ -19,6 +19,8 @@ import { ConnectGitHubPage } from "./github-install-step";
 import { ConnectionDetail } from "./connection";
 import { DataDocumentPage } from "./document";
 import { DocumentsPage } from "./documents-page";
+import { GmailConnectedPage } from "./gmail-connected";
+import { GmailPage } from "./gmail-page";
 import { NewConnectionPage, NewConnectorPage } from "./new-connector";
 import { catalogEntry } from "./model";
 import { ConnectorsPage } from "./overview";
@@ -78,6 +80,11 @@ export function ConnectCallback() {
 export function ConnectGitHub() {
   return <ConnectGitHubPage />;
 }
+// /gmail/connected: where Google returns from the caller's own Gmail
+// sign-in, outside /data so a workspace being onboarded finishes it too.
+export function GmailConnected() {
+  return <GmailConnectedPage />;
+}
 // /data/*: the Data area's route table (main.tsx delegates the whole
 // prefix). The section's panel (./panel.tsx) sits beside the sidebar,
 // outside these routes.
@@ -98,6 +105,8 @@ export function DataRoutes() {
         path="slack"
         element={TEAM ? <Navigate to={paths.data()} replace /> : <SlackPage />}
       />
+      {/* Reading Gmail is Helix's own Google app's: hosted only. */}
+      {!SELF_HOSTED && <Route path="gmail" element={<GmailPage />} />}
       <Route path="new" element={<NewConnectorPage />} />
       <Route path="new/:kind" element={<NewConnectionPage />} />
       <Route path="connections/:connectorId" element={<ConnectionPage />} />

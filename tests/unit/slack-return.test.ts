@@ -752,3 +752,78 @@ describe("Slack's return from a person's sign-in for search", () => {
     expect(SLACK_RETURN_BOOT).toContain("/slack/connected");
   });
 });
+
+describe("Google's return from a person's own Gmail sign-in", () => {
+  it("keeps the code and state alone, dropping what else Google sends, and bares the URL", () => {
+    const storage = new Memory(),
+      replace = vi.fn();
+    expect(
+      captureSlackReturn(
+        at(
+          "/gmail/connected",
+          "?state=s1&code=4%2F0Ab&scope=email%20openid&authuser=1&hd=example.com&prompt=consent",
+        ),
+        storage,
+        replace,
+        NOW,
+      ),
+    ).toBe(true);
+    expect(replace).toHaveBeenCalledWith("/gmail/connected");
+    expect(
+      readSlackReturn(storage, ["gmail_connected", "gmail_error"], NOW),
+    ).toEqual({ kind: "gmail_connected", code: "4/0Ab", state: "s1", at: NOW });
+    // Slack's page reads nothing of it.
+    expect(
+      readSlackReturn(storage, ["connected", "connect_error"], NOW),
+    ).toBeNull();
+    expect(
+      readSlackReturn(
+        storage,
+        "gmail_connected",
+        NOW + SLACK_RETURN_TTL_MS + 1,
+      ),
+    ).toBeNull();
+  });
+  it("keeps Google's error with its state, or without one", () => {
+    const storage = new Memory();
+    for (const [search, state] of [
+      ["?error=access_denied&state=s1", { state: "s1" }],
+      ["?error=admin_policy_enforced", {}],
+    ] as const) {
+      captureSlackReturn(at("/gmail/connected", search), storage, vi.fn(), NOW);
+      expect(readSlackReturn(storage, "gmail_error", NOW)).toEqual({
+        kind: "gmail_error",
+        error: /error=([a-z_]+)/.exec(search)![1],
+        ...state,
+        at: NOW,
+      });
+    }
+  });
+  it("keeps nothing of a malformed return, and leaves a bare page alone", () => {
+    const storage = new Memory(),
+      replace = vi.fn();
+    for (const search of [
+      "?error=<script>",
+      "?code=c1",
+      "?state=s1",
+      `?code=${"c".repeat(600)}&state=s`,
+    ])
+      expect(
+        captureSlackReturn(
+          at("/gmail/connected", search),
+          storage,
+          replace,
+          NOW,
+        ),
+        search,
+      ).toBe(false);
+    replace.mockClear();
+    expect(
+      captureSlackReturn(at("/gmail/connected"), storage, replace, NOW),
+    ).toBe(false);
+    expect(replace).not.toHaveBeenCalled();
+  });
+  it("is captured by the boot script too", () => {
+    expect(SLACK_RETURN_BOOT).toContain("/gmail/connected");
+  });
+});

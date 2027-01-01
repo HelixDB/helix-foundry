@@ -97,6 +97,9 @@ func (t *turnRun) system() string {
 	if t.slackSearch != nil {
 		out += "\n\n" + slackSearchPrompt
 	}
+	if words := mailPrompt(t.mail, t.mailRead); words != "" {
+		out += "\n\n" + words
+	}
 	return out
 }
 

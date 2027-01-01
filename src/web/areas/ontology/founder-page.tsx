@@ -217,6 +217,7 @@ export function FounderPage() {
           paneId={sideId}
           takeFocus={takeFocus}
           onSent={refresh}
+          onNewChat={() => go({ new: true })}
           onClose={() => go({ side: null })}
         >
           <Splitter
@@ -289,7 +290,13 @@ export function FounderPage() {
         <ChatBar title={thread.data?.thread.title || "Thread"}>
           {picker}
         </ChatBar>
-        <FounderChat key={chat} id={chat} takeFocus={takeFocus} onSent={sent} />
+        <FounderChat
+          key={chat}
+          id={chat}
+          takeFocus={takeFocus}
+          onSent={sent}
+          onNewChat={() => go({ new: true })}
+        />
       </div>,
     );
 
@@ -378,10 +385,12 @@ function FounderChat({
   id,
   takeFocus,
   onSent,
+  onNewChat,
 }: {
   id: string;
   takeFocus: ComposerFocus;
   onSent: (id: string) => void;
+  onNewChat: () => void;
 }) {
   const { id: ws } = useWorkspace(),
     part = useReadsPart();
@@ -421,6 +430,7 @@ function FounderChat({
           placeholder="Reply to Founder…"
           minRows={1}
           onSent={onSent}
+          onNewChat={onNewChat}
         />
       </div>
     </div>
@@ -436,6 +446,7 @@ function SideChat({
   paneId,
   takeFocus,
   onSent,
+  onNewChat,
   onClose,
   children,
 }: {
@@ -443,6 +454,8 @@ function SideChat({
   paneId: string;
   takeFocus: ComposerFocus;
   onSent: (id: string) => void;
+  // In the main pane.
+  onNewChat: () => void;
   onClose: () => void;
   // The line between it and the main pane.
   children: ReactNode;
@@ -471,7 +484,12 @@ function SideChat({
           onClick={onClose}
         />
       </header>
-      <FounderChat id={id} takeFocus={takeFocus} onSent={onSent} />
+      <FounderChat
+        id={id}
+        takeFocus={takeFocus}
+        onSent={onSent}
+        onNewChat={onNewChat}
+      />
     </section>
   );
 }

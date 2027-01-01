@@ -14,6 +14,7 @@ import {
   isEventSourceSet,
   pickerSets,
   setRoom,
+  eventSourceLinks,
   startingEventSources,
   startingSets,
   type DraftChoices,
@@ -170,7 +171,7 @@ describe("generationSources with API sources", () => {
     ).toEqual({
       kind: "blocked",
       reason:
-        "Choose a synced connector, an API source with pieces, or a set holding documents Foundry reads.",
+        "Choose a synced connector, an API source with records, or a set holding documents Foundry reads.",
     });
   });
 
@@ -277,13 +278,13 @@ describe("generationSources with API sources", () => {
     ]);
     expect(
       generationSources(draft({ eventSources: picks("e1", "e3") }), all).state,
-    ).toEqual({ kind: "blocked", reason: "Replies has no pieces yet." });
+    ).toEqual({ kind: "blocked", reason: "Replies has no records yet." });
     // No table yet is no pieces either; several are named together.
     expect(
       generationSources(draft({ eventSources: picks("e1", "e2") }), all).state,
     ).toEqual({
       kind: "blocked",
-      reason: "Replies and Orders have no pieces yet.",
+      reason: "Replies and Orders have no records yet.",
     });
     // The table caps come first.
     expect(
@@ -308,7 +309,7 @@ describe("generationSources with API sources", () => {
       state: {
         kind: "blocked",
         reason:
-          "Choose a synced connector, an API source with pieces, or a set holding documents Foundry reads.",
+          "Choose a synced connector, an API source with records, or a set holding documents Foundry reads.",
       },
       request: { noConnectors: true, documentSetIds: [] },
       tables: 0,
@@ -461,18 +462,18 @@ describe("generationSources with entity extraction", () => {
       [
         [texted("e1", "Replies")],
         [],
-        blocked("Replies has no pieces as documents yet."),
+        blocked("Replies has no records as documents yet."),
       ],
       [
         [texted("e1", "Replies")],
         [piecesOf("e1", 0)],
-        blocked("Replies has no pieces as documents yet."),
+        blocked("Replies has no records as documents yet."),
       ],
       // Another source's set is not its own.
       [
         [texted("e1", "Replies"), texted("e2", "Orders")],
         [piecesOf("e2")],
-        blocked("Replies has no pieces as documents yet."),
+        blocked("Replies has no records as documents yet."),
       ],
     ];
     for (const [sources, sets, state] of cases)
@@ -499,7 +500,7 @@ describe("generationSources with entity extraction", () => {
     ]);
     expect(state(all)).toEqual({
       kind: "blocked",
-      reason: "Empty has no pieces yet.",
+      reason: "Empty has no records yet.",
     });
     all.delete("e1");
     expect(state(all)).toEqual({
@@ -509,7 +510,7 @@ describe("generationSources with entity extraction", () => {
     all.delete("e2");
     expect(state(all)).toEqual({
       kind: "blocked",
-      reason: "Unsynced has no pieces as documents yet.",
+      reason: "Unsynced has no records as documents yet.",
     });
   });
 
@@ -643,7 +644,7 @@ describe("generationSources with entity extraction", () => {
     ).toEqual({
       kind: "blocked",
       reason:
-        "Choose a synced connector, an API source with pieces, or a set holding documents Foundry reads.",
+        "Choose a synced connector, an API source with records, or a set holding documents Foundry reads.",
     });
   });
 
@@ -1048,11 +1049,62 @@ describe("startingEventSources", () => {
         [],
       ),
     ).toEqual(new Map());
+    // One to add (an API source's setup) goes beside what the version read.
+    const adds = (mode: FoundryEventSourceMode) =>
+      new URL(
+        "https://foundry.example.com" +
+          ontologyPaths.generate("o1", {
+            addEventSource: { connectorId: "e1", mode },
+          }),
+      ).searchParams;
+    expect(adds(STRUCTURED).has("event_sources")).toBe(false);
+    const drafted = { tables: [{ connectorId: "e2", table: "events" }] };
+    expect(
+      startingEventSources(
+        null,
+        drafted,
+        connectors,
+        [],
+        adds(EXTRACTION).get("add_event_source"),
+      ),
+    ).toEqual(
+      new Map([
+        ["e2", STRUCTURED],
+        ["e1", EXTRACTION],
+      ]),
+    );
+    // One the version reads keeps how it reads it.
+    expect(
+      startingEventSources(null, drafted, connectors, [], "e2:extraction"),
+    ).toEqual(new Map([["e2", STRUCTURED]]));
     // Left out, the link names none, and Generate starts from the version.
     expect(param(undefined)).toBeNull();
     expect(ontologyPaths.generate("o1", { goal: "x" })).toBe(
       "/ontology/o1/generate?goal=x",
     );
+  });
+});
+
+describe("eventSourceLinks", () => {
+  it("follows its @example, and reads nothing it can't", () => {
+    expect(eventSourceLinks("e1:structured,e2:other")).toEqual([
+      ["e1", STRUCTURED],
+    ]);
+    for (const link of [null, "", ",", ":structured", "e1", "e1:"])
+      expect(eventSourceLinks(link), String(link)).toEqual([]);
+  });
+
+  it("reads back the source a new ontology starts with", () => {
+    expect(ontologyPaths.newOntology()).toBe("/ontology/new");
+    const url = new URL(
+      "https://foundry.example.com" +
+        ontologyPaths.newOntology({ connectorId: "a:b", mode: EXTRACTION }),
+    );
+    expect(url.pathname).toBe("/ontology/new");
+    expect(url.searchParams.get("step")).toBe("sources");
+    expect(eventSourceLinks(url.searchParams.get("add_event_source"))).toEqual([
+      ["a:b", EXTRACTION],
+    ]);
   });
 });
 

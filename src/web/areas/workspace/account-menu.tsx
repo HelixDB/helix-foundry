@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import {
   ChevronsUpDown,
   LayoutGrid,
   LogOut,
+  Mail,
   MessageSquare,
   Plus,
   Settings,
@@ -19,6 +21,7 @@ import {
 } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace, type ShellUser, type ShellWorkspace } from "../../ui";
+import { gmailQuery, showsGmail } from "../data/gmail-api";
 import { CreateWorkspaceDialog } from "./create-workspace";
 import { initials, roleLabel } from "./people";
 
@@ -29,7 +32,7 @@ import { initials, roleLabel } from "./people";
 // onboarding too: the plan a database connection needs is there) and sign
 // out. A grantee's Settings opens on Appearance (Personal is all of
 // Settings it has), and hosted adds Connectors › Slack (its install and
-// their own link). Members, the plan, this month's usage and the theme are
+// their own link) and, where offered, their own Gmail. Members, the plan, this month's usage and the theme are
 // Settings' pages. A local build signs no one out.
 export function AccountMenu({
   user,
@@ -46,6 +49,11 @@ export function AccountMenu({
     [creating, setCreating] = useState(false),
     { grantee } = useWorkspace(),
     navigate = useNavigate();
+  // A grantee's way to theirs: everyone else has Connectors.
+  const gmail = useQuery({
+    ...gmailQuery(current.id),
+    enabled: !SELF_HOSTED && grantee,
+  }).data;
   const open = (id: string) => {
     onSwitch(id);
     navigate(paths.home());
@@ -108,6 +116,11 @@ export function AccountMenu({
         {!SELF_HOSTED && grantee && (
           <MenuItem icon={MessageSquare} to={paths.dataCategory("slack")}>
             Slack
+          </MenuItem>
+        )}
+        {showsGmail(gmail) && (
+          <MenuItem icon={Mail} to={paths.dataGmail()}>
+            Gmail
           </MenuItem>
         )}
         {!LOCAL && (

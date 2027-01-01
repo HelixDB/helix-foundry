@@ -1266,7 +1266,7 @@ export function restrictedHoldingNothing(
  * (`workflows`), their Usage pages (old `/ontology/<id>/workflows` links too, which
  * redirect there), and Founder in Slack (/data/slack, and /settings/slack,
  * which goes there), where they see the install and unlink their own Slack
- * account. Connectors' other pages, Settings' tabs,
+ * account, and their own Gmail (/data/gmail). Connectors' other pages, Settings' tabs,
  * agents (people's alone, under `/agents` and the old `/workflows` and
  * `/automations`)
  * and making an ontology open Ask; the Explorer's graph opens Records, and
@@ -1279,6 +1279,7 @@ export function restrictedHoldingNothing(
  *     granteeRedirect("/ontology/o/usage/w") // "/ontology/o"
  *     granteeRedirect("/agents/a") // "/ask"
  *     granteeRedirect("/data/slack") // undefined
+ *     granteeRedirect("/data/gmail") // undefined
  *     granteeRedirect("/settings/slack") // undefined
  *     granteeRedirect("/settings/threads") // undefined
  *     granteeRedirect("/settings/members") // "/ask"
@@ -1322,12 +1323,8 @@ export function granteeRedirect(
     case "oauth":
       return undefined;
     case "data":
-      // Its own Slack link, and the Personal pages: the theme and how its
-      // threads settle are a grantee's own.
-      return (second === "slack" ||
-        second === "appearance" ||
-        second === "threads") &&
-        third === undefined
+      // Its own Slack link, and its own Gmail.
+      return (second === "slack" || second === "gmail") && third === undefined
         ? undefined
         : "/ask";
     case "agents":

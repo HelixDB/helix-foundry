@@ -229,6 +229,7 @@ function NewChat() {
             placeholder="Reply to Founder…"
             minRows={1}
             onSent={sent}
+            onNewChat={() => setParams({})}
           />
         </div>
       </div>

@@ -250,16 +250,25 @@ func (s *mysqlDB) FoundryTeamsOf(ctx context.Context, workspaceID, userID string
 }
 
 // RemoveFoundryAccessMember takes what grants gave a member who left the
-// workspace: their own grants, source and subgraph, and their teams. Their
-// restriction and ontology limit stay, so one let back in is still held to
-// them. The host calls it when it removes a member, in its own transaction or
-// not.
+// workspace: their own grants, source and subgraph, and their teams, and
+// deletes the Gmail sign-in Founder read as them, with the threads that read
+// it out of sight and their turns cancelled (removeFoundryGmailAccount;
+// SweepFoundryGmail then erases them). Their restriction and ontology limit
+// stay, so one let back in is still held to them. The host calls it when it
+// removes a member, in its own transaction or not.
 func (s *mysqlDB) RemoveFoundryAccessMember(ctx context.Context, workspaceID, userID string) error {
 	for _, q := range []string{`DELETE FROM foundry_team_members WHERE workspace_id=? AND user_id=?`,
-		`DELETE FROM foundry_team_left_out WHERE workspace_id=? AND user_id=?`} {
+		`DELETE FROM foundry_team_left_out WHERE workspace_id=? AND user_id=?`,
+		`DELETE FROM foundry_gmail_states WHERE workspace_id=? AND user_id=?`} {
 		if _, err := s.db.ExecContext(ctx, q, workspaceID, userID); err != nil {
 			return err
 		}
+	}
+	if err := s.inTx(ctx, func(tx *mysqlDB) error {
+		_, err := tx.removeFoundryGmailAccount(ctx, workspaceID, userID)
+		return err
+	}); err != nil && !errors.Is(err, ErrNotFound) {
+		return err
 	}
 	for _, table := range []string{"foundry_access_grants", "foundry_access_subgraph_grants"} {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE workspace_id=? AND principal_kind='user' AND principal_id=?`,

@@ -47,6 +47,8 @@ export const MASK_PATTERNS = [
   "/automations/*",
   // A dashboard's public link: its token is its only key.
   "/share/**",
+  // A setup prepared for a company: the same.
+  "/for/**",
 ];
 
 /** `path` masked by `pattern`, or null when it doesn't match. */

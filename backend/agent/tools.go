@@ -73,6 +73,10 @@ var Tools = map[string]bool{
 	// Searches Slack as the person, registered only for a turn no one else
 	// reads, of someone who connected their Slack account (offeredSlackSearch).
 	toolSlackSearch: true,
+	// Read the person's own Gmail as them, registered only for a turn no one
+	// else reads, of someone who signed in to it (offeredMail).
+	toolMailSearch: true,
+	toolMailRead:   true,
 }
 
 // toolGetGeneration takes compact from an outside agent that polls it: the
@@ -131,8 +135,8 @@ func schemaWithout(schema any, field string) (json.RawMessage, error) {
 
 // GranteeTools are the tools a restricted member's turn offers (ReachGrants),
 // within Tools: reads and asks whose every call the API narrows to their
-// grants, toolAskPerson, and toolSlackSearch, which reads only what the
-// person's own Slack account does. Left out: documents (a grantee reads one only by
+// grants, toolAskPerson, and toolSlackSearch, toolMailSearch and toolMailRead,
+// which read only what the person's own Slack and Gmail do. Left out: documents (a grantee reads one only by
 // id), generations, syncs and connectors (helix_foundry_get_load says how
 // fresh those behind the load are), the AI setting, the runtime, reviews,
 // a tile's preview, automations, connect, prepare, the report, and the host's
@@ -152,16 +156,21 @@ var GranteeTools = map[string]bool{
 	"helix_foundry_get_dashboard":   true,
 	toolAskPerson:                   true,
 	toolSlackSearch:                 true,
+	toolMailSearch:                  true,
+	toolMailRead:                    true,
 }
 
 // BotTools are the tools a Slack install's bot's turn offers (Reach.bot):
 // GranteeTools, whose every call the API reads as the bot's scope says (the
 // whole workspace, or its source grants), and toolPrepare, which proposes an action for an owner or admin to run
-// (integration.ConfirmByAdmin); never toolSlackSearch, as the bot is no one person.
+// (integration.ConfirmByAdmin); never toolSlackSearch, toolMailSearch or toolMailRead, as the bot is no one
+// person.
 var BotTools = func() map[string]bool {
 	tools := maps.Clone(GranteeTools)
 	tools[toolPrepare] = true
-	delete(tools, toolSlackSearch)
+	for _, personal := range []string{toolSlackSearch, toolMailSearch, toolMailRead} {
+		delete(tools, personal)
+	}
 	return tools
 }()
 

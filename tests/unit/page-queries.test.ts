@@ -46,6 +46,9 @@ describe("prefetchPage", () => {
     ],
     ["/settings/members", []],
     ["/data", []],
+    // A person's own Gmail, and Google's return from it: nothing ahead.
+    ["/data/gmail", []],
+    ["/gmail/connected", []],
     ["/ontology/new", []],
     ["/ontology/sample", []],
   ])("%s", async (url, reads) => {

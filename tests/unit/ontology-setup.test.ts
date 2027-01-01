@@ -367,7 +367,7 @@ describe("draftWizard with API sources", () => {
     expect(w.current).toBe("sources");
     expect(w.steps[0]!.state).toEqual({
       kind: "blocked",
-      reason: "Agent replies has no pieces yet.",
+      reason: "Agent replies has no records yet.",
     });
     expect(w.request).toBeNull();
   });
@@ -425,11 +425,11 @@ describe("draftWizard with API sources", () => {
       // [its connector, the sets, why]
       const cases: [Connector, FoundryDocumentSet[], string][] = [
         [replies, [pieces], "Agent replies has no text field."],
-        [texted, [], "Agent replies has no pieces as documents yet."],
+        [texted, [], "Agent replies has no records as documents yet."],
         [
           texted,
           [{ ...pieces, documents: 0 }],
-          "Agent replies has no pieces as documents yet.",
+          "Agent replies has no records as documents yet.",
         ],
       ];
       for (const [c, sets, reason] of cases) {
@@ -758,7 +758,7 @@ describe("STEP_COPY.sources", () => {
       "Connect your data or upload documents",
     );
     expect(STEP_COPY.sources.text).toBe(
-      "What Foundry’s agent drafts from: synced tables, pieces your agents send, table files, and folders of contracts, notes and other text. Any will do.",
+      "What Foundry’s agent drafts from: synced tables, records your own app sends, table files, and folders of contracts, notes and other text. Any will do.",
     );
   });
 });

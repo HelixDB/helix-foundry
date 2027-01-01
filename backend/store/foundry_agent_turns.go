@@ -346,23 +346,29 @@ func (s *mysqlDB) AppendFoundryAgentMessages(ctx context.Context, turnID, worker
 		if err := tx.ownFoundryAgentTurn(ctx, turnID, workerID); err != nil {
 			return err
 		}
-		var threadID string
-		var last int
-		if err := tx.db.QueryRowContext(ctx, `SELECT t.thread_id, COALESCE((SELECT MAX(seq) FROM foundry_agent_messages m WHERE m.thread_id = t.thread_id), 0)
-FROM foundry_agent_turns t WHERE t.id=?`, turnID).Scan(&threadID, &last); err != nil {
-			return err
-		}
-		args := make([]any, 0, 6*len(messages))
-		for i, m := range messages {
-			args = append(args, threadID, last+1+i, turnID, string(m.Role), string(m.Content), m.EstTokens)
-		}
-		if _, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_agent_messages (thread_id, seq, turn_id, role, content, est_tokens) VALUES `+
-			strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?, ?, ?), ", len(messages)), ", "), args...); err != nil {
-			return err
-		}
-		_, err := tx.db.ExecContext(ctx, `DELETE FROM foundry_agent_messages WHERE thread_id=? AND seq <= ?`, threadID, last+len(messages)-keep)
-		return err
+		return tx.appendFoundryAgentMessages(ctx, turnID, messages, keep)
 	})
+}
+
+// appendFoundryAgentMessages is AppendFoundryAgentMessages for the locked
+// turn.
+func (s *mysqlDB) appendFoundryAgentMessages(ctx context.Context, turnID string, messages []model.FoundryAgentMessage, keep int) error {
+	var threadID string
+	var last int
+	if err := s.db.QueryRowContext(ctx, `SELECT t.thread_id, COALESCE((SELECT MAX(seq) FROM foundry_agent_messages m WHERE m.thread_id = t.thread_id), 0)
+FROM foundry_agent_turns t WHERE t.id=?`, turnID).Scan(&threadID, &last); err != nil {
+		return err
+	}
+	args := make([]any, 0, 6*len(messages))
+	for i, m := range messages {
+		args = append(args, threadID, last+1+i, turnID, string(m.Role), string(m.Content), m.EstTokens)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO foundry_agent_messages (thread_id, seq, turn_id, role, content, est_tokens) VALUES `+
+		strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?, ?, ?), ", len(messages)), ", "), args...); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM foundry_agent_messages WHERE thread_id=? AND seq <= ?`, threadID, last+len(messages)-keep)
+	return err
 }
 
 // ListFoundryAgentMessages returns the thread's transcript, oldest first.

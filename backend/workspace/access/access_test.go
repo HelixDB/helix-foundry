@@ -75,7 +75,10 @@ func TestGranteesNeverWrite(t *testing.T) {
 		// Its own Slack account, and its sign-in for Founder's search.
 		foundryv1.FoundryService_CreateFoundrySlackLink_FullMethodName, foundryv1.FoundryService_DeleteFoundrySlackLink_FullMethodName,
 		foundryv1.FoundryService_StartFoundrySlackUserSearch_FullMethodName, foundryv1.FoundryService_FinishFoundrySlackUserSearch_FullMethodName,
-		foundryv1.FoundryService_DeleteFoundrySlackUserSearch_FullMethodName}
+		foundryv1.FoundryService_DeleteFoundrySlackUserSearch_FullMethodName,
+		// Its own Gmail sign-in.
+		foundryv1.FoundryService_StartFoundryGmail_FullMethodName, foundryv1.FoundryService_FinishFoundryGmail_FullMethodName,
+		foundryv1.FoundryService_DeleteFoundryGmail_FullMethodName}
 	sends := []string{foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName}
 	syncs := []string{foundryv1.FoundryService_SyncConnector_FullMethodName, foundryv1.FoundryService_CancelConnectorSync_FullMethodName}
 	for _, m := range methods() {

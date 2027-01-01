@@ -60,7 +60,7 @@ describe("labels", () => {
   it("list the sets without UNSPECIFIED", () => {
     for (const set of [M.ACTIONS, M.AREAS, M.SOURCES, M.RESOURCE_TYPES])
       expect(set.some((v) => v.endsWith("_UNSPECIFIED"))).toBe(false);
-    expect(M.AREAS).toHaveLength(15);
+    expect(M.AREAS).toHaveLength(16);
     expect(M.WORKERS).toContain("scheduler");
   });
 
@@ -404,7 +404,7 @@ describe("actions", () => {
     const all = M.actionOptions();
     expect(all).toHaveLength(M.ACTIONS.length + 1);
     expect(all[1]!.hint).toBe("Workspace");
-    expect(all.at(-1)!.hint).toBe("Audit log");
+    expect(all.at(-1)!.hint).toBe("Gmail");
   });
 });
 

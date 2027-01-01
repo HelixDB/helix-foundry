@@ -25,6 +25,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/integration"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
@@ -137,6 +138,8 @@ func agentRefusal(workspaceID string, err error) (error, bool) {
 		foundrymodel.FoundryAgentTurnNotHeld: "FOUNDRY_AGENT_TURN_NOT_HELD",
 		// A channel's turn in a thread that searched someone's own Slack.
 		foundrymodel.FoundryAgentSlackSearched: "FOUNDRY_AGENT_THREAD_SLACK_SEARCHED",
+		// A Slack turn in a thread that read someone's own Gmail.
+		foundrymodel.FoundryAgentMailRead: "FOUNDRY_AGENT_THREAD_MAIL_READ",
 	}[r.Reason]
 	if r.Reason == foundrymodel.FoundryAgentPerHour {
 		return status.Error(codes.ResourceExhausted, r.Detail), true
@@ -150,7 +153,10 @@ func agentRefusal(workspaceID string, err error) (error, bool) {
 // agentquestion.Check, opened by an answers event. Answers to a relayed
 // generation's questions are sent to it first, as the person
 // (foundryagent.SendAnswers), while it still waits on that round
-// (FOUNDRY_AGENT_QUESTIONS_CLOSED once it doesn't). The same client token
+// (FOUNDRY_AGENT_QUESTIONS_CLOSED once it doesn't). Answers to Google's own
+// questions about the person's mail (Asked.Gmail) are the person's alone, on
+// the site, each a value it offers; the worker has them, once, and the turn
+// and its event hold none. The same client token
 // returns the turn it queued. A message on the site to a busy thread is held
 // (the store's CreateFoundryAgentTurn), at most 5 a thread
 // (FOUNDRY_AGENT_QUEUE_FULL). A thread a helper runs is refused while no
@@ -229,8 +235,10 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		t.Slack = &foundrymodel.FoundryAgentTurnSlack{UserID: slackUser, Private: req.GetSlackPrivate()}
 	}
 	var first json.RawMessage
-	// answered is the turn the answers answer.
+	// answered is the turn the answers answer, and choices the person's
+	// answers to Google, when it was Google that asked.
 	var answered *foundrymodel.FoundryAgentTurn
+	var choices []agentquestion.Answer
 	switch input := req.GetInput().(type) {
 	case *foundryv1.SendFoundryAgentMessageRequest_Text:
 		text, err := agentMessageText(input.Text)
@@ -253,10 +261,17 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		case asking.Asked.Generation != nil && (grantee || principal.Access().Kind != access.PrincipalUser):
 			return nil, foundryPrecondition(ws, "FOUNDRY_AGENT_QUESTIONS_CLOSED",
 				"a draft's questions are answered by an owner or admin, on the generation's page in Foundry")
+		case asking.Asked.Gmail && (!onSite(ctx, ws) || t.Surface != foundrymodel.FoundryAgentSurfaceSite || t.Slack != nil || t.ReadOnly):
+			return nil, foundryPrecondition(ws, "FOUNDRY_AGENT_QUESTIONS_CLOSED", "Google's questions about your mail are answered by you alone, in Foundry")
 		}
 		given := make([]agentquestion.Answer, 0, len(input.Answers.GetAnswers()))
 		for _, a := range input.Answers.GetAnswers() {
 			given = append(given, agentquestion.Answer{QuestionID: a.GetQuestionId(), Options: a.GetOptions(), Text: a.GetText()})
+		}
+		if asking.Asked.Gmail {
+			// Checked against what Google asked once the client token is
+			// known to be new, since a turn that has it took the questions.
+			choices, given = given, nil
 		}
 		answers, err := agentquestion.Check(asking.Asked.Questions, given, false)
 		if err != nil {
@@ -290,6 +305,19 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		return s.agentTurnResponse(ctx, existing)
 	case !errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Errorf(codes.Internal, "look up the message: %v", err)
+	}
+	if answered != nil && answered.Asked.Gmail {
+		asks, err := s.gmailAsks(ctx, answered.ID)
+		switch {
+		case err != nil:
+			return nil, err
+		case asks == nil:
+			return nil, foundryPrecondition(ws, "FOUNDRY_AGENT_QUESTIONS_CLOSED",
+				"these questions are no longer open: they were answered, or the conversation went on since")
+		}
+		if t.GmailChoices, err = foundryagent.CheckMailChoices(asks, choices); err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
 	}
 	runtime, leaves, err := s.agentThreadRuntime(ctx, ws, principal, req.GetThreadId())
 	if err != nil {
@@ -583,8 +611,35 @@ func (s *Service) agentThread(ctx context.Context, workspaceID string, principal
 	return t, nil
 }
 
+// onSite reports a person calling from Foundry's site: no key, no agent of
+// theirs, and no turn or automation acting as them.
+func onSite(ctx context.Context, workspaceID string) bool {
+	_, err := gmailPerson(ctx, workspaceID)
+	return err == nil && actor(ctx).Via == ports.ViaUnspecified
+}
+
+// gmailAsks is what Google asked in turn turnID while it waits for its
+// person's answers, whom the caller has checked is asking; nil once it
+// doesn't. What can't be opened is as good as gone: they ask again.
+func (s *Service) gmailAsks(ctx context.Context, turnID string) ([]foundryagent.MailAsk, error) {
+	approval, err := s.deps.DB.GetFoundryGmailApproval(ctx, turnID)
+	switch {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "read what Google asked: %v", err)
+	}
+	asks, err := foundryagent.OpenMailAsks(s.deps.ConnectorKeys, approval)
+	if err != nil {
+		log.From(ctx).Warn("what Google asked a person can't be opened; it shows as closed", "turn", turnID, "err", err)
+		return nil, nil
+	}
+	return asks, nil
+}
+
 // GetFoundryAgentThread returns the caller's thread, its newest turns and its
-// actions.
+// actions. It alone returns what Google asks its person, while its newest
+// turn waits on their answer.
 func (s *Service) GetFoundryAgentThread(ctx context.Context, req *foundryv1.GetFoundryAgentThreadRequest) (*foundryv1.FoundryAgentThreadResponse, error) {
 	principal, err := s.agentPrincipal(ctx, req.GetWorkspaceId())
 	if err != nil {
@@ -603,8 +658,27 @@ func (s *Service) GetFoundryAgentThread(ctx context.Context, req *foundryv1.GetF
 		return nil, status.Errorf(codes.Internal, "list actions: %v", err)
 	}
 	out := &foundryv1.FoundryAgentThreadResponse{Thread: agentThreadToProto(thread)}
-	for _, t := range turns {
+	// The thread's newest turn, but for messages that wait or never ran.
+	newest := -1
+	for i, t := range turns {
 		out.Turns = append(out.Turns, agentTurnToProto(t))
+		if t.Status != foundrymodel.FoundryAgentTurnHeld && (t.Status != foundrymodel.FoundryAgentTurnCancelled || t.StartedAt != nil) {
+			newest = i
+		}
+	}
+	if newest >= 0 && turns[newest].Status == foundrymodel.FoundryAgentTurnDone && turns[newest].Asked != nil && turns[newest].Asked.Gmail &&
+		onSite(ctx, req.GetWorkspaceId()) {
+		asks, err := s.gmailAsks(ctx, turns[newest].ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, ask := range asks {
+			shown := &foundryv1.FoundryAgentGmailAsk{Id: ask.ID, Tool: ask.Tool, Message: ask.Message, Title: ask.Title}
+			for _, c := range ask.Choices {
+				shown.Choices = append(shown.Choices, &foundryv1.FoundryAgentGmailChoice{Value: c.Value, Label: c.Label})
+			}
+			out.Turns[newest].Asked.Gmail.Asks = append(out.Turns[newest].Asked.Gmail.Asks, shown)
+		}
 	}
 	now := time.Now()
 	for _, a := range actions {
@@ -1007,6 +1081,9 @@ func agentThreadToProto(t *foundrymodel.FoundryAgentThread) *foundryv1.FoundryAg
 	if t.Surface == foundrymodel.FoundryAgentSurfaceSlack {
 		out.Surface = foundryv1.FoundryAgentSurface_FOUNDRY_AGENT_SURFACE_SLACK
 	}
+	if t.MailRead != nil {
+		out.DeletesAt = timestamppb.New(t.MailRead.DeletesAt())
+	}
 	threadMarkToProto(out, t)
 	return out
 }
@@ -1043,6 +1120,10 @@ func agentTurnToProto(t *foundrymodel.FoundryAgentTurn) *foundryv1.FoundryAgentT
 		}
 		if g := asked.Generation; g != nil {
 			out.Asked.Generation = &foundryv1.FoundryAgentAskedGeneration{OntologyId: g.OntologyID, GenerationId: g.GenerationID, Round: int32(g.Round)}
+		}
+		if asked.Gmail {
+			// Its words are GetFoundryAgentThread's alone to add.
+			out.Asked.Gmail = &foundryv1.FoundryAgentGmailApproval{}
 		}
 	}
 	var page foundryagent.PageContext

@@ -71,11 +71,8 @@ func (s *mysqlDB) TouchFoundrySlackThread(ctx context.Context, id string) error 
 // whose text is due: of a revoked install, or idle for idle
 // (model.SlackThreadIdle) since their last Slack message. (A Founder thread
 // deleted on the site is purged as it is deleted: DeleteFoundryAgentThread.)
-// Each in a transaction of its own: its live turn is cancelled (charging
-// what it reserved); its messages, events and actions are deleted; its turns
-// are kept for the spend sums that read them, with their text (a message's
-// input, answers, what they asked, page context) blanked; the thread is
-// deleted, its title blanked; and its mapping is deleted. It returns how
+// Each in a transaction of its own: its text is erased
+// (purgeFoundryAgentThreadText) and its mapping is deleted. It returns how
 // many it purged.
 //
 // Its candidates are read by index: a revoked install's mappings through the
@@ -194,21 +191,8 @@ func (s *mysqlDB) purgeFoundrySlackThreadsOf(ctx context.Context, agentThreadID 
 // deletes the mapping, with who spoke in it (PurgeFoundrySlackThreads); the
 // caller holds the Founder thread's lock and the mapping's.
 func (s *mysqlDB) purgeFoundrySlackThread(ctx context.Context, mappingID, agentThreadID string) error {
-	for _, stmt := range []string{
-		`UPDATE foundry_agent_turns SET status='cancelled', ` + endedFoundryAgentTurn + `
-WHERE thread_id=? AND status IN ('held', 'queued', 'running')`,
-		`DELETE e FROM foundry_agent_events e JOIN foundry_agent_turns t ON t.id=e.turn_id WHERE t.thread_id=?`,
-		`DELETE FROM foundry_agent_messages WHERE thread_id=?`,
-		`DELETE FROM foundry_agent_actions WHERE thread_id=?`,
-		// An answers turn's input is the asking turn's id, an action
-		// result's the action's: only a message's is text.
-		`UPDATE foundry_agent_turns SET input=IF(kind='message', '', input), answers=IF(answers IS NULL, NULL, JSON_ARRAY()), asked=NULL,
-  page_context=NULL WHERE thread_id=?`,
-		`UPDATE foundry_agent_threads SET title='', deleted_at=COALESCE(deleted_at, NOW(6)) WHERE id=?`,
-	} {
-		if _, err := s.db.ExecContext(ctx, stmt, agentThreadID); err != nil {
-			return err
-		}
+	if err := s.purgeFoundryAgentThreadText(ctx, agentThreadID); err != nil {
+		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM foundry_slack_thread_people WHERE thread_id=?`, mappingID); err != nil {
 		return err

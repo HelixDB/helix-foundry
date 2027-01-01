@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { LOCAL, SELF_HOSTED, TEAM } from "../../../shared/deployment";
 import { isRecord } from "../../../shared/json";
+import type { PreparedSource } from "../../../shared/prepared-setup";
 import type {
   FoundryCompanyResearch,
   FoundryEventSourceMode,
@@ -66,6 +67,7 @@ import {
   companyDomain,
   companyFlow,
   databaseChoices,
+  eventSourceLinks,
   databasePlan,
   isNoSubscription,
   newDatabase,
@@ -82,6 +84,8 @@ import {
   correctedSummary,
 } from "./model";
 import { Callout, type Arrival } from "./parts";
+import { answersKey, isPrepared, preparedGoalData } from "./prepared-model";
+import { PreparingSetup, StartWith } from "./prepared";
 import { SAMPLE, isSampleConnector, isSampleSet } from "./sample";
 import {
   createOntology,
@@ -134,6 +138,11 @@ import {
 // wizard once, at whatever step it is on: a link from an agent opens a new
 // tab, whose wizard (kept per tab) starts afresh.
 //
+// A link to a setup Helix prepared for the user's company
+// (?setup=<token>, src/shared/prepared-setup.ts) fills the company, its
+// answers and the goal in, and opens on the sources step, which leads with
+// what to connect first (./prepared.tsx).
+//
 // Where the deployment drafts subgraphs (the ontologies list's
 // subgraphPlans), the review asks how to draft it, One draft or Plan
 // subgraphs first (never chosen for the user, whatever the data's size;
@@ -142,7 +151,7 @@ import {
 // propose its plan (plans:propose, loaded once the plan is done as the
 // first draft is), and opens the proposal's page.
 
-type Saved = {
+export type Saved = {
   // The company's domain as typed, and its research with what it does (as
   // corrected) and the answers, by question id.
   domain: string;
@@ -154,6 +163,9 @@ type Saved = {
   // The goal a draft from the research wrote, and the name it came with:
   // null until one is drafted for this research.
   drafted: { goal: string; name: string } | null;
+  // The answers that goal was written from (answersKey), to write it again
+  // when they changed and a draft from them never landed; null when unknown.
+  writtenFrom: string | null;
   // Advanced's overrides: "" and null are the derived name and a new
   // database.
   name: string;
@@ -169,6 +181,9 @@ type Saved = {
   // How its first draft is made: whole (`draft`), or by a plan of
   // subgraphs the agent proposes first (`plan`).
   planMode: PlanMode;
+  // What a setup prepared for the company says to connect first
+  // (./prepared.tsx); none otherwise.
+  startWith: PreparedSource[];
   // Set once the ontology exists and its generation didn't start: the
   // choices are its overview's to carry on from, not a new ontology's.
   ontologyId?: string;
@@ -313,6 +328,8 @@ export function readNewOntology(ws: string): Saved | null {
         company && drafted
           ? { goal: text(drafted.goal), name: text(drafted.name) }
           : null,
+      writtenFrom:
+        company && drafted && isText(s.writtenFrom) ? s.writtenFrom : null,
       name: text(s.name),
       database,
       connectorIds: texts(s.connectorIds) ? s.connectorIds : null,
@@ -338,13 +355,22 @@ export function readNewOntology(ws: string): Saved | null {
           : {}),
       },
       planMode: s.planMode === "plan" ? "plan" : "draft",
+      startWith: (Array.isArray(s.startWith)
+        ? (s.startWith as unknown[])
+        : []
+      ).flatMap((x) =>
+        isRecord(x) && id(x.kind) && isText(x.for)
+          ? [{ kind: x.kind, for: x.for }]
+          : [],
+      ),
       ontologyId: text(s.ontologyId) || undefined,
     };
   } catch {
     return null;
   }
 }
-const keep = (ws: string, saved: Saved) => {
+/** Keeps this tab's new-ontology choices in `ws`. */
+export const keepNewOntology = (ws: string, saved: Saved) => {
   try {
     sessionStorage.setItem(savedKey(ws), JSON.stringify(saved));
   } catch {
@@ -360,7 +386,22 @@ export const forgetNewOntology = (ws: string) => {
   }
 };
 
+/**
+ * The wizard, or, at a prepared setup's link (?setup=<token>), that setup
+ * being read into this tab's choices first (./prepared.tsx).
+ */
 export function NewOntologyPage() {
+  const { role } = useWorkspace(),
+    [params] = useSearchParams(),
+    token = params.get("setup");
+  return token && canManage(role) ? (
+    <PreparingSetup token={token} />
+  ) : (
+    <Wizard />
+  );
+}
+
+function Wizard() {
   const { id, role, onboarding, name: workspace, user } = useWorkspace(),
     mailed = useSendsEmail(),
     navigate = useNavigate(),
@@ -369,14 +410,21 @@ export function NewOntologyPage() {
   // Onboarding asks how to start until the user picks Set up here, or a
   // link (a step, a connector's form, an API source's token) says so.
   const [own, setOwn] = useState(() =>
-      ["step", "add", "event_source", "sign_in", "connected"].some((k) =>
-        params.has(k),
-      ),
+      [
+        "step",
+        "add",
+        "event_source",
+        "add_event_source",
+        "sign_in",
+        "connected",
+      ].some((k) => params.has(k)),
     ),
     [adding, setAdding] = useState(() => params.get("add")),
     // The sign-in an agent's link names, for its form.
     [signIn] = useState(() => params.get("sign_in")),
     // The API source a token link opens the send panel of.
+    // The API source its own setup starts an ontology from.
+    [adds] = useState(() => eventSourceLinks(params.get("add_event_source"))),
     [sending, setSending] = useState(() =>
       params.get("token") === "new" ? params.get("event_source") : null,
     );
@@ -384,6 +432,7 @@ export function NewOntologyPage() {
     const read = [
       "add",
       "event_source",
+      "add_event_source",
       "token",
       "sign_in",
       "connected",
@@ -429,6 +478,7 @@ export function NewOntologyPage() {
           domain: LOCAL ? "" : companyDomain(user.email),
           company: null,
           drafted: null,
+          writtenFrom: null,
           name: "",
           database: null,
           connectorIds: null,
@@ -438,6 +488,7 @@ export function NewOntologyPage() {
           token: crypto.randomUUID(),
           made: {},
           planMode: "draft",
+          startWith: [],
         };
   });
   // The company step and the goal, with the research and the goal's draft
@@ -463,19 +514,22 @@ export function NewOntologyPage() {
     // here does (every synced one, when none was chosen, includes it).
     [chosen, setChosen] = useState<Set<string> | null>(() => {
       const connected = params.get("connected");
+      // Started from an API source, it reads that alone until told more.
+      if (adds.length && !saved.connectorIds) return new Set();
       return (
         saved.connectorIds &&
         new Set([...saved.connectorIds, ...(connected ? [connected] : [])])
       );
     }),
     [chosenEvents, setChosenEvents] = useState<EventChoices | null>(
-      () => new Map(saved.eventSources),
+      () => new Map([...saved.eventSources, ...adds]),
     ),
     [chosenSets, setChosenSets] = useState<Set<string> | null>(
       new Set(saved.setIds),
     ),
     [made, setMade] = useState(saved.made),
-    [planMode, setPlanMode] = useState<PlanMode>(saved.planMode);
+    [planMode, setPlanMode] = useState<PlanMode>(saved.planMode),
+    [writtenFrom, setWrittenFrom] = useState(saved.writtenFrom);
   const [pending, setPending] = useState(false),
     [error, setError] = useState<unknown>(null),
     // Advanced: name and database, open on the review.
@@ -499,6 +553,7 @@ export function NewOntologyPage() {
       answers: [...company.answers],
     },
     drafted,
+    writtenFrom,
     name,
     database,
     connectorIds: chosen && [...chosen],
@@ -508,11 +563,13 @@ export function NewOntologyPage() {
     token: saved.token,
     made,
     planMode,
+    startWith: saved.startWith,
   };
   useEffect(() => {
-    if (!created.current) keep(id, entry);
+    if (!created.current) keepNewOntology(id, entry);
   }, [
     planMode,
+    writtenFrom,
     id,
     domain,
     company,
@@ -561,6 +618,10 @@ export function NewOntologyPage() {
   const at = wizard.steps.findIndex((s) => s.id === wizard.current),
     step = wizard.steps[at]!;
   const choosing = onboarding && !own;
+  // The company is still the one a setup was prepared for, which says what
+  // to connect first.
+  const prepared =
+    company && isPrepared(company.research) && saved.startWith.length > 0;
   // The chosen data as the goal's draft reads it.
   const sources = useGoalSources({ chosen, chosenEvents, chosenSets });
   // Each call starts only when its start changed the flow, and its answer
@@ -591,6 +652,9 @@ export function NewOntologyPage() {
         ),
     );
   };
+  // The research made for a prepared setup's goal, by id; one that failed is
+  // made again.
+  const researched = useRef<Promise<string> | null>(null);
   // Whether a draft started.
   const writeGoal = (auto: boolean) => {
     const next = companyFlow(flow, { type: "draft-start", auto });
@@ -598,16 +662,47 @@ export function NewOntologyPage() {
       return false;
     const { researchId } = next.draft;
     setFlow(next);
-    draftGoal(id, researchId, {
-      answers: [...(company?.answers || [])]
-        .map(([questionId, answer]) => ({ questionId, answer: answer.trim() }))
-        .filter((a) => a.answer),
-      data: goalData(sources),
-      ...(company && correctedSummary(company) !== undefined
-        ? { summary: correctedSummary(company) }
-        : {}),
-    }).then(
-      (r) =>
+    const from = answersKey(company),
+      data = goalData(sources),
+      written =
+        company && isPrepared(company.research)
+          ? // Research no workspace holds: the company's is made first, once,
+            // and what was answered goes with the data.
+            (researched.current ??= researchCompany(
+              id,
+              company.research.domain || "",
+            ).then(
+              ({ research }) => {
+                if (!research)
+                  throw new Error("Foundry didn’t return the research");
+                return research.id;
+              },
+              (e: unknown) => {
+                researched.current = null;
+                throw e;
+              },
+            )).then((made) =>
+              draftGoal(id, made, {
+                answers: [],
+                data: preparedGoalData(company, data),
+                summary: company.summary,
+              }),
+            )
+          : draftGoal(id, researchId, {
+              answers: [...(company?.answers || [])]
+                .map(([questionId, answer]) => ({
+                  questionId,
+                  answer: answer.trim(),
+                }))
+                .filter((a) => a.answer),
+              data,
+              ...(company && correctedSummary(company) !== undefined
+                ? { summary: correctedSummary(company) }
+                : {}),
+            });
+    written.then(
+      (r) => {
+        setWrittenFrom(from);
         setFlow((f) =>
           companyFlow(f, {
             type: "draft-done",
@@ -615,7 +710,8 @@ export function NewOntologyPage() {
             goal: r.goal || "",
             name: r.name || "",
           }),
-        ),
+        );
+      },
       (error: unknown) =>
         setFlow((f) =>
           companyFlow(f, { type: "draft-failed", researchId, error }),
@@ -628,12 +724,9 @@ export function NewOntologyPage() {
   // when they changed since and the goal is still the drafted one (or none).
   // A draft that can't start yet (the data still being read) starts on the
   // goal step.
-  const draftedFrom = useRef<string | null>(null);
+  const draftedFrom = useRef(saved.writtenFrom);
   const finishCompany = () => {
-    const answers = JSON.stringify([
-      company && correctedSummary(company),
-      ...(company?.answers || []),
-    ]);
+    const answers = answersKey(company);
     const edited =
       !!goal.trim() && !(flow.drafted && flow.drafted.goal === goal);
     if (company && !drafting && !edited && draftedFrom.current !== answers) {
@@ -653,6 +746,25 @@ export function NewOntologyPage() {
       return;
     if (writeGoal(true)) autoStarted.current = researchId;
   }, [step.id, company?.research.id, !!sources]);
+  // Answers changed since the goal nobody edited was written, and no draft
+  // from them landed (the page left for a sign-in, a refresh): it is written
+  // again here, once.
+  const rewroteFrom = useRef<string | null>(null);
+  useEffect(() => {
+    const from = answersKey(company);
+    if (
+      step.id !== "goal" ||
+      !company ||
+      !drafted ||
+      goal !== drafted.goal ||
+      writtenFrom === null ||
+      writtenFrom === from ||
+      rewroteFrom.current === from ||
+      flow.draft.kind === "failed"
+    )
+      return;
+    if (writeGoal(false)) rewroteFrom.current = from;
+  }, [step.id, flow, writtenFrom, !!sources]);
   // A draft that lands puts the cursor in the goal it wrote.
   const goalField = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -778,7 +890,7 @@ export function NewOntologyPage() {
       const o = ontology.id,
         arrival: Arrival = { newDatabase: pick.kind === "new" };
       // Until its generation starts, the choices are the ontology's.
-      keep(id, { ...entry, ontologyId: o });
+      keepNewOntology(id, { ...entry, ontologyId: o });
       // Planned, its plan's last version is loaded once done, as a first
       // draft is once drafted.
       const started = planning
@@ -873,8 +985,8 @@ export function NewOntologyPage() {
             onCancel={cancel}
           />
         );
-      case "sources":
-        return (
+      case "sources": {
+        const picker = (
           <SourcesPicker
             chosen={chosen}
             setChosen={setChosen}
@@ -884,6 +996,24 @@ export function NewOntologyPage() {
             setChosenSets={setChosenSets}
           />
         );
+        return prepared ? (
+          <StartWith
+            sources={saved.startWith}
+            chosenSets={chosenSets}
+            blocked={step.state.kind === "blocked"}
+            onConnected={(c) =>
+              setChosen((prev) => prev && new Set([...prev, c.id]))
+            }
+            onChooseSet={(set) =>
+              setChosenSets((prev) => new Set([...(prev || []), set]))
+            }
+          >
+            {picker}
+          </StartWith>
+        ) : (
+          picker
+        );
+      }
       case "goal":
         return (
           <GoalPanel
@@ -996,6 +1126,13 @@ export function NewOntologyPage() {
     }
   };
 
+  const copy: (typeof STEP_COPY)[WizardStepId] =
+    step.id === "sources" && prepared
+      ? {
+          title: "Connect your data to start",
+          text: `${company.research.companyName || "Your company"}’s details and goal are filled in already. You can add more data later.`,
+        }
+      : STEP_COPY[step.id];
   const message = errorText(error);
   const connecting = adding !== null && (
     <ConnectData
@@ -1134,13 +1271,10 @@ export function NewOntologyPage() {
           <div className="on-step">
             <header className="on-step-head">
               <h2>
-                {STEP_COPY[step.id].title}
+                {copy.title}
                 {step.optional && <small>Optional</small>}
               </h2>
-              <p>
-                {(mailed && STEP_COPY[step.id].mailed) ||
-                  STEP_COPY[step.id].text}
-              </p>
+              <p>{(mailed && copy.mailed) || copy.text}</p>
             </header>
             {body()}
             <div className="on-generate-foot">

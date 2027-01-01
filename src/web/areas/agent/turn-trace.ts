@@ -9,10 +9,12 @@ import { createContext, useContext } from "react";
  * into its place on the rail (`slot`, by question id, null until the rail
  * has made room for them) while the rail shows (`open`: the turn is live,
  * or its Worked disclosure is open), and opens the rail to light one of
- * them (`reveal`). No context: the question shows its own trace.
+ * them (`reveal`). `closed` is a chat that read its person's Gmail, where
+ * nothing offers to take an answer out of it (Add to dashboard). No context: the question shows its own trace.
  */
 export type TurnTrace = {
   open: boolean;
+  closed: boolean;
   slot: (questionId: string) => HTMLElement | null;
   reveal: () => void;
   count: (questionId: string, steps: number | undefined) => void;

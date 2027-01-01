@@ -106,6 +106,12 @@ type EventsSettings struct {
 	// sends. Foundry reads a piece's id from the piece, never by this name.
 	// "" clears it; nil leaves it as it is. An API source takes none.
 	KeyColumn *string `json:"key_column,omitempty"`
+	// IDField is an API source's alone: the field of its maker's records
+	// whose value is each piece's id, "id" for one beside the data, as its
+	// page writes it into the code that sends. Foundry reads a piece's id
+	// from the piece, never by this name. "" clears it; nil leaves it as it
+	// is.
+	IDField *string `json:"id_field,omitempty"`
 }
 
 // eventsStored is what a sync reads of an event source's stored settings
@@ -178,7 +184,8 @@ func (k *eventsKind) Hint(string) string { return "" }
 // Prepare takes a description, trimmed and at most 1,000 characters, a text
 // field, a name a piece's field could have (events.ValidFieldName) or "" to
 // clear it, a Clay source's key column, trimmed, one line of at most 100
-// characters, and nothing else; no credential. Each is returned only when the
+// characters, or an API source's id field, "id" or a name as a text field's,
+// and nothing else; no credential. Each is returned only when the
 // request carries it. The schema only ever comes from sends, and the text
 // field's lock as a string from the backend, under the row lock a send takes.
 func (k *eventsKind) Prepare(src Source) (json.RawMessage, error) {
@@ -189,11 +196,11 @@ func (k *eventsKind) Prepare(src Source) (json.RawMessage, error) {
 	if len(bytes.TrimSpace(src.Settings)) > 0 {
 		dec := json.NewDecoder(bytes.NewReader(src.Settings))
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&s); err != nil || s.KeyColumn != nil && !k.clay {
+		if err := dec.Decode(&s); err != nil || s.KeyColumn != nil && !k.clay || s.IDField != nil && k.clay {
 			if k.clay {
 				return nil, invalid("a Clay source takes a description, a text field and a key column, and no other settings")
 			}
-			return nil, invalid("an API source takes a description and a text field, and no other settings")
+			return nil, invalid("an API source takes a description, a text field and an id field, and no other settings")
 		}
 	}
 	if s.KeyColumn != nil {
@@ -213,8 +220,11 @@ func (k *eventsKind) Prepare(src Source) (json.RawMessage, error) {
 		}
 		s.Description = &description
 	}
-	if s.TextField != nil && *s.TextField != "" {
-		if err := events.ValidFieldName(*s.TextField); err != nil {
+	for _, name := range []*string{s.TextField, s.IDField} {
+		if name == nil || *name == "" || name == s.IDField && *name == "id" {
+			continue
+		}
+		if err := events.ValidFieldName(*name); err != nil {
 			return nil, invalid("%s", err)
 		}
 	}

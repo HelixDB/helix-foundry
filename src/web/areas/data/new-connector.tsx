@@ -1,4 +1,10 @@
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useState } from "react";
+import {
+  Navigate,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Cable } from "lucide-react";
 import { CLAY } from "../../../shared/deployment";
@@ -20,9 +26,9 @@ const OVER_HTTP = !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;
 // Adding a connection, as pages of the Connectors section: /data/new, the
 // kinds to choose from (./connect-data.tsx ConnectorPicker), and
 // /data/new/:kind, that kind's form under its logo and name (KindForm),
-// bound to an agent's sign-in by ?sign_in=<id>; /data/new/teams is
-// Microsoft 365's with Teams on, /data/new/clay an API source's with Clay's
-// guide, and /data/new/<provider> (rds, supabase…)
+// bound to an agent's sign-in by ?sign_in=<id>; /data/new/events is an API
+// source's setup (./event-source-setup.tsx), /data/new/teams Microsoft
+// 365's with Teams on, /data/new/clay a Clay source's with Clay's guide, and /data/new/<provider> (rds, supabase…)
 // a hosted database's engine's with its guide. Once connected the
 // connection's page takes the form's place in the history, so Back goes to
 // the kinds. Members are told an owner or admin adds data; they may still
@@ -51,7 +57,9 @@ export function NewConnectionPage() {
     navigate = useNavigate(),
     qc = useQueryClient(),
     [params, setParams] = useSearchParams(),
-    signIn = params.get("sign_in");
+    signIn = params.get("sign_in"),
+    // The API source its setup made here before a reload.
+    [made] = useState(() => params.get("source"));
   // Clay only where the build offers it (CLAY): elsewhere it is no connector.
   const found = catalogEntry(kind),
     entry = found?.kind === "clay" && !CLAY ? undefined : found;
@@ -60,6 +68,7 @@ export function NewConnectionPage() {
     notify(message);
     navigate(paths.connection(connector.id), { replace: true });
   };
+  if (made) return <Navigate to={paths.connection(made)} replace />;
   return (
     <Page width="narrow">
       <PageHeader
@@ -107,6 +116,13 @@ export function NewConnectionPage() {
                 },
                 { replace: true },
               )
+            }
+            draft
+            // Its setup goes on here; a reload goes on on its own page.
+            onCreated={(c) =>
+              // events-only: Clay's form ends on its own guide.
+              c.kind === "events" &&
+              setParams({ source: c.id }, { replace: true })
             }
             onDone={done}
           />
