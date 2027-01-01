@@ -1555,6 +1555,7 @@ func TestKlaviyoErrors(t *testing.T) {
 		f := newKlaviyoFake(t)
 		f.seed()
 		f.listings["/api/lists"] = append(f.listings["/api/lists"], klaviyoRes("list", "L2", nil, nil))
+		f.listings["/api/lists/L2/profiles"] = f.listings["/api/lists/L1/profiles"] // read beside L1's
 		f.nextHost = "https://elsewhere.example"
 		saved := klaviyoPageCap
 		klaviyoPageCap = 1

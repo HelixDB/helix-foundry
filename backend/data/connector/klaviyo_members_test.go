@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,17 +20,22 @@ import (
 
 // klaviyoMembersServer answers groups lists or segments of pages pages of
 // size members each, every page after latency, and counts the pages it is
-// asked for at once.
+// asked for at once. Until together are, it holds them back.
 type klaviyoMembersServer struct {
 	groups, pages, size int
+	together            int64
 	latency             time.Duration
-	gone                string // the path whose group was deleted
+	gone                string // the path whose group is gone, from gonePage on
+	gonePage            int
 	url                 string
 	now, most           atomic.Int64
+	met                 chan struct{}
+	meet                sync.Once
 }
 
 func (s *klaviyoMembersServer) start(tb testing.TB) *klaviyoKind {
 	tb.Helper()
+	s.met = make(chan struct{})
 	server := httptest.NewServer(s)
 	tb.Cleanup(server.Close)
 	s.url = server.URL
@@ -50,8 +56,9 @@ func (s *klaviyoMembersServer) ids() []string {
 
 func (s *klaviyoMembersServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	page := klaviyoPage{Data: []klaviyoResource{}}
+	at, _ := strconv.Atoi(r.URL.Query().Get("page[cursor]"))
 	switch group, members := strings.CutSuffix(r.URL.Path, "/profiles"); {
-	case r.URL.Path == s.gone:
+	case r.URL.Path == s.gone && at >= s.gonePage:
 		w.WriteHeader(http.StatusNotFound)
 		return
 	case members:
@@ -59,8 +66,15 @@ func (s *klaviyoMembersServer) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		defer s.now.Add(-1)
 		for most := s.most.Load(); n > most && !s.most.CompareAndSwap(most, n); most = s.most.Load() {
 		}
+		if n >= s.together {
+			s.meet.Do(func() { close(s.met) })
+		}
+		select {
+		case <-s.met:
+		case <-r.Context().Done(): // the read gave up waiting
+			return
+		}
 		time.Sleep(s.latency)
-		at, _ := strconv.Atoi(r.URL.Query().Get("page[cursor]"))
 		for i := range s.size {
 			page.Data = append(page.Data, klaviyoResource{Type: "profile", ID: fmt.Sprintf("P%d", at*s.size+i),
 				Attributes: map[string]any{"joined_group_at": "2026-01-01T00:00:00+00:00"}})
@@ -81,19 +95,23 @@ func (s *klaviyoMembersServer) source() Source {
 	return klaviyoSource(string(settings))
 }
 
-// TestKlaviyoMembersAtOnce: lists' and segments' members are read
-// klaviyoGroupsAtOnce groups at once, never more, and every row is written.
+// TestKlaviyoMembersAtOnce: the members of eight lists or segments are read
+// at once, never of more, and every row is written. The server answers no
+// page before eight are asked for, so a read of fewer at once runs out of
+// time.
 func TestKlaviyoMembersAtOnce(t *testing.T) {
 	klaviyoNoPace(t)
 	for table, column := range map[string]string{"list_members": "list_id", "segment_members": "segment_id"} {
 		t.Run(table, func(t *testing.T) {
-			s := &klaviyoMembersServer{groups: 2*klaviyoGroupsAtOnce + 1, pages: 3, size: 2, latency: 20 * time.Millisecond}
+			s := &klaviyoMembersServer{groups: 17, pages: 3, size: 2, latency: 5 * time.Millisecond, together: 8}
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
 			sink := &rowSink{}
-			if _, err := s.start(t).Sync(context.Background(), s.source(), Table{Name: table}, sink); err != nil {
-				t.Fatal(err)
+			if _, err := s.start(t).Sync(ctx, s.source(), Table{Name: table}, sink); err != nil {
+				t.Fatalf("%d at once: %v", s.most.Load(), err)
 			}
-			if most := s.most.Load(); most != klaviyoGroupsAtOnce {
-				t.Errorf("%d groups read at once, want %d", most, klaviyoGroupsAtOnce)
+			if most := s.most.Load(); most != 8 {
+				t.Errorf("%d groups read at once, want 8", most)
 			}
 			var want []string
 			for _, id := range s.ids() {
@@ -110,25 +128,23 @@ func TestKlaviyoMembersAtOnce(t *testing.T) {
 	}
 }
 
-// TestKlaviyoMembersOfAGroupThatIsGone: a list deleted while the lists are
-// read is skipped; a chosen segment that is gone fails the table in its own
-// words, whatever the reads beside it ended with.
+// TestKlaviyoMembersOfAGroupThatIsGone: a list or segment that is gone, at
+// its first page or a later one, fails its table, whatever is read beside
+// it: the members of the pages before would pass for all of them.
 func TestKlaviyoMembersOfAGroupThatIsGone(t *testing.T) {
 	klaviyoNoPace(t)
-	read := func(table, gone string) ([]map[string]any, error) {
-		s := &klaviyoMembersServer{groups: 5, pages: 3, size: 2, latency: 5 * time.Millisecond, gone: gone}
-		sink := &rowSink{}
-		_, err := s.start(t).Sync(context.Background(), s.source(), Table{Name: table}, sink)
-		return sink.rows, err
-	}
-	rows, err := read("list_members", "/api/lists/G02/profiles")
-	if err != nil || len(rows) != 4*3*2 || slices.ContainsFunc(rows, func(row map[string]any) bool { return row["list_id"] == "G02" }) {
-		t.Errorf("%d rows, %v; want the other lists' 24", len(rows), err)
-	}
-	var refusal *RefusedError
-	if _, err := read("segment_members", "/api/segments/G02/profiles"); !errors.As(err, &refusal) ||
-		refusal.Message != "Klaviyo has no segment G02; choose segments this account has" {
-		t.Errorf("err = %v", err)
+	for table, c := range map[string]struct{ path, why string }{
+		"list_members":    {"/api/lists/G02/profiles", "Klaviyo has nothing at /api/lists/G02/profiles"},
+		"segment_members": {"/api/segments/G02/profiles", "Klaviyo has no segment G02; choose segments this account has"},
+	} {
+		for page := range 2 {
+			s := &klaviyoMembersServer{groups: 5, pages: 3, size: 2, latency: 5 * time.Millisecond, gone: c.path, gonePage: page}
+			_, err := s.start(t).Sync(t.Context(), s.source(), Table{Name: table}, &rowSink{})
+			var refusal *RefusedError
+			if !errors.As(err, &refusal) || refusal.Message != c.why {
+				t.Errorf("%s, page %d: err = %v, want %q", table, page, err, c.why)
+			}
+		}
 	}
 }
 

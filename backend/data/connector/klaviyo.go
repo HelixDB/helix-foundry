@@ -1277,30 +1277,27 @@ func (r klaviyoRead) listMembers(ctx context.Context, since time.Time) error {
 	if err != nil {
 		return err
 	}
-	return r.groupMembers(ctx, "lists", "list_members", lists, since, func(string) error { return nil })
+	return r.groupMembers(ctx, "lists", "list_members", lists, since)
 }
 
 // segmentMembers writes the chosen segments' members who joined after
 // since (zero: all of them). A chosen segment that is gone fails the read:
 // its rows would leave as if it had none.
 func (r klaviyoRead) segmentMembers(ctx context.Context, since time.Time) error {
-	return r.groupMembers(ctx, "segments", "segment_members", r.s.SegmentIDs, since, func(id string) error {
-		return refused(nil, "Klaviyo has no segment %s; choose segments this account has", id)
-	})
+	return r.groupMembers(ctx, "segments", "segment_members", r.s.SegmentIDs, since)
 }
 
 // groupMembers writes to table the members of the lists or segments ids
-// names, klaviyoGroupsAtOnce of them at once under their shared pace. gone is
-// what one that no longer exists ends the read with, nil to skip it.
-func (r klaviyoRead) groupMembers(ctx context.Context, group, table string, ids []string, since time.Time, gone func(id string) error) error {
+// names, klaviyoGroupsAtOnce of them at once under their shared pace.
+func (r klaviyoRead) groupMembers(ctx context.Context, group, table string, ids []string, since time.Time) error {
 	write := r.locked(table)
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(klaviyoGroupsAtOnce)
 	for _, id := range ids {
 		g.Go(func() error {
 			err := r.c.members(gctx, group, id, since, write)
-			if errors.Is(err, errKlaviyoNotFound) {
-				return gone(id)
+			if group == "segments" && errors.Is(err, errKlaviyoNotFound) {
+				return refused(nil, "Klaviyo has no segment %s; choose segments this account has", id)
 			}
 			return err
 		})
