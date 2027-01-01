@@ -33,6 +33,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 const Name = "foundry-ontology-worker"
@@ -58,6 +59,10 @@ const (
 	retryBackoff = time.Minute
 	// stoppedMessage is the error of an attempt the worker stopped itself.
 	stoppedMessage = "Helix restarted during the attempt; Helix will retry"
+	// draftHoldMicros is what a draft's attempt, or a proposal's, counts for
+	// until it has spent more: a part of its cap, or one draft would hold a
+	// small plan's whole allowance.
+	draftHoldMicros = 2_000_000
 )
 
 type Deps struct {
@@ -183,7 +188,7 @@ func New(d Deps) (*Task, error) {
 	generator := &engine.Generator{
 		DB: d.DB, Snapshots: snapshots, Documents: document.On(objects, d.Cfg.Foundry.Sync.DataBucket), Agent: agent, AI: resolver,
 		WorkDir: cfg.Agent.WorkDir, MaxWorkBytes: cfg.Agent.MaxWorkBytes, CacheKeepBytes: cfg.Agent.CacheKeepBytes, Now: time.Now, ReportEvery: engine.ProgressEvery,
-		Enrichment: d.Cfg.Foundry.Enrichment.Enabled, Limits: engine.Limits{MaxUSD: limits.MaxUSD, MaxSteps: uint32(limits.MaxSteps), MaxWallSecs: uint64(limits.MaxWallSecs)},
+		Pay: payer(allowance.NewMeter(d.Cfg.Billing, d.DB, resolver.Plans)), Enrichment: d.Cfg.Foundry.Enrichment.Enabled, Limits: engine.Limits{MaxUSD: limits.MaxUSD, MaxSteps: uint32(limits.MaxSteps), MaxWallSecs: uint64(limits.MaxWallSecs)},
 	}
 	t.generator, t.planner = generator, generator
 	t.plans, t.planDeps, t.driver = d.DB, draftplan.Deps{Store: d.DB, AI: resolver, MaxTables: cfg.MaxTables, MaxDocumentSets: cfg.MaxDocumentSets}, draftplan.Managers(d.People)
@@ -205,6 +210,27 @@ func New(d Deps) (*Task, error) {
 	t.reviser = newReviser(d.DB, snapshots, d.Databases, d.Boosts, d.Cfg, t.workerID, agent, proxy)
 	t.closeGenerator = func() error { return errors.Join(proxy.Close(), agent.Close()) }
 	return t, nil
+}
+
+// payer opens each attempt of a draft or a proposal at meter
+// (engine.Generator.Pay). One refused for running work is tried again in
+// busyRetry, its attempt given back; one past the allowance fails for good.
+func payer(meter *allowance.Meter) func(context.Context, *model.OntologyGeneration, model.AIPayer) (engine.Spend, error) {
+	return func(ctx context.Context, gen *model.OntologyGeneration, payer model.AIPayer) (engine.Spend, error) {
+		opened, err := meter.Open(ctx, allowance.Run{WorkspaceID: gen.WorkspaceID, SubjectID: gen.ID, Work: model.AIWorkDraft,
+			Payer: payer, HoldMicros: draftHoldMicros})
+		if err != nil {
+			return nil, &drafting.Failure{Message: "could not read the workspace's AI allowance; Helix will retry", Err: err}
+		}
+		switch opened := opened.(type) {
+		case allowance.UsedUp:
+			return nil, &drafting.Failure{Message: opened.Words(allowance.ReaderMember), Permanent: true}
+		case allowance.Admitted:
+			return opened.Spend, nil
+		default:
+			return nil, &drafting.Failure{Message: allowance.HeldWords, Uncounted: true}
+		}
+	}
 }
 
 func (t *Task) Name() string { return Name }

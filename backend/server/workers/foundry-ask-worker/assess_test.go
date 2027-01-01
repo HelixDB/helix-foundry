@@ -20,6 +20,8 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // assessStoreFake holds one finished run of ont-1 with one call of each
@@ -34,6 +36,8 @@ type assessStoreFake struct {
 	noLoad   bool
 	// noCalls: the run made no call to the ontology.
 	noCalls bool
+	// ledger is the workspace's AI spend.
+	ledger allowancetest.Ledger
 }
 
 func (s *assessStoreFake) ClaimFoundryWorkflowRunAssessment(context.Context, string, time.Duration) (*model.FoundryWorkflowAssessment, error) {
@@ -162,7 +166,7 @@ func newAssessor(t *testing.T, store *assessStoreFake, agent *assessAgentFake) *
 	resolver, err := ai.NewResolver(&cfg, store, onPro{})
 	require.NoError(t, err)
 	store.queue = append(store.queue, &model.FoundryWorkflowAssessment{RunID: "run-1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: 1})
-	return &assessor{db: store, agent: agent, ai: resolver, cfg: cfg.Foundry.Workflows.Assess, owner: "w1",
+	return &assessor{db: store, agent: agent, ai: resolver, meter: store.ledger.Meter(), cfg: cfg.Foundry.Workflows.Assess, owner: "w1",
 		now:   func() time.Time { return time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC) },
 		month: func(now time.Time) time.Time { return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC) }}
 }
@@ -198,6 +202,73 @@ func TestAssessorAssessesARun(t *testing.T) {
 	assert.Equal(t, "deleted", calls[2].(map[string]any)["status"])
 	assert.Equal(t, "Tickets", calls[3].(map[string]any)["source"])
 	assert.Equal(t, "notes.md", calls[4].(map[string]any)["document"])
+}
+
+// What an assessment cost is recorded whatever came of it, holding its cap
+// while it runs.
+func TestAssessorRecordsWhatItSpends(t *testing.T) {
+	for name, tc := range map[string]struct {
+		agent assessAgentFake
+		spent int64
+	}{
+		"assessed":                  {assessAgentFake{result: assessed}, 12_300},
+		"a failure tried again":     {assessAgentFake{result: failedWith("unavailable")}, 1_000},
+		"a failure for good":        {assessAgentFake{result: failedWith("refused")}, 1_000},
+		"an agent that didn't call": {assessAgentFake{err: status.Error(codes.Unavailable, "down")}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &assessStoreFake{}
+			a := newAssessor(t, store, &tc.agent)
+			a.tick(context.Background())
+			runs := store.ledger.Runs()
+			require.Len(t, runs, 1)
+			assert.Equal(t, model.AIWorkAssessment, runs[0].Work)
+			assert.Equal(t, "run-1", runs[0].SubjectID)
+			assert.Equal(t, "ws-1", runs[0].WorkspaceID)
+			assert.Equal(t, a.cfg.MaxMicros(), runs[0].AskMicros)
+			assert.Equal(t, tc.spent, runs[0].Spent())
+			assert.True(t, runs[0].Closed)
+			require.Len(t, store.outcomes, 1)
+			assert.Equal(t, tc.spent, store.outcomes[0].USDMicros)
+		})
+	}
+}
+
+// An assessment waits for the workspace's AI without an attempt of its being
+// counted: an hour once it is used up, and a retry's wait while running work
+// holds the rest.
+func TestAssessorWaitsForTheAllowance(t *testing.T) {
+	for name, tc := range map[string]struct {
+		refused error
+		words   string
+		wait    func(a *assessor) time.Duration
+	}{
+		"used up": {foundrystore.ErrAIUsedUp, "This workspace has used its AI for this period", func(*assessor) time.Duration { return time.Hour }},
+		"held":    {foundrystore.ErrAIHeld, allowance.HeldWords, func(a *assessor) time.Duration { return a.cfg.RetryBackoff }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, agent := &assessStoreFake{}, &assessAgentFake{result: assessed}
+			a := newAssessor(t, store, agent)
+			store.queue[0].Attempts = a.cfg.MaxAttempts
+			store.ledger.Refuse(tc.refused)
+			a.tick(context.Background())
+			require.Len(t, store.outcomes, 1)
+			o := store.outcomes[0]
+			assert.Equal(t, model.FoundryWorkflowAssessmentQueued, o.Status)
+			assert.Contains(t, o.Error, tc.words)
+			assert.True(t, o.Uncounted)
+			assert.Equal(t, a.now().Add(tc.wait(a)), o.RetryAt)
+			assert.Empty(t, agent.request.RequestID, "the agent isn't called")
+		})
+	}
+	store, agent := &assessStoreFake{}, &assessAgentFake{result: assessed}
+	a := newAssessor(t, store, agent)
+	store.ledger.Fail(errors.New("down"))
+	a.tick(context.Background())
+	require.Len(t, store.outcomes, 1)
+	assert.Equal(t, model.FoundryWorkflowAssessmentQueued, store.outcomes[0].Status)
+	assert.False(t, store.outcomes[0].Uncounted)
+	assert.Empty(t, agent.request.RequestID, "the agent isn't called")
 }
 
 func TestAssessorReadsTheCurrentVersionWithoutALoad(t *testing.T) {

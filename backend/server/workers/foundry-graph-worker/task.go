@@ -43,6 +43,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 const Name = "foundry-graph-worker"
@@ -165,8 +166,9 @@ func New(d Deps) (*Task, error) {
 	// profiles found before, look no one up, and read documents on Helix's
 	// Claude alone.
 	enrich.Pro = d.Plans
+	meter := allowance.NewMeter(d.Cfg.Billing, d.DB, resolver.Plans)
 	t.runner = &runner{
-		db: d.DB, dbs: d.Databases, boosts: d.Boosts, agent: agent, ai: resolver, documents: document.On(objects, bucket), cfg: d.Cfg, bucket: bucket, workerID: workerID, now: time.Now,
+		db: d.DB, dbs: d.Databases, boosts: d.Boosts, agent: agent, ai: resolver, meter: meter, documents: document.On(objects, bucket), cfg: d.Cfg, bucket: bucket, workerID: workerID, now: time.Now,
 		syncWait: boostSyncWait, syncPoll: boostSyncPoll, yieldAfter: deleteYieldAfter, yieldCheck: deleteYieldCheck, deleteWindow: deleteWindow, enrichment: enrich, maxRequestBytes: engine.MaxRequestBytes,
 		snapshots: &engine.SnapshotCache{
 			DB: d.DB, Snapshots: snapshots, WorkDir: cfg.Agent.WorkDir, Dir: engine.GraphCache,
@@ -184,7 +186,7 @@ func New(d Deps) (*Task, error) {
 	}
 	t.reviews = newIndexer(d.DB, d.Databases, t.runner.gateway, workerID, reviewLeaseFor(cfg.HelixTimeoutSecs))
 	t.advice = &advisor{
-		db: d.DB, dbs: d.Databases, gateway: t.runner.gateway, ai: resolver, plans: resolver.Plans, local: d.Cfg.Host.Local,
+		db: d.DB, dbs: d.Databases, gateway: t.runner.gateway, ai: resolver, meter: meter, plans: resolver.Plans, local: d.Cfg.Host.Local,
 		models: llm.NewFor, catalog: catalog, cfg: d.Cfg.Foundry.Reviews.Advise, workerID: workerID, now: time.Now,
 		readGap: reviewReadGap, retryWait: adviceRetryWait,
 	}

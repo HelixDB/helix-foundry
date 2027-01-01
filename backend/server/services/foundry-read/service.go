@@ -27,6 +27,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/server/endpoint"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // Name is the service's name in HELIX_SERVICES.
@@ -84,7 +85,7 @@ func New(d Deps) (*Service, error) {
 		return nil, err
 	}
 	foundryreadv1.RegisterFoundryReadServer(ep.GRPC, &reader{
-		db: d.DB, dbs: d.Databases, cfg: d.Cfg, agent: agent, ai: resolver, proxy: proxy, limit: newWorkspaceLimit(MaxReadsPerWorkspace), slotWait: readSlotWait,
+		db: d.DB, dbs: d.Databases, cfg: d.Cfg, agent: agent, ai: resolver, meter: allowance.NewMeter(d.Cfg.Billing, d.DB, resolver.Plans), proxy: proxy, limit: newWorkspaceLimit(MaxReadsPerWorkspace), slotWait: readSlotWait,
 		titles: newWorkspaceLimit(MaxTitlesPerWorkspace), now: time.Now,
 	})
 	return &Service{ep: ep, proxy: proxy, agent: agent}, nil

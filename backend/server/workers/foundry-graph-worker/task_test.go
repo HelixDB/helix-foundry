@@ -52,6 +52,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 func (s *memStore) GetActiveFoundryAIConfig(context.Context, string) (*model.FoundryAIConfig, error) {
@@ -333,6 +334,8 @@ func startAgent(t *testing.T, agent *fakeAgent) *engine.Client {
 // its tenant on a shared cluster, the synced customers table and the
 // ontology's documents; it records the job's progress and extractions.
 type memStore struct {
+	// withdraws is the load that takes withdrawn People enrichment out.
+	withdraws string
 	// waiting is whether a job waits for a slot (FoundryGraphJobWaiting),
 	// waitingErr what asking returns, and waitingAsks how often it was asked.
 	waiting     bool
@@ -1281,6 +1284,8 @@ type harness struct {
 	gateway *gateway
 	workDir string
 	ai      *ai.Resolver
+	// ledger is what the attempts' Extracts are admitted by.
+	ledger *allowancetest.Ledger
 }
 
 // houseKey is Helix's Claude's key in the tests.
@@ -1389,8 +1394,9 @@ func newHarness(t *testing.T) *harness {
 		now: func() time.Time { return time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC) }, refreshLag: &observed{},
 		slots: make(chan struct{}, 1),
 	}
+	ledger := &allowancetest.Ledger{}
 	task.runner = &runner{
-		db: store, dbs: store, boosts: store, agent: startAgent(t, agent), ai: resolver, documents: b, cfg: &cfg, bucket: "foundry-data", workerID: "w1",
+		db: store, dbs: store, boosts: store, agent: startAgent(t, agent), ai: resolver, meter: ledger.Meter(), documents: b, cfg: &cfg, bucket: "foundry-data", workerID: "w1",
 		now: time.Now, gateway: g, syncWait: time.Minute, syncPoll: time.Millisecond, maxRequestBytes: engine.MaxRequestBytes,
 		yieldAfter: deleteYieldAfter, yieldCheck: deleteYieldCheck, deleteWindow: deleteWindow,
 		snapshots: &engine.SnapshotCache{
@@ -1398,7 +1404,20 @@ func newHarness(t *testing.T) *harness {
 		},
 		enrichment: &enrichment.Load{DB: store, Files: &enrichment.Files{Store: b}, Cfg: cfg.Foundry.Enrichment, Pro: proPlans(true), Now: time.Now},
 	}
-	return &harness{task: task, store: store, bucket: b, agent: agent, gateway: g, workDir: cfg.Foundry.Graph.Agent.WorkDir, ai: resolver}
+	return &harness{task: task, store: store, bucket: b, agent: agent, gateway: g, workDir: cfg.Foundry.Graph.Agent.WorkDir, ai: resolver, ledger: ledger}
+}
+
+// onInstallKey has the attempts run on the key of a company's own install,
+// which no allowance limits: an Extract is granted all its caps leave.
+func (h *harness) onInstallKey(t *testing.T) {
+	t.Helper()
+	cfg := *h.task.runner.cfg
+	cfg.Host.Local = true
+	resolver, err := ai.NewResolver(&cfg, h.store, proPlans(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ai, h.task.runner.ai = resolver, resolver
 }
 
 // firstPin is the harness's synced table as a load pins it: its snapshot,
@@ -1480,7 +1499,7 @@ func TestLoad(t *testing.T) {
 		}
 
 		extract := decodeExtract(t, extracts[0])
-		if len(extract.Documents) != 4 || extract.Limits.MaxUSD != 20 || extract.Limits.DocumentsInFlight != 4 ||
+		if len(extract.Documents) != 4 || extract.Limits.MaxUSD != 2 || extract.Limits.DocumentsInFlight != 4 ||
 			extract.Limits.MaxTextBytes != 1<<20 || extract.Database != "tenant-1" || extract.Load != "job-1" ||
 			extract.MappingsTOML != "ontology = \"draft\"\n" {
 			t.Fatalf("extract request = %s: the version's mappings scope the documents", extracts[0])
@@ -2324,6 +2343,7 @@ func TestLoadOutcomes(t *testing.T) {
 		} {
 			t.Run(name, func(t *testing.T) {
 				h := newHarness(t)
+				h.onInstallKey(t)
 				if tc.held > 0 {
 					release, _ := h.task.runner.grants.take("ws-1", tc.held, 100_000_000-tc.spent)
 					defer release()
@@ -2357,6 +2377,7 @@ func TestLoadOutcomes(t *testing.T) {
 		} {
 			t.Run(name, func(t *testing.T) {
 				h := newHarness(t)
+				h.onInstallKey(t)
 				h.task.cfg.MonthlyUSD = -1
 				h.task.runner.cfg.Foundry.Graph.MonthlyUSD = -1
 				release, _ := h.task.runner.grants.take("ws-1", 1_000_000_000, model.NoCap.Left(0))
@@ -2380,6 +2401,7 @@ func TestLoadOutcomes(t *testing.T) {
 	// is left, never ending budget_exhausted for money the month still has.
 	t.Run("waits for the month another load holds", func(t *testing.T) {
 		h := newHarness(t)
+		h.onInstallKey(t)
 		h.store.spent = 95_500_000
 		release, _ := h.task.runner.grants.take("ws-1", 4_000_000, 4_500_000)
 		job := loadJob()
@@ -3078,12 +3100,17 @@ func extractCosting(perDoc int64) func(string, agentv1.Agent_ExtractServer) erro
 					events = append(events, documentEvent(d.DocID, `{"kind":"ingested"}`, noUsage))
 					continue
 				}
-				events = append(events, documentEvent(d.DocID, `{"kind":"ingested"}`, paid))
 				spent += perDoc
+				events = append(events, spentEvent(spent), documentEvent(d.DocID, `{"kind":"ingested"}`, paid))
 			}
 		}
 		return extractEvents(stream, append(events, `{"event":"extract_finished"}`), `{"status":"done","totals":`+totals+`}`)
 	}
+}
+
+// spentEvent is the engine's word that an Extract has spent usdMicros so far.
+func spentEvent(usdMicros int64) string {
+	return fmt.Sprintf(`{"event":"spent","usage":{"usd_micros":%d,"input_tokens":900,"output_tokens":80}}`, usdMicros)
 }
 
 // heldDocuments reads helix_foundry_graph_documents_held_total{reason="set_allowance"}.
@@ -3128,6 +3155,7 @@ func TestSetAllowance(t *testing.T) {
 		} {
 			t.Run(name, func(t *testing.T) {
 				h := newHarness(t)
+				h.onInstallKey(t)
 				h.store.pending = nil
 				h.addSource("set-a", "Support", 1_000_000, 2)
 				h.addSource("set-b", "Sales", 4_500_000, 2)
@@ -3174,6 +3202,7 @@ func TestSetAllowance(t *testing.T) {
 	// source's other pieces.
 	t.Run("sends the rest and a refresh's replays first, then each API source", func(t *testing.T) {
 		h := newHarness(t)
+		h.onInstallKey(t)
 		job := refresh(h, new("load-0"))
 		h.addSource("set-a", "Support", 0, 5)
 		h.store.spends["set-notes"] = &model.FoundryDocumentSetSpend{SetID: "set-notes", ConnectorKind: "granola", ConnectorName: "Granola"}
@@ -3374,6 +3403,7 @@ func TestSetAllowance(t *testing.T) {
 	// else, under the job's and the month's budget.
 	t.Run("applies no allowance to a person's job", func(t *testing.T) {
 		h := newHarness(t)
+		h.onInstallKey(t)
 		h.addSource("set-a", "Support", 5_000_000, 3)
 		h.agent.extract = extractCosting(1500)
 		job := loadJob()
@@ -3439,6 +3469,7 @@ func TestSetAllowance(t *testing.T) {
 		} {
 			t.Run(name, func(t *testing.T) {
 				h := newHarness(t)
+				h.onInstallKey(t)
 				h.store.pending = nil
 				h.addSource("set-a", "Support", 4_700_000, 5)
 				h.addSource("set-b", "Sales", 0, 5)
@@ -5220,6 +5251,11 @@ func TestGraphJobMetrics(t *testing.T) {
 			}
 		})
 	}
+}
+
+// FoundryLoadWithdraws says so of the load withdraws names.
+func (s *memStore) FoundryLoadWithdraws(_ context.Context, _, loadID string) (bool, error) {
+	return s.withdraws == loadID, nil
 }
 
 // ListFoundryLoadUnread counts the recorded extractions as the store does:

@@ -35,6 +35,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 const Name = "foundry-document-worker"
@@ -127,10 +128,10 @@ func New(d Deps) (*Task, error) {
 		if err != nil {
 			return nil, fmt.Errorf("foundry-document-worker: %w", err)
 		}
-		t.deep = &read.DeepPDFs{Store: store, PDFium: pdfium,
+		t.deep = &read.DeepPDFs{Store: store, PDFium: pdfium, Meter: allowance.NewMeter(d.Cfg.Billing, d.DB, resolver.Plans),
 			Limits: read.DeepLimits{MaxPages: cfg.Worker.MaxPages, MaxTextBytes: cfg.MaxBytes, Concurrency: cfg.DeepRead.Concurrency,
 				MaxPageOutput: cfg.DeepRead.MaxPageOutputTokens},
-			Pages: func(ctx context.Context, workspaceID string) (read.PageReader, error) {
+			Pages: func(ctx context.Context, workspaceID string) (read.PageModel, error) {
 				return DeepPages(ctx, resolver, catalog, workspaceID, cfg.DeepRead.MaxPageOutputTokens)
 			},
 		}
@@ -142,28 +143,33 @@ func New(d Deps) (*Task, error) {
 // setting, not a passing failure: a deep read fails for good saying why.
 var settingRefusals = []error{ai.ErrNotConfigured, ai.ErrKeyUnreadable, ai.ErrSettingsUnreadable, ai.ErrNotServed, ai.ErrProRequired}
 
-// DeepPages is the workspace's page reader: its extraction model
+// DeepPages is the workspace's page model: its extraction model
 // (ai.RoleExtract) on its provider, at no effort (llm.NewFor), when that
 // provider's wire takes images (llm.TakesImages); read.ErrNoDeepModel says
 // why not.
-func DeepPages(ctx context.Context, resolver *ai.Resolver, catalog *ai.Catalog, workspaceID string, maxOutput int) (read.PageReader, error) {
+func DeepPages(ctx context.Context, resolver *ai.Resolver, catalog *ai.Catalog, workspaceID string, maxOutput int) (read.PageModel, error) {
 	resolved, err := resolver.Resolve(ctx, workspaceID)
 	for _, refusal := range settingRefusals {
 		if errors.Is(err, refusal) {
-			return nil, fmt.Errorf("%w: %v", read.ErrNoDeepModel, err)
+			return read.PageModel{}, fmt.Errorf("%w: %v", read.ErrNoDeepModel, err)
 		}
 	}
 	if err != nil {
-		return nil, err
+		return read.PageModel{}, err
 	}
 	if !llm.TakesImages(resolved.Settings.Provider.Kind()) {
-		return nil, fmt.Errorf("%w: the workspace's provider (%s) doesn't read pictures", read.ErrNoDeepModel, resolved.Settings.Provider.Kind())
+		return read.PageModel{}, fmt.Errorf("%w: the workspace's provider (%s) doesn't read pictures", read.ErrNoDeepModel, resolved.Settings.Provider.Kind())
 	}
 	binding, err := llm.NewFor(resolved, catalog, ai.RoleExtract)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", read.ErrNoDeepModel, err)
+		return read.PageModel{}, fmt.Errorf("%w: %v", read.ErrNoDeepModel, err)
 	}
-	return read.ModelPages{Model: binding.Model, Pricer: binding.Pricer, MaxOutput: binding.Room(maxOutput)}, nil
+	room := binding.Room(maxOutput)
+	return read.PageModel{
+		PageReader:      read.ModelPages{Model: binding.Model, Pricer: binding.Pricer, MaxOutput: room},
+		Payer:           resolved.Source.Payer(),
+		WorstPageMicros: binding.Pricer.Micros(llm.Usage{In: read.PageInputTokens, Out: int64(room)}),
+	}, nil
 }
 
 func (t *Task) Name() string { return Name }

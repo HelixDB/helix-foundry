@@ -903,8 +903,8 @@ func (s *Service) displayName(ctx context.Context, userID string) string {
 // on the workspace's extraction model, recorded in the research ledger as
 // plan_advice under its own caps (foundry.ontology.plan_advice), which
 // never count against research and goals. After the caller and the goal
-// are checked, any failure (no model, a cap, the budget, the model's
-// answer) suggests one draft with no reason: advice never stands in the
+// are checked, any failure (no model, a cap, the budget, the workspace's AI
+// used up, the model's answer) suggests one draft with no reason: advice never stands in the
 // way of a draft.
 func (s *Service) AdviseOntologyPlan(ctx context.Context, req *foundryv1.AdviseOntologyPlanRequest) (*foundryv1.AdviseOntologyPlanResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, researchDeadline)
@@ -940,11 +940,12 @@ func (s *Service) AdviseOntologyPlan(ctx context.Context, req *foundryv1.AdviseO
 	}
 	call := calls.Advice(m.binding, goal, inventory)
 	row := &foundrymodel.FoundryCompanyResearch{ID: id.New(), WorkspaceID: ws, UserID: userID, Kind: foundrymodel.FoundryCompanyResearchPlanAdvice}
-	if err := s.startResearch(ctx, row, call.Worst(), s.deps.Cfg.Foundry.Ontology.PlanAdvice); err != nil {
+	spend, err := s.startResearch(ctx, row, m, call.Worst(), s.deps.Cfg.Foundry.Ontology.PlanAdvice)
+	if err != nil {
 		return oneDraft, nil
 	}
 	advice, cost, failure := call.Run(ctx)
-	_ = s.finishResearch(ctx, row, nil, cost, failure)
+	_ = s.finishResearch(ctx, row, spend, nil, cost, failure)
 	if failure != "" {
 		logger.Info("plan advice failed", "failure", failure)
 		return oneDraft, nil

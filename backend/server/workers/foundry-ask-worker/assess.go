@@ -20,6 +20,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // assess.go runs workflow runs' assessments beside the questions, one at a
@@ -29,12 +30,17 @@ import (
 // source and an upload's document named) and its answer, against the
 // ontology version the run read. An assessment of a run that made no call
 // to the ontology is skipped at $0, as is one once the workspace's month of
-// them is spent; a failure a retry may fix is tried again, up to
+// them is spent. Once its AI allowance is used up they wait, tried again every
+// hour, as the plan may change at any time. A failure a retry may fix is tried again, up to
 // max_attempts.
 
 // assessPerTick bounds the assessments one tick runs, so a backlog shares
 // the worker's time with the next tick's checks.
 const assessPerTick = 10
+
+// assessRecheck is how long an assessment waits for the workspace's AI, once
+// it is used up, before it asks again.
+const assessRecheck = time.Hour
 
 // assessAgent is the sidecar's calls an assessment makes.
 type assessAgent interface {
@@ -62,6 +68,9 @@ type assessor struct {
 	db    assessStore
 	agent assessAgent
 	ai    resolver
+	// meter records what an assessment spends, and refuses one past the
+	// workspace's AI allowance.
+	meter *allowance.Meter
 	cfg   config.WorkflowAssessConfig
 	// month is the start of the month a moment is in, as budgets count it.
 	month func(time.Time) time.Time
@@ -116,8 +125,8 @@ func (a *assessor) run(ctx context.Context, claimed *model.FoundryWorkflowAssess
 }
 
 // attempt runs one attempt: skipped when the run made no call to the
-// ontology or the month's budget can't cover it, else the agent's Assess of
-// the run.
+// ontology or the month's budget can't cover it, put off while the
+// workspace's AI is used up, else the agent's Assess of the run.
 func (a *assessor) attempt(ctx context.Context, claimed *model.FoundryWorkflowAssessment) model.FoundryWorkflowAssessmentOutcome {
 	if claimed.Attempts > a.cfg.MaxAttempts {
 		// Its earlier attempts' workers stopped before storing what came of
@@ -148,7 +157,7 @@ func (a *assessor) attempt(ctx context.Context, claimed *model.FoundryWorkflowAs
 	}
 	if info.GetContractVersion() != engine.ContractVersion {
 		// A sidecar from before this backend: waiting costs no attempt.
-		return a.waitForAgent(fmt.Sprintf("the ontology agent speaks contract %s, not %s; Helix will retry",
+		return a.wait(a.cfg.RetryBackoff, fmt.Sprintf("the ontology agent speaks contract %s, not %s; Helix will retry",
 			info.GetContractVersion(), engine.ContractVersion))
 	}
 	resolved, err := a.ai.ResolveServed(ctx, claimed.WorkspaceID, info.GetProviders())
@@ -165,11 +174,27 @@ func (a *assessor) attempt(ctx context.Context, claimed *model.FoundryWorkflowAs
 	if err != nil {
 		return model.FoundryWorkflowAssessmentOutcome{Status: model.FoundryWorkflowAssessmentFailed, Error: "the run couldn't be sent to the ontology agent"}
 	}
+	opened, err := a.meter.Open(ctx, allowance.Run{WorkspaceID: claimed.WorkspaceID, SubjectID: claimed.RunID, Work: model.AIWorkAssessment,
+		Payer: resolved.Source.Payer(), HoldMicros: a.cfg.MaxMicros()})
+	if err != nil {
+		return a.retry(claimed, 0, "the workspace's AI allowance couldn't be read; Helix will retry")
+	}
+	var spend *allowance.Spend
+	switch opened := opened.(type) {
+	case allowance.UsedUp:
+		return a.wait(assessRecheck, opened.Words(allowance.ReaderMember))
+	case allowance.Held:
+		return a.wait(a.cfg.RetryBackoff, allowance.HeldWords)
+	case allowance.Admitted:
+		spend = opened.Spend
+	}
+	var spentNow int64
+	defer func() { spend.Close(ctx, spentNow) }()
 	raw, err := a.agent.Assess(ctx, body, resolved.Key)
 	switch status.Code(err) {
 	case codes.OK:
 	case codes.Unimplemented:
-		return a.waitForAgent("the ontology agent doesn't assess runs yet; Helix will retry")
+		return a.wait(a.cfg.RetryBackoff, "the ontology agent doesn't assess runs yet; Helix will retry")
 	case codes.InvalidArgument, codes.FailedPrecondition:
 		log.From(ctx).Error("foundry assess: the agent refused the request", "run", claimed.RunID, "err", err)
 		return model.FoundryWorkflowAssessmentOutcome{Status: model.FoundryWorkflowAssessmentFailed,
@@ -183,7 +208,7 @@ func (a *assessor) attempt(ctx context.Context, claimed *model.FoundryWorkflowAs
 		return model.FoundryWorkflowAssessmentOutcome{Status: model.FoundryWorkflowAssessmentFailed,
 			Error: "the ontology agent's assessment couldn't be read"}
 	}
-	spentNow := int64(math.Round(result.Usage.USD * 1e6))
+	spentNow = int64(math.Round(result.Usage.USD * 1e6))
 	if result.Failure != "" {
 		c := ai.AssessFailure(resolved, result.Failure).Logged(ctx, fmt.Errorf("assess failed: %s", result.Failure))
 		if c.Permanent {
@@ -198,12 +223,12 @@ func (a *assessor) attempt(ctx context.Context, claimed *model.FoundryWorkflowAs
 		Assessment: result.Assessment, LeftOut: result.LeftOut, USDMicros: spentNow}
 }
 
-// waitForAgent queues the assessment again after retry_backoff without
-// counting the attempt: the ontology agent beside this worker can't assess
-// runs yet, which no attempt changes.
-func (a *assessor) waitForAgent(why string) model.FoundryWorkflowAssessmentOutcome {
+// wait queues the assessment again after backoff without counting the
+// attempt: it waits for something no attempt changes, an ontology agent
+// beside this worker that can't assess runs yet or the workspace's AI.
+func (a *assessor) wait(backoff time.Duration, why string) model.FoundryWorkflowAssessmentOutcome {
 	return model.FoundryWorkflowAssessmentOutcome{Status: model.FoundryWorkflowAssessmentQueued, Error: why,
-		RetryAt: a.now().Add(a.cfg.RetryBackoff), Uncounted: true}
+		RetryAt: a.now().Add(backoff), Uncounted: true}
 }
 
 // retry queues the assessment again after retry_backoff, or fails it once

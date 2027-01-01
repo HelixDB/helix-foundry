@@ -129,10 +129,12 @@ func (s *mysqlDB) CloseFoundryAISpend(ctx context.Context, id string, usdMicros 
 
 // closeFoundryAISpendOf ends what subjectID left open, its attempt's worker
 // having lost it, and returns what every attempt of it came to: what a
-// subject ended by anyone but its worker is charged. Read without a lock, as
+// subject ended by anyone but its worker is charged. A generation's title is
+// written beside its attempts and is none of them. Read without a lock, as
 // OpenFoundryAISpend finds the one before.
 func (s *mysqlDB) closeFoundryAISpendOf(ctx context.Context, subjectID string) (usdMicros int64, err error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, usd_micros, hold_micros > 0 FROM foundry_ai_spend WHERE subject_id=?`, subjectID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, usd_micros, hold_micros > 0 FROM foundry_ai_spend
+WHERE subject_id=? AND work<>?`, subjectID, string(model.AIWorkDraftTitle))
 	if err != nil {
 		return 0, err
 	}

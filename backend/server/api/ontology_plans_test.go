@@ -24,6 +24,7 @@ import (
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // The plan RPCs run on the test MySQL server (HELIX_TEST_ROOT_DSN), in the
@@ -78,6 +79,8 @@ type planHarness struct {
 	ws    string
 	o     *foundrymodel.FoundryOntology
 	model *researchModelFake
+	// ledger is the workspace's AI spend.
+	ledger *allowancetest.Ledger
 }
 
 func newPlanHarness(t *testing.T, answers ...researchAnswer) *planHarness {
@@ -103,7 +106,8 @@ func newPlanHarness(t *testing.T, answers ...researchAnswer) *planHarness {
 		answers = []researchAnswer{{tool: companyresearch.AdviceTool, input: `{"suggest": "plan", "reason": "Sales and billing are apart."}`}}
 	}
 	model := &researchModelFake{answers: answers}
-	s := &Service{deps: &runtimeDeps{Cfg: &cfg, DB: store, AI: hostedAI(t), People: planPeople,
+	ledger := &allowancetest.Ledger{}
+	s := &Service{deps: &runtimeDeps{Cfg: &cfg, DB: store, AI: hostedAI(t), Allowance: ledger.Meter(), People: planPeople,
 		Sites: &fakeSites{sites: map[string]companyresearch.Site{}},
 		ResearchModels: func(ai.Resolved, *ai.Catalog, ai.Role) (llm.Binding, error) {
 			return llm.Binding{Model: model, Pricer: llm.Pricer{Input: 1000, Output: 2000}}, nil
@@ -111,7 +115,7 @@ func newPlanHarness(t *testing.T, answers ...researchAnswer) *planHarness {
 	}}
 	o := &foundrymodel.FoundryOntology{ID: id.New(), WorkspaceID: ws, Name: "Sales", ProjectID: id.New(), TenantID: id.New(), ClientToken: id.New()}
 	require.NoError(t, base.CreateFoundryOntology(context.Background(), o))
-	return &planHarness{t: t, s: s, db: db, store: store, ws: ws, o: o, model: model}
+	return &planHarness{t: t, s: s, db: db, store: store, ws: ws, o: o, model: model, ledger: ledger}
 }
 
 // as is a person of the workspace calling from the site, who may write
@@ -948,6 +952,12 @@ func TestAdviseOntologyPlan(t *testing.T) {
 	require.Len(t, h.model.requests, 1)
 	assert.Contains(t, h.model.requests[0].Messages[0].Content[0].(llm.Text).Text, "Document set Order notes: 1 documents")
 
+	runs := h.ledger.Runs()
+	require.Len(t, runs, 1)
+	assert.Equal(t, foundrymodel.AIWorkPlanAdvice, runs[0].Work)
+	assert.EqualValues(t, 2000, runs[0].Spent())
+	assert.True(t, runs[0].Closed)
+
 	// The advice's hour is spent: one draft, no model called.
 	got, err = advise(h.as("user-ada"), "Orders and invoices.")
 	require.NoError(t, err)
@@ -966,4 +976,12 @@ func TestAdviseOntologyPlan(t *testing.T) {
 	got, err = h2.s.AdviseOntologyPlan(h2.as("user-ada"), &foundryv1.AdviseOntologyPlanRequest{WorkspaceId: h2.ws, Goal: "Orders."})
 	require.NoError(t, err)
 	assert.Equal(t, foundryv1.OntologyPlanSuggestion_ONTOLOGY_PLAN_SUGGESTION_ONE_DRAFT, got.GetSuggest())
+
+	// So is a workspace whose AI is used up, and no model is called.
+	called := len(h2.model.requests)
+	h2.ledger.Refuse(foundrystore.ErrAIUsedUp)
+	got, err = h2.s.AdviseOntologyPlan(h2.as("user-ada"), &foundryv1.AdviseOntologyPlanRequest{WorkspaceId: h2.ws, Goal: "Orders."})
+	require.NoError(t, err)
+	assert.Equal(t, foundryv1.OntologyPlanSuggestion_ONTOLOGY_PLAN_SUGGESTION_ONE_DRAFT, got.GetSuggest())
+	assert.Len(t, h2.model.requests, called)
 }

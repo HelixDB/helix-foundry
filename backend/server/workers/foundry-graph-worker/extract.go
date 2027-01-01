@@ -103,6 +103,9 @@ func (r *runner) extract(ctx context.Context, job *model.FoundryGraphJob, def en
 	if err := r.update(ctx, job, model.FoundryGraphJobDocuments, a); err != nil {
 		return err
 	}
+	if a.withdraws, err = r.db.FoundryLoadWithdraws(ctx, job.OntologyID, job.LoadID); err != nil {
+		return retry("could not read the load; Helix will retry", err)
+	}
 	pending, err := r.db.ListPendingFoundryDocuments(ctx, job.LoadID)
 	if err != nil {
 		return retry("could not list the documents; Helix will retry", err)

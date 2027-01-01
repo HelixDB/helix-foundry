@@ -235,7 +235,25 @@ An install sells nothing and refuses `allowance_from`: its work is recorded and 
 - **`Record` and `Close`** go by the ledger's row, so a worker that lost its lease can still say what it spent, and a cancelled run's `Close` is still written.
 - **`Status`** is the same sum without the lock: what a usage page shows, and what refuses a person before anything is queued.
 
-Who opens one, so far: the ask worker for a question's attempt (`question`, or `agent_question` for an agent's; the agent's `spent` events are its running total), Founder's runner for a turn (`founder`, or `agent_step`), and Founder's chat titles and suggestions. A question or a turn ended by anyone but its worker (a cancel, a deletion, a lease that ran out) is charged what the ledger says its attempts spent, never its cap (`closeFoundryAISpendOf`).
+Everything that calls a model for a workspace opens one:
+
+| Work (`model.AIWork`) | Opened by | Holds | With the AI used up |
+| --- | --- | --- | --- |
+| `question`, `agent_question` | the ask worker, an attempt | the attempt's cap | fails, saying so |
+| `founder`, `agent_step` | Founder's runner, a turn | the turn's cap | fails, saying so |
+| `chat_title`, `suggestions` | the agent worker | the call's worst case | the chat keeps its first line; the fallbacks show |
+| `load` | the graph worker, an Extract | $2 at a time, `Partial`; no more than its job's cap has left | documents whose saved model work replays still go; then it stops with what it has, partial |
+| `draft` | the ontology worker, a turn: a draft, a plan's proposal or one of its steps | $2; past it, what it spent | fails, saying so |
+| `draft_title` | the foundry-read service, a title | the call's worst case | the goal's own words |
+| `plan_advice` | the API | the call's worst case | one draft is suggested |
+| `research` | the API, a research or a goal | the call's worst case | refused: `FOUNDRY_AI_ALLOWANCE_USED` |
+| `document_read` | the document worker, a scanned PDF's read | its pages at the worst page's cost | the read fails, saying so |
+| `assessment` | the ask worker, a run's assessment | its cap | waits, asked again every hour |
+| `review_advice` | the graph worker's advisor, a call | the call's worst case | waits, asked again every hour |
+
+Work that is `Held` goes back to its queue, or its caller is told to try again in a few minutes. A load on a key that isn't Helix's asks for all its job has left at once, and the load that takes withdrawn People enrichment out of a graph is `Always`. Not recorded, as no workspace's work costs anything by them: a model key's test, a ready-made sample draft, a turn on a person's own Claude Code or Codex, and the engine calls that read a graph or check a definition without a model.
+
+A question, a turn or a generation ended by anyone but its worker (a cancel, a deletion, a lease that ran out) is charged what the ledger says its attempts spent, never its cap and never nothing (`closeFoundryAISpendOf`).
 
 A plan is kept for a minute, which may only admit: a refusal reads it again first, so an upgrade counts at once in every process. A workspace whose plan can't be read goes on, recorded. Work that must not stop for money (`Run.Always`) is recorded and never refused. `UsedUp.Words` writes every refusal a person reads, by what the reader can do about it, and never says how much a plan includes.
 

@@ -309,6 +309,11 @@ func (g *Generator) Propose(ctx context.Context, gen *model.OntologyGeneration, 
 	if len(body) > MaxRequestBytes {
 		return result, &drafting.Failure{Message: fmt.Sprintf("this plan's request to the ontology agent is larger than %d MiB: choose fewer tables", MaxMessageBytes>>20), Permanent: true}
 	}
+	spend, err := g.Pay(ctx, gen, draft.Payer)
+	if err != nil {
+		return result, err
+	}
+	defer func() { spend.Close(ctx, result.SpentUSDMicros) }()
 	started := g.Now()
 	progress.Phase, progress.UpdatedAt = model.GenerationWriting, started
 	report(ctx, progress)

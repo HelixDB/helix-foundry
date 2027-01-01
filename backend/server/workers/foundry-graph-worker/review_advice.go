@@ -22,6 +22,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // The review advisor: beside the indexer, every PollInterval while
@@ -117,6 +118,9 @@ type advisor struct {
 	dbs     ports.Databases
 	gateway graphproxy.Querier
 	ai      resolver
+	// meter records what each batch spends, and refuses one past the
+	// workspace's AI allowance.
+	meter *allowance.Meter
 	// plans gates a hosted workspace; local installs sell none and need none.
 	plans    soldPlans
 	local    bool
@@ -152,10 +156,11 @@ func (a *advisor) tick(ctx context.Context) {
 }
 
 // adviceModel is the model a claim asks: bound, its name as stored with
-// its answers, and its calls' timeout.
+// its answers, whose key pays for it, and its calls' timeout.
 type adviceModel struct {
 	llm.Binding
 	name    string
+	payer   model.AIPayer
 	timeout time.Duration
 }
 
@@ -232,7 +237,7 @@ func (a *advisor) gate(ctx context.Context, c model.FoundryReviewAdviceClaim) (g
 		}
 	}
 	resolved, err := a.ai.Resolve(ctx, c.WorkspaceID)
-	b := adviceModel{timeout: adviceTimeout}
+	b := adviceModel{payer: resolved.Source.Payer(), timeout: adviceTimeout}
 	if err == nil {
 		err = advisable(resolved, a.local)
 	}
@@ -443,6 +448,25 @@ func (a *advisor) ask(ctx context.Context, c model.FoundryReviewAdviceClaim, b a
 	if !a.renew(ctx, c, timeout+adviceLeaseMargin) {
 		return false
 	}
+	opened, err := a.meter.Open(ctx, allowance.Run{
+		WorkspaceID: c.WorkspaceID, SubjectID: c.LoadID, Work: model.AIWorkReviewAdvice, Payer: b.payer, HoldMicros: worst,
+	})
+	if err != nil {
+		logger.Warn("review advice: read the workspace's allowance failed; backing off", "err", err)
+		a.backOff(ctx, c, model.FoundryReviewAdviceReadFailed)
+		return false
+	}
+	var spend *allowance.Spend
+	switch opened := opened.(type) {
+	case allowance.UsedUp:
+		a.finish(ctx, c, model.FoundryReviewAdviceBudget, adviceRecheck)
+		return false
+	case allowance.Held:
+		a.backOff(ctx, c, model.FoundryReviewAdviceReadFailed)
+		return false
+	case allowance.Admitted:
+		spend = opened.Spend
+	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	advice, cost, failure := llm.CallTool(callCtx, b.Binding, llm.Request{
 		System: system, MaxOutput: room,
@@ -452,6 +476,7 @@ func (a *advisor) ask(ctx context.Context, c model.FoundryReviewAdviceClaim, b a
 		return reviewadvice.Parse(raw, cards)
 	})
 	cancel()
+	spend.Close(ctx, cost)
 	a.charge(ctx, c, cost)
 	switch {
 	case failure == "" || failure == llm.FailureUnusable:

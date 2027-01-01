@@ -134,6 +134,11 @@ func (r *runner) fill(ctx context.Context, job *model.FoundryGraphJob, def engin
 		exhausted, err := r.send(ctx, job, def, binding, target, ontologyVersion, job.ID+":fill:"+strconv.Itoa(n), "fill:"+strconv.Itoa(n),
 			documents, nil, maxUSD, providers, a)
 		a.letGo()
+		var f *failure
+		if errors.As(err, &f) && f.Budget {
+			// The workspace's AI is used up: as with the month's cap.
+			return r.fillSpent(ctx, job, fill.ID, fillDay)
+		}
 		if err != nil {
 			return err
 		}

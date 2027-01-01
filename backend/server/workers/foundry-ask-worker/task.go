@@ -149,16 +149,17 @@ func New(d Deps) (*Task, error) {
 			return llm.CheckTools(ctx, r, resolver.Deployment.Catalog)
 		}
 	}
+	meter := allowance.NewMeter(d.Cfg.Billing, d.DB, resolver.Plans)
 	return &Task{
 		deps: d, cfg: cfg, queue: d.DB, boosts: d.Boosts, workerID: workerID, now: time.Now, free: resolver.AskFree, slots: make(chan struct{}, cfg.Concurrency),
 		closeFn: func() error { return errors.Join(proxy.Close(), agent.Close()) },
-		runner:  &runner{db: d.DB, dbs: d.Databases, people: d.People, boosts: d.Boosts, agent: agent, ai: resolver, meter: allowance.NewMeter(d.Cfg.Billing, d.DB, resolver.Plans), proxy: proxy, cfg: d.Cfg, workerID: workerID, flushEvery: flushEvery},
+		runner:  &runner{db: d.DB, dbs: d.Databases, people: d.People, boosts: d.Boosts, agent: agent, ai: resolver, meter: meter, proxy: proxy, cfg: d.Cfg, workerID: workerID, flushEvery: flushEvery},
 		prober: &prober{
 			queue: d.DB, agent: agent, keys: resolver.Keyring, deployment: resolver.Deployment, cfg: probe, owner: workerID, checkTools: checkTools,
 		},
 		probeEvery: probe.PollInterval,
 		assessor: &assessor{
-			db: d.DB, agent: agent, ai: resolver, cfg: d.Cfg.Foundry.Workflows.Assess, owner: workerID, now: time.Now,
+			db: d.DB, agent: agent, ai: resolver, meter: meter, cfg: d.Cfg.Foundry.Workflows.Assess, owner: workerID, now: time.Now,
 			month: func(now time.Time) time.Time { return d.Cfg.Foundry.Graph.MonthBudget(now).Since },
 		},
 	}, nil
