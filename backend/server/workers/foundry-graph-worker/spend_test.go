@@ -44,7 +44,7 @@ func TestLoadRecordsWhatItSpends(t *testing.T) {
 	require.Len(t, runs, 1)
 	r := runs[0]
 	assert.Equal(t, model.AISpend{ID: r.ID, WorkspaceID: "ws-1", SubjectID: "job-1", Work: model.AIWorkLoad, Payer: model.AIPayerHelix,
-		AskMicros: extractGrantMicros, Partial: true}, r.AISpend)
+		AskMicros: 20_000_000, Partial: true}, r.AISpend)
 	assert.Equal(t, []int64{1500, 3000, 4500, 6000, 6000}, r.Reports, "each document's as it is paid for, then the end")
 	assert.True(t, r.Closed)
 }
@@ -65,18 +65,66 @@ func TestInstallLoadIsGrantedItsWholeCap(t *testing.T) {
 	require.Len(t, h.extractRequests(t), 1)
 }
 
-// A load goes on grant by grant until its documents have all ended, or its
-// own cap is spent.
-func TestLoadGoesOnGrantByGrant(t *testing.T) {
-	load := func(t *testing.T, perDoc int64) (*harness, model.FoundryGraphJobOutcome) {
+// asked is what each Extract the agent was sent could spend, in dollars.
+func asked(t *testing.T, h *harness) (usd []float64) {
+	for _, r := range h.extractRequests(t) {
+		usd = append(usd, r.Limits.MaxUSD)
+	}
+	return usd
+}
+
+// A load is one Extract that may spend all its job may, whatever its
+// documents cost: one cut short pays again for what it had read of them.
+func TestLoadIsOneExtract(t *testing.T) {
+	for name, from := range map[string]time.Time{
+		"no allowance":                  {},
+		"the day before it decides":     time.Now().Add(24 * time.Hour),
+		"an allowance with enough left": time.Now().Add(-24 * time.Hour),
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.ledger.Leave(200_000_000, 0)
+			billing := allowancetest.Billing()
+			billing.AllowanceFrom = from
+			h.task.runner.meter = h.ledger.MeterOf(billing)
+			h.task.runner.cfg.Foundry.Graph.DocumentsInFlight = 1
+			h.agent.extract = extractCosting(3_500_000)
+			assert.Equal(t, model.FoundryGraphJobSucceeded, h.run(t, loadJob()).Status)
+			assert.Equal(t, []float64{20}, asked(t, h))
+			assert.Equal(t, []int64{14_000_000}, spentBy(h.ledger.Runs()))
+		})
+	}
+
+	// Its own cap ends it, for a person to go on with.
+	h := newHarness(t)
+	h.task.runner.cfg.Foundry.Graph.DocumentsInFlight = 1
+	h.agent.extract = extractCosting(7_000_000)
+	outcome := h.run(t, loadJob())
+	assert.Equal(t, model.FoundryGraphJobBudgetExhausted, outcome.Status)
+	assert.Equal(t, reachedBudget, outcome.Error)
+	assert.False(t, outcome.AwaitsAllowance)
+	assert.Equal(t, []int64{21_000_000}, spentBy(h.ledger.Runs()))
+	assert.Len(t, h.store.extractions, 3)
+}
+
+// A load with less of the workspace's AI free than it may spend is granted
+// what is free, and goes on while there is more: work that ran beside it
+// spent less than it held.
+func TestLoadWithLessOfTheAllowanceFree(t *testing.T) {
+	load := func(t *testing.T, leftMicros, heldMicros, perDoc int64) (*harness, model.FoundryGraphJobOutcome) {
 		h := newHarness(t)
+		h.ledger.Leave(leftMicros, heldMicros)
 		h.task.runner.cfg.Foundry.Graph.DocumentsInFlight = 1
-		h.agent.extract = extractCosting(perDoc)
+		extract := extractCosting(perDoc)
+		h.agent.extract = func(raw string, stream agentv1.Agent_ExtractServer) error {
+			h.ledger.Release()
+			return extract(raw, stream)
+		}
 		return h, h.run(t, loadJob())
 	}
 
-	t.Run("until every document has ended", func(t *testing.T) {
-		h, outcome := load(t, 1_500_000)
+	t.Run("it goes on with what running work gave back", func(t *testing.T) {
+		h, outcome := load(t, 10_000_000, 5_000_000, 2_000_000)
 		assert.Equal(t, model.FoundryGraphJobSucceeded, outcome.Status)
 		// Each document is counted once, however many Extracts sent it.
 		assert.Equal(t, 4, outcome.Progress.DocumentsDone)
@@ -84,71 +132,44 @@ func TestLoadGoesOnGrantByGrant(t *testing.T) {
 		requests := h.extractRequests(t)
 		require.Len(t, requests, 2)
 		assert.Equal(t, []string{"doc-a", "doc-b", "doc-c", "doc-d"}, docIDs(requests[0]))
-		assert.Equal(t, []string{"doc-c", "doc-d"}, docIDs(requests[1]))
+		assert.Equal(t, []string{"doc-d"}, docIDs(requests[1]))
 		assert.Equal(t, []string{"job-1", "job-1:more2"}, []string{requests[0].RequestID, requests[1].RequestID})
-		for _, r := range requests {
-			assert.Equal(t, 2.0, r.Limits.MaxUSD)
-		}
-		assert.Equal(t, []int64{3_000_000, 3_000_000}, spentBy(h.ledger.Runs()))
+		assert.Equal(t, []float64{5, 4}, asked(t, h))
+		assert.Equal(t, []int64{6_000_000, 2_000_000}, spentBy(h.ledger.Runs()))
 	})
 
-	t.Run("until its own cap is spent", func(t *testing.T) {
-		h, outcome := load(t, 7_000_000)
+	t.Run("it waits for more once that is spent", func(t *testing.T) {
+		h, outcome := load(t, 3_000_000, 0, 2_000_000)
 		assert.Equal(t, model.FoundryGraphJobBudgetExhausted, outcome.Status)
-		assert.Equal(t, reachedBudget, outcome.Error)
-		assert.Equal(t, []int64{7_000_000, 7_000_000, 7_000_000}, spentBy(h.ledger.Runs()))
-		assert.Len(t, h.store.extractions, 3)
+		assert.True(t, outcome.AwaitsAllowance)
+		assert.Contains(t, outcome.Error, "This workspace has used its AI for this period")
+		assert.Equal(t, []float64{3, 0}, asked(t, h), "what replays still goes")
+		assert.Len(t, h.store.extractions, 2)
 	})
-}
 
-// A document that needs more than a grant gets a larger one, up to the job's
-// cap: each Extract that ends none asks for twice as much.
-func TestLoadGrantsMoreToADocumentThatNeedsIt(t *testing.T) {
-	needs := func(usd float64) func(string, agentv1.Agent_ExtractServer) error {
-		return func(raw string, stream agentv1.Agent_ExtractServer) error {
-			r := decodeExtract(t, raw)
-			if r.Limits.MaxUSD < usd {
-				return extractEvents(stream, []string{spentEvent(int64(r.Limits.MaxUSD * 1e6))}, `{"status":"budget_exhausted","totals":`+totals+`}`)
-			}
-			events := []string{spentEvent(int64(usd * 1e6))}
-			for _, d := range r.Documents {
-				events = append(events, documentEvent(d.DocID, `{"kind":"ingested"}`, usage))
-			}
-			return extractEvents(stream, events, `{"status":"done","totals":`+totals+`}`)
+	t.Run("it waits while running work holds most of it", func(t *testing.T) {
+		h, outcome := load(t, 10_000_000, 6_000_000, 1_500)
+		require.NotNil(t, outcome.RetryAt)
+		assert.True(t, outcome.Uncounted)
+		assert.Equal(t, allowance.HeldWords, outcome.Error)
+		assert.Empty(t, h.extractRequests(t))
+	})
+
+	// What is left isn't asked for twice when it ended no document.
+	t.Run("it waits for more when that is too little for a document", func(t *testing.T) {
+		h := newHarness(t)
+		h.ledger.Leave(500_000, 0)
+		h.agent.extract = func(raw string, stream agentv1.Agent_ExtractServer) error {
+			return extractEvents(stream, []string{spentEvent(400_000)}, `{"status":"budget_exhausted","totals":`+totals+`}`)
 		}
-	}
-	asked := func(h *harness) (usd []float64) {
-		for _, r := range h.extractRequests(t) {
-			usd = append(usd, r.Limits.MaxUSD)
-		}
-		return usd
-	}
-
-	h := newHarness(t)
-	h.agent.extract = needs(7)
-	assert.Equal(t, model.FoundryGraphJobSucceeded, h.run(t, loadJob()).Status)
-	assert.Equal(t, []float64{2, 4, 8}, asked(h))
-
-	// One that needs more than the cap ends the load there.
-	h = newHarness(t)
-	h.agent.extract = needs(15)
-	outcome := h.run(t, loadJob())
-	assert.Equal(t, model.FoundryGraphJobBudgetExhausted, outcome.Status)
-	assert.False(t, outcome.AwaitsAllowance, "its own cap waits for a person")
-	assert.Equal(t, []float64{2, 4, 8, 6}, asked(h))
-	assert.Zero(t, outcome.Progress.DocumentsDone)
-	assert.Equal(t, 4, outcome.Progress.DocumentsTotal)
-
-	// A grant cut to what is left of the allowance isn't asked for again
-	// when it ended nothing.
-	h = newHarness(t)
-	h.ledger.Leave(500_000)
-	h.agent.extract = needs(7)
-	outcome = h.run(t, loadJob())
-	assert.Equal(t, model.FoundryGraphJobBudgetExhausted, outcome.Status)
-	assert.True(t, outcome.AwaitsAllowance, "it goes on once there is more")
-	assert.Contains(t, outcome.Error, "too little for the next document")
-	assert.Equal(t, []float64{0.5}, asked(h))
+		outcome := h.run(t, loadJob())
+		assert.Equal(t, model.FoundryGraphJobBudgetExhausted, outcome.Status)
+		assert.True(t, outcome.AwaitsAllowance)
+		assert.Contains(t, outcome.Error, "too little for the next document")
+		assert.Equal(t, []float64{0.5}, asked(t, h))
+		assert.Zero(t, outcome.Progress.DocumentsDone)
+		assert.Equal(t, 4, outcome.Progress.DocumentsTotal)
+	})
 }
 
 // A load cut short in a document has recorded what that document cost.
@@ -296,7 +317,12 @@ func TestFillRecordsWhatItSpends(t *testing.T) {
 // that reads it.
 func TestGrantsRemoveOnlyWhatTheyStillSend(t *testing.T) {
 	h := newHarness(t)
-	h.agent.extract = extractCosting(1_500_000)
+	h.ledger.Leave(4_000_000, 1_500_000)
+	extract := extractCosting(1_500_000)
+	h.agent.extract = func(raw string, stream agentv1.Agent_ExtractServer) error {
+		h.ledger.Release()
+		return extract(raw, stream)
+	}
 	h.task.runner.cfg.Foundry.Graph.DocumentsInFlight = 1
 	job := loadJob()
 	var docs []engine.ExtractDocument
@@ -324,7 +350,7 @@ func TestMonthlyCapsEndWhenTheAllowanceDecides(t *testing.T) {
 		capNext model.Cap
 	}{
 		"the day before": {24 * time.Hour, model.FoundryGraphJobBudgetExhausted, 0, 100_000_000},
-		"the day after":  {-24 * time.Hour, model.FoundryGraphJobSucceeded, 2, model.NoCap},
+		"the day after":  {-24 * time.Hour, model.FoundryGraphJobSucceeded, 20, model.NoCap},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)

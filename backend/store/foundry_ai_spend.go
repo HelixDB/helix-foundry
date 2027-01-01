@@ -30,15 +30,15 @@ var (
 const aiSpendHold = 10 * time.Minute
 
 // OpenFoundryAISpend records an attempt about to call a model and returns what
-// it may spend before it reports: what it asked or, for a Partial one, no more
-// than limit has left. An attempt its subject left open at the same work is
+// it may spend: what it asked, or what the limit grants a Partial one
+// (model.AILimit.Grant). An attempt its subject left open at the same work is
 // closed at what it last reported, as its process died.
 //
-// With a limit it holds the workspace's lock, admits while anything of the
-// limit is left, and otherwise records nothing: ErrAIUsedUp once that much is
-// spent, else ErrAIHeld; ErrNotFound when the workspace is gone. A nil limit
-// admits all. ErrConflict is another attempt at the same work of its subject,
-// opened at the same moment.
+// With a limit it holds the workspace's lock, and records nothing of an
+// attempt it refuses: ErrAIUsedUp once the limit is spent, ErrAIHeld while
+// running work holds what is left; ErrNotFound when the workspace is gone. A
+// nil limit admits all. ErrConflict is another attempt at the same work of its
+// subject, opened at the same moment.
 func (s *mysqlDB) OpenFoundryAISpend(ctx context.Context, a model.AISpend, limit *model.AILimit) (grantMicros int64, err error) {
 	helix := a.Payer == model.AIPayerHelix
 	switch {
@@ -52,6 +52,7 @@ func (s *mysqlDB) OpenFoundryAISpend(ctx context.Context, a model.AISpend, limit
 	var refused error
 	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		grantMicros, refused = a.AskMicros, nil
+		hold := a.AskMicros
 		if limit != nil {
 			if err := tx.workspaces.Lock(ctx, tx.db, a.WorkspaceID); err != nil {
 				return err
@@ -81,18 +82,16 @@ func (s *mysqlDB) OpenFoundryAISpend(ctx context.Context, a model.AISpend, limit
 				all.CountedMicros += w.CountedMicros
 			}
 			// A refusal commits all the same: the attempt closed above is over.
-			switch {
-			case all.Micros >= limit.Micros:
-				refused = ErrAIUsedUp
-				return nil
-			case all.CountedMicros >= limit.Micros:
+			var wait bool
+			switch grantMicros, hold, wait = limit.Grant(a, all); {
+			case wait:
 				refused = ErrAIHeld
 				return nil
-			case a.Partial:
-				grantMicros = min(grantMicros, limit.Micros-all.CountedMicros)
+			case grantMicros == 0:
+				refused = ErrAIUsedUp
+				return nil
 			}
 		}
-		hold := grantMicros
 		if !helix {
 			hold = 0
 		}

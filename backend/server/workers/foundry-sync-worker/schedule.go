@@ -10,12 +10,6 @@ import (
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
-// goOnMicros is the AI a workspace needs left before a load its allowance
-// stopped goes on: an Extract's first grant (the graph worker's
-// extractGrantMicros). On less, a load would stop at its first document and
-// be queued again at every poll. An allowance under twice that needs half.
-const goOnMicros = 2_000_000
-
 // schedule queues a sync for every connector whose time has come.
 func (t *Task) schedule(ctx context.Context) {
 	for ctx.Err() == nil {
@@ -115,7 +109,10 @@ func (t *Task) reread(ctx context.Context) {
 // goOn goes on with each load the workspace's AI allowance stopped once there
 // is AI to spend again: the allowance started over, the plan now includes
 // more, or new work runs on a key of the workspace's own. Nobody presses
-// anything for it. An ontology with a live job waits for its end.
+// anything for it. At least model.AIPartLeast must be left, or half of an
+// allowance under twice that: on less, a load would stop at its first document
+// and be queued again at every poll. An ontology with a live job waits for its
+// end.
 func (t *Task) goOn(ctx context.Context) {
 	afterID := ""
 	for ctx.Err() == nil {
@@ -130,7 +127,7 @@ func (t *Task) goOn(ctx context.Context) {
 				log.From(ctx).Warn("read the workspace's ai allowance failed", "workspace", o.WorkspaceID, "err", err)
 				continue
 			}
-			if standing != nil && standing.Allowance.Micros-standing.SpentMicros < min(goOnMicros, standing.Allowance.Micros/2) {
+			if standing != nil && standing.Allowance.Micros-standing.SpentMicros < min(model.AIPartLeast, standing.Allowance.Micros/2) {
 				continue
 			}
 			queued, err := t.queue.QueueFoundryAllowanceWake(ctx, o.WorkspaceID, o.ID, id.New(), t.deps.Cfg.FoundryAt(t.now()).Graph.MonthBudget(t.now()))

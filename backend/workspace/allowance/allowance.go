@@ -59,8 +59,9 @@ type Run struct {
 	// HoldMicros is what it counts for until it has spent more: its own cap,
 	// or a part of it. Above zero on Helix's key.
 	HoldMicros int64
-	// Partial is an attempt that can go on with less than it holds: it is
-	// granted no more than is left.
+	// Partial is an attempt that can go on with less than it asks: it is
+	// granted no more than is free, and holds a part of that
+	// (model.AILimit.Grant).
 	Partial bool
 	// Always is work that must not stop for money, such as the rebuild that
 	// takes withdrawn People enrichment out of a graph: recorded, never
@@ -75,8 +76,8 @@ type Opened interface{ opened() }
 // what it spends.
 type Admitted struct {
 	*Spend
-	// GrantMicros is what it holds: HoldMicros, or what is left of the
-	// allowance for a Partial one with less left.
+	// GrantMicros is what it may spend: HoldMicros, or less for a Partial one
+	// with less left.
 	GrantMicros int64
 }
 

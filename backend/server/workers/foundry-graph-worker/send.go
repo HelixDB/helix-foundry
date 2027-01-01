@@ -28,41 +28,32 @@ import (
 	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
-// extractGrantMicros is how much of a workspace's AI an Extract on Helix's key
-// asks for at a time: its job's whole cap would keep every question of the
-// workspace waiting behind one load.
-const extractGrantMicros = 2_000_000
-
 // send extracts documents into the job's load, spending at most maxUSD, under
-// requestID, its result kept in the job's report as call. An Extract that is
-// granted less than that (sendOnce) and runs out is followed by another of the
-// documents it didn't end, numbered after it, until they have all ended or the
-// whole of maxUSD was granted. One that ended none of what it was granted asks
-// for twice as much, as a document may need more than a grant.
+// requestID, its result kept in the job's report as call. It is one Extract,
+// as a document one cuts short pays for its finished calls again in the next.
+// Only one granted less than maxUSD, as the workspace had less of its AI free,
+// is followed by another when it runs out: of the documents it didn't end,
+// numbered after it, in case there is more by then.
 //
 // Exhausted means the run ended with maxUSD spent, what it did not finish
 // waiting. Any other end is the attempt's failure: one short of documents for
-// the workspace's AI (used up, or a grant smaller than it asked for that ended
-// none) is a failure.Allowance.
+// the workspace's AI (used up, or what was left of it ended none) is a
+// failure.Allowance.
 func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def engine.Definition, binding graphproxy.Binding,
 	target engine.HelixTarget, ontologyVersion model.LoadLabel, requestID, call string, documents []engine.ExtractDocument, remove []string,
 	maxUSD float64, providers []string, a *attempt) (exhausted bool, err error) {
-	left, ask, id, name := int64(math.Round(maxUSD*1e6)), int64(extractGrantMicros), requestID, call
+	left, id, name := int64(math.Round(maxUSD*1e6)), requestID, call
 	for n := 2; ; n++ {
-		ran, err := r.sendOnce(ctx, job, def, binding, target, ontologyVersion, id, name, documents, remove, left, ask, providers, a)
+		ran, err := r.sendOnce(ctx, job, def, binding, target, ontologyVersion, id, name, documents, remove, left, providers, a)
 		if err != nil || !ran.exhausted {
 			return false, err
 		}
-		none := len(ran.rest) == len(documents)
 		if len(ran.rest) == 0 || ran.granted == left || ran.spent >= left {
 			return true, nil
 		}
-		if none && ran.granted < ask {
+		if len(ran.rest) == len(documents) {
 			return false, &failure{Budget: true, Allowance: true,
 				Message: "What is left of this workspace's AI is too little for the next document. Helix goes on once there is more."}
-		}
-		if none {
-			ask *= 2
 		}
 		left -= ran.spent
 		// They are sent again, and were counted.
@@ -89,10 +80,10 @@ type extractEnd struct {
 	spent int64
 }
 
-// sendOnce is one Extract of documents, granted at most ask of the left
-// millionths of a dollar it may spend, or all of them on a key that isn't
-// Helix's. It runs on the models and key the workspace's AI setting resolves
-// to just before the call, of one of providers, the ones the agent calls.
+// sendOnce is one Extract of documents, which may spend left millionths of a
+// dollar, or as many of them as the workspace's AI has free. It runs on the
+// models and key the workspace's AI setting resolves to just before the call,
+// of one of providers, the ones the agent calls.
 //
 // What its calls cost is recorded as the agent says it (the ledger,
 // allowance.Meter), so an Extract cut short has recorded it too. With nothing
@@ -108,7 +99,7 @@ type extractEnd struct {
 // (failure.TooLarge).
 func (r *runner) sendOnce(ctx context.Context, job *model.FoundryGraphJob, def engine.Definition, binding graphproxy.Binding,
 	target engine.HelixTarget, ontologyVersion model.LoadLabel, requestID, call string, documents []engine.ExtractDocument, remove []string,
-	left, ask int64, providers []string, a *attempt) (ran extractEnd, err error) {
+	left int64, providers []string, a *attempt) (ran extractEnd, err error) {
 	decisions, err := r.decisions(ctx, job, def.OntologyTOML, documents, a)
 	if err != nil {
 		return ran, err
@@ -118,18 +109,14 @@ func (r *runner) sendOnce(ctx context.Context, job *model.FoundryGraphJob, def e
 		c := ai.ResolveFailure(err).Logged(ctx, err)
 		return ran, &failure{Message: c.Message, Permanent: c.Permanent, Err: err}
 	}
-	payer := resolved.Source.Payer()
-	if payer != model.AIPayerHelix {
-		ask = left
-	}
 	// spend is where the Extract records what it costs, nil with nothing to
 	// spend; usedUp is why, when the workspace's AI is used up.
 	var spend *allowance.Spend
 	var usedUp *failure
 	if left > 0 {
 		opened, err := r.meter.Open(ctx, allowance.Run{
-			WorkspaceID: job.WorkspaceID, SubjectID: job.ID, Work: model.AIWorkLoad, Payer: payer, HoldMicros: min(ask, left), Partial: true,
-			Always: a.withdraws,
+			WorkspaceID: job.WorkspaceID, SubjectID: job.ID, Work: model.AIWorkLoad, Payer: resolved.Source.Payer(), HoldMicros: left,
+			Partial: true, Always: a.withdraws,
 		})
 		if err != nil {
 			return ran, retry("could not read the workspace's AI allowance; Helix will retry", err)

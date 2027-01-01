@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -89,14 +90,15 @@ func holdsSpend(t *testing.T, subjectID string) bool {
 }
 
 // What an attempt is granted for what the allowance has left: all it asked
-// while anything is left, no more than that for one that can go on with less,
-// and nothing once it is spent, or held by what runs.
+// while anything is left, what is free for one that can go on with less
+// (model.TestAILimitGrant has every case), and nothing once it is spent, or
+// held by what runs.
 func TestFoundryAISpendAdmits(t *testing.T) {
 	const allowance = 100
 	for name, c := range map[string]struct {
 		spent, held, ask int64
 		partial          bool
-		grant            int64
+		grant, hold      int64
 		refused          error
 	}{
 		"nothing spent":                         {ask: 30, grant: 30},
@@ -107,11 +109,9 @@ func TestFoundryAISpendAdmits(t *testing.T) {
 		"held to the last micro":                {spent: 50, held: 50, ask: 30, refused: store.ErrAIHeld},
 		"held alone":                            {held: 200, ask: 30, refused: store.ErrAIHeld},
 		"spent, and more held":                  {spent: 100, held: 50, ask: 30, refused: store.ErrAIUsedUp},
-		"a part, all of it left":                {spent: 70, ask: 30, partial: true, grant: 30},
-		"a part, less left":                     {spent: 60, held: 20, ask: 30, partial: true, grant: 20},
-		"a part, one micro left":                {spent: 99, ask: 30, partial: true, grant: 1},
+		"a part":                                {spent: 70, ask: 50, partial: true, grant: 30, hold: 15},
 		"a part, nothing left":                  {spent: 100, ask: 30, partial: true, refused: store.ErrAIUsedUp},
-		"a part, all held":                      {held: 100, ask: 30, partial: true, refused: store.ErrAIHeld},
+		"a part, too much held":                 {spent: 60, held: 30, ask: 30, partial: true, refused: store.ErrAIHeld},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newAIFixture(t, "admits")
@@ -131,7 +131,7 @@ func TestFoundryAISpendAdmits(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, c.grant, grant)
-			assert.Equal(t, model.AISpent{Micros: c.spent, CountedMicros: c.spent + c.held + c.grant}, f.sum(t), "it holds what it was granted")
+			assert.Equal(t, model.AISpent{Micros: c.spent, CountedMicros: c.spent + c.held + cmp.Or(c.hold, c.grant)}, f.sum(t), "what it holds")
 		})
 	}
 }

@@ -1499,7 +1499,7 @@ func TestLoad(t *testing.T) {
 		}
 
 		extract := decodeExtract(t, extracts[0])
-		if len(extract.Documents) != 4 || extract.Limits.MaxUSD != 2 || extract.Limits.DocumentsInFlight != 4 ||
+		if len(extract.Documents) != 4 || extract.Limits.MaxUSD != 20 || extract.Limits.DocumentsInFlight != 4 ||
 			extract.Limits.MaxTextBytes != 1<<20 || extract.Database != "tenant-1" || extract.Load != "job-1" ||
 			extract.MappingsTOML != "ontology = \"draft\"\n" {
 			t.Fatalf("extract request = %s: the version's mappings scope the documents", extracts[0])

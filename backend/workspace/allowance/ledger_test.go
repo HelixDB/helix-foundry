@@ -97,11 +97,14 @@ func TestMetersShareTheLedger(t *testing.T) {
 		}
 		return opened
 	}
-	first := open(one, "1", 7_000_000, true).(allowance.Admitted)
-	second := open(two, "2", 7_000_000, true).(allowance.Admitted)
-	if first.GrantMicros != 7_000_000 || second.GrantMicros != 3_000_000 {
+	// A load may spend what is free and holds half of it, so neither load
+	// keeps the workspace's other work out.
+	first := open(one, "1", 20_000_000, true).(allowance.Admitted)
+	second := open(two, "2", 20_000_000, true).(allowance.Admitted)
+	if first.GrantMicros != 10_000_000 || second.GrantMicros != 5_000_000 {
 		t.Fatalf("granted %d and %d of 10 dollars", first.GrantMicros, second.GrantMicros)
 	}
+	question := open(two, "6", 3_000_000, false).(allowance.Admitted)
 	if opened := open(one, "3", 1, false); opened != (allowance.Held{}) {
 		t.Fatalf("all held: %+v", opened)
 	}
@@ -109,7 +112,7 @@ func TestMetersShareTheLedger(t *testing.T) {
 	// Both runs are cancelled: their contexts are over as they close.
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	for run, usd := range map[*allowance.Spend]int64{first.Spend: 0, second.Spend: 4_000_000} {
+	for run, usd := range map[*allowance.Spend]int64{first.Spend: 0, second.Spend: 4_000_000, question.Spend: 0} {
 		run.Close(cancelled, usd)
 	}
 	s, err := two.Status(t.Context(), workspace)

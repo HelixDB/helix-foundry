@@ -38,8 +38,12 @@ type Ledger struct {
 	runs []*Run
 	// limited fails what an allowance limits, and all fails every attempt.
 	limited, all error
-	// left is what a Partial attempt may still be granted; nil is plenty.
-	left *int64
+	// left is what the workspace had left to spend when Leave said so, and
+	// since the attempts admitted before it; nil is plenty.
+	left  *int64
+	since int
+	// held is what running work elsewhere holds of left.
+	held int64
 }
 
 // Billing is a deployment that sells Pro, where the AI each plan includes has
@@ -52,7 +56,12 @@ func Billing() config.Billing {
 
 // Meter meters by l a workspace whose plan includes AI.
 func (l *Ledger) Meter() *allowance.Meter {
-	return allowance.NewMeter(Billing(), l, ai.NewPlans(pro{}))
+	return l.MeterOf(Billing())
+}
+
+// MeterOf is Meter on a deployment that sells what billing says.
+func (l *Ledger) MeterOf(billing config.Billing) *allowance.Meter {
+	return allowance.NewMeter(billing, l, ai.NewPlans(pro{}))
 }
 
 // Refuse has the ledger refuse work on Helix's key with err
@@ -78,11 +87,20 @@ func (l *Ledger) Use(micros int64) {
 	l.runs = append(l.runs, &Run{AISpend: model.AISpend{Work: model.AIWorkQuestion, Payer: model.AIPayerHelix}, Reports: []int64{micros}, Closed: true})
 }
 
-// Leave has a Partial attempt granted no more than micros from now on.
-func (l *Ledger) Leave(micros int64) {
+// Leave has the workspace left with micros of its allowance, of which running
+// work elsewhere holds held: what an attempt is granted from now on, and
+// whether it is refused, is model.AILimit.Grant's.
+func (l *Ledger) Leave(micros, held int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.left = &micros
+	l.left, l.held, l.since = &micros, held, len(l.runs)
+}
+
+// Release ends the running work elsewhere, which spent nothing.
+func (l *Ledger) Release() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.held = 0
 }
 
 // Runs are the attempts admitted so far, oldest first.
@@ -107,11 +125,23 @@ func (l *Ledger) OpenFoundryAISpend(_ context.Context, a model.AISpend, limit *m
 	case limit != nil && l.limited != nil:
 		return 0, l.limited
 	}
-	l.runs = append(l.runs, &Run{AISpend: a})
-	if limit != nil && a.Partial && l.left != nil {
-		return min(a.AskMicros, *l.left), nil
+	grant := a.AskMicros
+	if limit != nil && l.left != nil {
+		spent := model.AISpent{CountedMicros: l.held}
+		for _, r := range l.runs[l.since:] {
+			spent.Micros += r.Spent()
+			spent.CountedMicros += r.Spent()
+		}
+		var wait bool
+		switch grant, _, wait = (model.AILimit{Micros: *l.left}).Grant(a, spent); {
+		case wait:
+			return 0, store.ErrAIHeld
+		case grant == 0:
+			return 0, store.ErrAIUsedUp
+		}
 	}
-	return a.AskMicros, nil
+	l.runs = append(l.runs, &Run{AISpend: a})
+	return grant, nil
 }
 
 // RecordFoundryAISpend implements allowance.Ledger.
