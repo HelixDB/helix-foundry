@@ -1989,8 +1989,7 @@ function MailFound({ step }: { step: AgentStep }) {
         </p>
       )}
       <p className="ag-note">
-        Foundry keeps no email text here, only how many it found and their
-        links.
+        This step keeps no email text, only how many it found and their links.
       </p>
     </>
   );

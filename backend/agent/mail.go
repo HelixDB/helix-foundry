@@ -45,7 +45,10 @@ import (
 //
 // What stays is the conversation itself: the person's words, Founder's
 // answers and the searches it wrote. The store erases it with the sign-in,
-// or 30 days after its first read.
+// or 30 days after its first read. A reply Founder drafts also keeps the text
+// of the email it answers, sealed in its own row (mail_draft.go), until it is
+// sent or closed: it goes with the chat and the sign-in too, or 30 days after
+// it last changed.
 
 const (
 	// toolMailSearch searches the turn's person's Gmail.
