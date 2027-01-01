@@ -17046,10 +17046,6 @@
         },
         "why": {
           "$ref": "#/definitions/v1FoundryPlanEndedWhy"
-        },
-        "companyDomain": {
-          "type": "string",
-          "description": "The email domain of the company that had its trial, with\nFOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL."
         }
       },
       "description": "FoundryPlanEnded is a workspace that may start no new work: what it holds\nstays readable, and buying a plan starts it again. The plan above is the\nlast one it was on."
@@ -17060,11 +17056,10 @@
         "FOUNDRY_PLAN_ENDED_WHY_UNSPECIFIED",
         "FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER",
         "FOUNDRY_PLAN_ENDED_WHY_PAID_OVER",
-        "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL",
-        "FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL"
+        "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL"
       ],
       "default": "FOUNDRY_PLAN_ENDED_WHY_UNSPECIFIED",
-      "description": " - FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL: No trial was given: the workspace's owner had one in another workspace.\n - FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL: No trial was given: someone else at the owner's company had one."
+      "description": " - FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL: No trial was given: the workspace's owner had one in another workspace."
     },
     "v1FoundryPlanResponse": {
       "type": "object",

@@ -72,8 +72,7 @@ const WFE_TIER: Record<PaidTier, FoundryPaidTier> = {
 /** Why a workspace's plan ended, or why it was given no trial. */
 export type EndedWhy =
   | { kind: "trialOver" | "paidOver"; at: Date | null }
-  | { kind: "personHadTrial" }
-  | { kind: "companyHadTrial"; domain: string };
+  | { kind: "personHadTrial" };
 
 /** What a workspace's plan means for the page, one case per state. */
 export type PlanSummary =
@@ -113,20 +112,12 @@ const dateOf = (value?: string) => {
  */
 export function planSummary(plan: FoundryPlan | undefined): PlanSummary {
   if (plan?.ended) {
-    const { why, at, companyDomain } = plan.ended;
+    const { why, at } = plan.ended;
     switch (why) {
       case "FOUNDRY_PLAN_ENDED_WHY_PAID_OVER":
         return { state: "ended", why: { kind: "paidOver", at: dateOf(at) } };
       case "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL":
         return { state: "ended", why: { kind: "personHadTrial" } };
-      case "FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL":
-        return {
-          state: "ended",
-          why: {
-            kind: "companyHadTrial",
-            domain: companyDomain || "your company",
-          },
-        };
       default:
         return { state: "ended", why: { kind: "trialOver", at: dateOf(at) } };
     }
@@ -254,13 +245,6 @@ export function endedNotice(
         title:
           "The owner of this workspace has already had a free trial in another one",
         text: `${member ? ask : "Add a card"} to use Foundry here.`,
-      };
-    case "companyHadTrial":
-      return {
-        title: `Someone at ${why.domain} has already used the free trial`,
-        text: member
-          ? `Ask them to invite you to their workspace, or ask an owner or admin of ${name} to add a card.`
-          : "Ask them to invite you to their workspace, or add a card to use this one.",
       };
     default:
       return {

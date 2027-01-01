@@ -200,14 +200,6 @@ describe("a trial and its end", () => {
       state: "ended",
       why: { kind: "personHadTrial" },
     });
-    expect(
-      ended("FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL", {
-        companyDomain: "acme.com",
-      }),
-    ).toEqual({
-      state: "ended",
-      why: { kind: "companyHadTrial", domain: "acme.com" },
-    });
     // A reason this page doesn't know, or none, is still an end.
     for (const why of [
       undefined,
@@ -312,14 +304,6 @@ describe("a trial and its end", () => {
       });
     expect(endedNotice({ kind: "personHadTrial" }, member).text).toBe(
       "Ask an owner or admin of Acme to add a card to use Foundry here.",
-    );
-    const company = { kind: "companyHadTrial", domain: "acme.com" } as const;
-    expect(endedNotice(company, owner)).toEqual({
-      title: "Someone at acme.com has already used the free trial",
-      text: "Ask them to invite you to their workspace, or add a card to use this one.",
-    });
-    expect(endedNotice(company, member).text).toBe(
-      "Ask them to invite you to their workspace, or ask an owner or admin of Acme to add a card.",
     );
   });
 });

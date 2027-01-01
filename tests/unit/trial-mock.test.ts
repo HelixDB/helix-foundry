@@ -126,35 +126,15 @@ describe("the mock's trial", () => {
     expect((await planOf()).tier).toBe("FOUNDRY_TIER_PRO");
   });
 
-  it("refuses a second one, by the person and by the company", async () => {
+  it("refuses a person's second one", async () => {
     setFoundryPlan("ws_acme", "FOUNDRY_TIER_FREE");
-    set({ foundryTrialDays: 14, foundryTrialRefused: "person" });
+    set({ foundryTrialDays: 14, foundryTrialRefused: true });
     expect((await planOf()).ended).toEqual({
       at: "2026-11-14T12:00:00.000Z",
       why: "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL",
     });
     expect((await research()).body.message).toBe(
       "The owner of this workspace has already had a free trial in another one. An owner or admin can add a card to use Foundry here.",
-    );
-    put({ ended: "company" });
-    expect((await planOf()).ended.companyDomain).toBe("example.com");
-    expect((await research()).body.message).toBe(
-      "Someone at example.com has already used the free trial. Ask them to invite you to their workspace, or add a card to use this one.",
-    );
-    // With no owner left there is no company to name.
-    db.memberships.splice(
-      0,
-      db.memberships.length,
-      ...db.memberships.map((m) =>
-        m.workspaceId === "ws_acme"
-          ? { ...m, role: "WORKSPACE_ROLE_ADMIN" as const }
-          : m,
-      ),
-    );
-    put({ ended: "company" });
-    expect((await planOf()).ended.companyDomain).toBeUndefined();
-    expect((await research()).body.message).toMatch(
-      /^Someone at your company has already used the free trial\./,
     );
   });
 });

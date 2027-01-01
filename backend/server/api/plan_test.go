@@ -154,22 +154,21 @@ func TestFoundryPlanRPCs(t *testing.T) {
 	end := start.AddDate(0, 0, 14)
 	trial := &foundryv1.FoundryPlan{State: &foundryv1.FoundryPlan_Trial{Trial: &foundryv1.FoundryTrial{
 		StartsAt: timestamppb.New(start), EndsAt: timestamppb.New(end)}}}
-	ended := func(at time.Time, why foundryv1.FoundryPlanEndedWhy, domain string) *foundryv1.FoundryPlan {
+	ended := func(at time.Time, why foundryv1.FoundryPlanEndedWhy) *foundryv1.FoundryPlan {
 		return &foundryv1.FoundryPlan{State: &foundryv1.FoundryPlan_Ended{Ended: &foundryv1.FoundryPlanEnded{
-			At: timestamppb.New(at), Why: why, CompanyDomain: domain}}}
+			At: timestamppb.New(at), Why: why}}}
 	}
 	for name, tc := range map[string]struct {
 		code  string
 		state foundryplan.State
 		want  *foundryv1.FoundryPlan
 	}{
-		"included":           {"free", foundryplan.Included{}, &foundryv1.FoundryPlan{}},
-		"a trial scheduled":  {"free", foundryplan.Included{Trial: &foundryplan.Trialing{Start: start, End: end}}, trial},
-		"trialing":           {"pro", foundryplan.Trialing{Start: start, End: end}, trial},
-		"a trial over":       {"pro", foundryplan.Ended{Start: start, End: end, Why: foundryplan.TrialOver{}}, ended(end, foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER, "")},
-		"a paid plan over":   {"max", foundryplan.Ended{Start: start, End: end, Why: foundryplan.PaidOver{}}, ended(end, foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_PAID_OVER, "")},
-		"a person's second":  {"pro", foundryplan.Ended{Start: start, End: start, Why: foundryplan.PersonHadTrial{}}, ended(start, foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL, "")},
-		"a company's second": {"pro", foundryplan.Ended{Start: start, End: start, Why: foundryplan.CompanyHadTrial{Domain: "acme.example"}}, ended(start, foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL, "acme.example")},
+		"included":          {"free", foundryplan.Included{}, &foundryv1.FoundryPlan{}},
+		"a trial scheduled": {"free", foundryplan.Included{Trial: &foundryplan.Trialing{Start: start, End: end}}, trial},
+		"trialing":          {"pro", foundryplan.Trialing{Start: start, End: end}, trial},
+		"a trial over":      {"pro", foundryplan.Ended{Start: start, End: end, Why: foundryplan.TrialOver{}}, ended(end, foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER)},
+		"a paid plan over":  {"max", foundryplan.Ended{Start: start, End: end, Why: foundryplan.PaidOver{}}, ended(end, foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_PAID_OVER)},
+		"a person's second": {"pro", foundryplan.Ended{Start: start, End: start, Why: foundryplan.PersonHadTrial{}}, ended(start, foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL)},
 	} {
 		t.Run("says where a workspace stands: "+name, func(t *testing.T) {
 			held := testCatalog().Get(tc.code)

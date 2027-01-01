@@ -55,9 +55,6 @@ message FoundryTrial {
 message FoundryPlanEnded {
   google.protobuf.Timestamp at = 1;
   FoundryPlanEndedWhy why = 2;
-  // The email domain of the company that had its trial, with
-  // FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL.
-  string company_domain = 3;
 }
 
 enum FoundryPlanEndedWhy {
@@ -66,8 +63,6 @@ enum FoundryPlanEndedWhy {
   FOUNDRY_PLAN_ENDED_WHY_PAID_OVER = 2;
   // No trial was given: the workspace's owner had one in another workspace.
   FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL = 3;
-  // No trial was given: someone else at the owner's company had one.
-  FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL = 4;
 }
 
 // FoundrySyncRules is how often a plan syncs connectors and refreshes graphs.

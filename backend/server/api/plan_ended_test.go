@@ -123,9 +123,6 @@ func TestEndedPlanSaysWhy(t *testing.T) {
 		"Your free trial of Foundry ended on 3 March." + stopped:                                                                         foundryplan.TrialOver{},
 		"Your Foundry plan ended on 3 March." + stopped:                                                                                  foundryplan.PaidOver{},
 		"The owner of this workspace has already had a free trial in another one. An owner or admin can add a card to use Foundry here.": foundryplan.PersonHadTrial{},
-		"Someone at acme.example has already used the free trial. Ask them to invite you to their workspace, or add a card to use this one.": foundryplan.CompanyHadTrial{
-			Domain: "acme.example"},
-		"Someone at your company has already used the free trial. Ask them to invite you to their workspace, or add a card to use this one.": foundryplan.CompanyHadTrial{},
 	} {
 		s := foundryPlanService(&stubFoundryPlans{status: planOver(why)})
 		err := s.requirePlan(context.Background(), foundryv1.FoundryService_SyncConnector_FullMethodName, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1"})
