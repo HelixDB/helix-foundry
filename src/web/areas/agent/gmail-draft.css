@@ -233,8 +233,10 @@
   font-size: inherit;
   cursor: pointer;
 }
-.ag-mail-below p {
+.ag-mail-below > p {
   margin-top: var(--hf-space-1);
+}
+.ag-mail-below-text {
   padding: 10px var(--hf-space-15);
   border-radius: var(--hf-radius);
   background: var(--hf-sunken);

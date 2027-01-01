@@ -479,7 +479,12 @@ function Card({
               ? "Gmail adds the email you answer below"
               : "Gmail adds more text below"}
           </summary>
-          <p>{d.below}</p>
+          {d.reply && (
+            <p className="ag-mail-note">
+              It goes with its pictures and formatting.
+            </p>
+          )}
+          <p className="ag-mail-below-text">{d.below}</p>
         </details>
       )}
       <Lines lines={checks} />

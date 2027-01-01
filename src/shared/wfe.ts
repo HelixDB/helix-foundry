@@ -9593,9 +9593,8 @@ export type FoundryGmailSending =
 
 /**
  * v1FoundryGmailDraftQuestion: what Google asks before it lets a Send go on:
- * of create_draft, update_draft or send_message (`tool`). `message`
- * (Markdown) and `title` are Google's words, holding what the email says:
- * untrusted.
+ * of create_draft or send_message (`tool`). `message` (Markdown) and `title`
+ * are Google's words, holding what the email says: untrusted.
  */
 export type FoundryGmailDraftQuestion = {
   id?: string;
@@ -9623,7 +9622,8 @@ export type FoundryGmailDraft = {
   email?: FoundryGmailEmail;
   // It answers a message, whose thread gives its subject.
   reply?: boolean;
-  // Text Gmail puts under the body, which goes too.
+  // Text Gmail puts under the body, which goes too: of a reply, the email it
+  // answers, until a Send finds something else there (BELOW), then all of that.
   below?: string;
   // Founder's word on it.
   why?: string;

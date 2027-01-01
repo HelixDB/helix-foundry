@@ -54,7 +54,7 @@ const terms = (sends: boolean): readonly [what: string, how: string][] => [
     "Your email isn’t stored",
     `Foundry keeps Founder’s answers, how many emails it found and links that open them in Gmail. If Google asks you to approve a read${sends ? " or an email you send" : ""}, Foundry keeps its question, encrypted, until you answer, for a day at most.${
       sends
-        ? " A draft is kept, encrypted, until you send it, or for up to 30 days after its last change. After you send it, Foundry keeps only who it went to, its subject and a link, for up to 30 days."
+        ? " A draft, with the email it answers, is kept, encrypted, until you send it, or for up to 30 days after its last change. After you send it, Foundry keeps only who it went to, its subject and a link, for up to 30 days."
         : ""
     }`,
   ],
