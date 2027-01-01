@@ -267,21 +267,6 @@ function queueAssessment(r: StoredRun) {
   };
 }
 
-/** What a workspace's assessments charged this month. */
-export function assessmentSpend(workspaceId: string): number {
-  const at = new Date(),
-    month = new Date(
-      Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1),
-    ).toISOString();
-  return state.runs
-    .filter(
-      (r) =>
-        r.workspaceId === workspaceId &&
-        (r.assessment?.finishedAt || "") >= month,
-    )
-    .reduce((n, r) => n + Number(r.assessment?.usdMicros || 0), 0);
-}
-
 /**
  * The member whose runs alone a call sees: a grantee's, while it holds only
  * part of the ontology's current load (the backend's ownRunsOnly).

@@ -610,73 +610,17 @@ export const FOUNDRY_PLAN_ENDED = "FOUNDRY_PLAN_ENDED";
 export const FOUNDRY_AI_ALLOWANCE_USED = "FOUNDRY_AI_ALLOWANCE_USED";
 
 // ---------------------------------------------------------------- Usage
-// GET /v1/workspaces/{workspaceId}/foundry/usage: the workspace's AI spend
-// this UTC calendar month by task, with each task's cap, as the caps count
-// it (spend on the workspace's own model key included), loads' and
-// questions' by day, the fixed limits every workspace has, and how much of
-// the AI its plan includes it has used. Any member reads it.
-// Amounts are millionths of a US dollar.
-
-/**
- * v1FoundryUsageTask. API_SOURCES (extraction no person started) is part of
- * LOADS' spend. Drafts record tokens, not dollars, and titles no spend: no
- * task.
- */
-export type FoundryUsageTask =
-  | "FOUNDRY_USAGE_TASK_UNSPECIFIED"
-  | "FOUNDRY_USAGE_TASK_LOADS"
-  | "FOUNDRY_USAGE_TASK_API_SOURCES"
-  | "FOUNDRY_USAGE_TASK_QUESTIONS"
-  | "FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS"
-  // Founder's model's review suggestions, on their own monthly budget.
-  | "FOUNDRY_USAGE_TASK_REVIEW_ADVICE"
-  // Scanned PDFs read with AI, on their own monthly budget; listed only
-  // where deep reads are on.
-  | "FOUNDRY_USAGE_TASK_DEEP_READS";
-
-/** v1FoundryUsageEntry: one task's month. */
-export type FoundryUsageEntry = {
-  task?: FoundryUsageTask;
-  spentUsdMicros?: string;
-  // What running work holds back of the cap beyond spent: only questions.
-  reservedUsdMicros?: string;
-  // Unset for a task without a cap.
-  capUsdMicros?: string | null;
-};
-
-/** v1FoundryUsage */
-export type FoundryUsage = {
-  monthStart?: string;
-  // The first of next month, 00:00 UTC, when every cap starts again.
-  resetsAt?: string;
-  // Every task's spend once (API_SOURCES is in LOADS), reservations left out.
-  totalUsdMicros?: string;
-  // In FoundryUsageTask's order.
-  tasks?: FoundryUsageEntry[];
-  // Each UTC day a task spent on, oldest first: LOADS (by its job's
-  // creation) and QUESTIONS (by its charge) only; the other tasks keep a
-  // month's sum alone.
-  days?: FoundryUsageDay[];
-};
-
-/** v1FoundryUsageDay: what one task spent on one UTC day. */
-export type FoundryUsageDay = {
-  // The day's first instant, 00:00 UTC.
-  day?: string;
-  task?: FoundryUsageTask;
-  spentUsdMicros?: string;
-};
+// GET /v1/workspaces/{workspaceId}/foundry/usage: the fixed limits every
+// workspace has, and how much of the AI its plan includes it has used. Any
+// member reads it. (The WFE also sends what the month's AI work cost by
+// task, which no page shows.)
 
 /**
  * v1FoundryLimits: the fixed limits the deployment holds every workspace
- * to (the monthly caps are FoundryUsageEntry's). Micros and bytes and rows
- * are int64 strings; counts are numbers. A zero `generationTables` is no
- * limit.
+ * to. Bytes and rows are int64 strings; counts are numbers. A zero
+ * `generationTables` is no limit.
  */
 export type FoundryLimits = {
-  loadMaxUsdMicros?: string;
-  questionMaxUsdMicros?: string;
-  granteeQuestionsMonthlyUsdMicros?: string;
   textDocumentMaxBytes?: string;
   tableDocumentMaxBytes?: string;
   pdfDocumentMaxBytes?: string;
@@ -699,7 +643,6 @@ export type FoundryLimits = {
 
 /** helixwfev1FoundryUsageResponse */
 export type FoundryUsageResponse = {
-  usage?: FoundryUsage;
   limits?: FoundryLimits;
   ai?: FoundryAIAllowance | null;
 };

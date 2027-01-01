@@ -3279,18 +3279,6 @@ describe("mock documents and loads", () => {
     await call("GET", `${O}/loads`);
     vi.setSystemTime(Date.now() + 10_000);
     expect(await extraction()).toMatchObject({ status: "extracted" });
-    const usage = (await call("GET", "/v1/workspaces/ws_acme/foundry/usage"))
-      .body.usage;
-    expect(
-      usage.tasks.find(
-        (t: { task: string }) => t.task === "FOUNDRY_USAGE_TASK_DEEP_READS",
-      ),
-    ).toEqual({
-      task: "FOUNDRY_USAGE_TASK_DEEP_READS",
-      spentUsdMicros: "1160",
-      reservedUsdMicros: "0",
-      capUsdMicros: "10000000",
-    });
   });
 
   it("says why a scan can't be read with AI, and refuses one once the workspace's AI is used up", async () => {

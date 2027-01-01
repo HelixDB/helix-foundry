@@ -291,7 +291,7 @@ const ofWorkspace = (workspaceId: string) =>
  * latest claim fell in (`startedAt`, the backend's charged_at), so one
  * still queued counts nowhere.
  */
-export function spend(workspaceId: string, grantee?: string) {
+function spend(workspaceId: string, grantee?: string) {
   const mine = ofWorkspace(workspaceId).filter(
     (q) =>
       q.startedAt?.startsWith(month()) && (!grantee || q.grantee === grantee),
@@ -300,20 +300,6 @@ export function spend(workspaceId: string, grantee?: string) {
     spent: mine.reduce((n, q) => n + q.usdMicros, 0),
     reserved: mine.reduce((n, q) => n + q.reservedMicros, 0),
   };
-}
-
-/**
- * The workspace's spend() by the UTC day (YYYY-MM-DD) of each question's
- * latest claim, as the backend's ListFoundryUsageDays groups charged_at.
- */
-export function spendDays(workspaceId: string) {
-  const days = new Map<string, number>();
-  for (const q of ofWorkspace(workspaceId)) {
-    const day = q.startedAt?.slice(0, 10);
-    if (day?.startsWith(month()))
-      days.set(day, (days.get(day) || 0) + q.usdMicros);
-  }
-  return days;
 }
 
 /**

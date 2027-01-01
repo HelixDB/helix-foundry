@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, CreditCard, Gem, LoaderCircle, Sparkles } from "lucide-react";
 import type { FoundryPlan } from "../../../shared/wfe";
@@ -13,6 +14,7 @@ import {
   plural,
 } from "../../kit";
 import { trackBeforeLeaving } from "../../analytics";
+import { paths } from "../../paths";
 import {
   LoadFailed,
   canManage,
@@ -45,6 +47,7 @@ import {
   type PlanSummary,
   type Tier,
 } from "./plan";
+import { aiUsage, usageKey, usageQuery } from "./usage";
 import { errorText } from "../../api";
 
 // Settings › Plan: where the workspace stands with its Foundry plan (a trial
@@ -403,6 +406,7 @@ export function BillingTab() {
     ...planQuery(id),
     ...(checking && { staleTime: 0, refetchInterval: 2000 }),
   });
+  const { ai } = useQuery(usageQuery(id)).data ?? {};
   const s = planSummary(plan.data),
     known = !plan.isPending && !plan.error,
     // The plan it pays for; none while it is tried, ended or Free.
@@ -416,6 +420,8 @@ export function BillingTab() {
     if (paid?.tier === confirm.tier || paid?.next === confirm.tier) {
       forgetCheckout();
       setConfirm({ step: "idle" });
+      // The plan bought includes AI of its own.
+      void qc.invalidateQueries({ queryKey: usageKey(id) });
       notify(
         paid.tier === confirm.tier
           ? `${name} is on Foundry ${TIER_NAME[confirm.tier]}`
@@ -570,6 +576,12 @@ export function BillingTab() {
                 {now.title} {now.tag}
               </h2>
               <p>{now.text}</p>
+              {ai && (
+                <p>
+                  {aiUsage(ai).used} of its AI used.{" "}
+                  <Link to={paths.settings("usage")}>See usage</Link>
+                </p>
+              )}
               {checking && (
                 <p role="status" className="wk-plan-confirming">
                   <LoaderCircle size={14} className="hf-spin" aria-hidden />

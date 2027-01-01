@@ -58,7 +58,6 @@ import {
   membership,
   onReset,
   type Membership,
-  LOCAL_TOKEN,
   hostedLimit,
 } from "../state";
 import { aiUsedUp, allowanceRefusal } from "../allowance";
@@ -483,31 +482,6 @@ function scanOf(d: StoredDocument): { pages?: number } | undefined {
   return !r.ok && r.message === SCANNED_PDF
     ? { pages: "pages" in r ? r.pages : undefined }
     : undefined;
-}
-/** What the workspace's deep reads spent this month, and what live ones hold back. */
-function deepReadSpend(ws: string) {
-  let spent = 0,
-    held = 0;
-  for (const [id, r] of deepReads) {
-    if (documents.get(id)?.workspaceId !== ws) continue;
-    if (r.at > Date.now()) held += r.pages * DEEP_WORST_PAGE_MICROS;
-    else spent += r.usdMicros;
-  }
-  return { spent, held };
-}
-/**
- * For ./usage.ts: deep reads' month, as GetFoundryUsage lists it where they
- * are on; undefined where they are off.
- */
-export function deepReadUsage(ws: string) {
-  if (knobs.deepReadUnavailable === "DISABLED") return undefined;
-  const { spent, held } = deepReadSpend(ws);
-  return {
-    task: "FOUNDRY_USAGE_TASK_DEEP_READS" as const,
-    spentUsdMicros: String(spent),
-    reservedUsdMicros: String(held),
-    capUsdMicros: LOCAL_TOKEN ? "0" : "10000000",
-  };
 }
 
 /**

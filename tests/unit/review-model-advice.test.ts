@@ -19,7 +19,6 @@ import { reviewValues } from "@/web/areas/reviews/model";
 import type { NameCard, ValueCard } from "@/web/areas/reviews/queue";
 import { batchOf } from "@/web/areas/reviews/walk";
 import { parseLoadReviews } from "@/web/areas/explore/model";
-import { usageView } from "@/web/areas/workspace/usage";
 import { modelAdviceOf } from "../../mock/review-advice";
 import {
   ctxOf,
@@ -489,28 +488,5 @@ describe("the mock's advice", () => {
     expect(
       modelAdviceOf(card("prop"), { ...review, values: one }),
     ).toBeUndefined();
-  });
-});
-
-describe("usage", () => {
-  it("shows review suggestions, and ignores a task it doesn't know", () => {
-    const view = usageView({
-      resetsAt: "2026-12-01T00:00:00Z",
-      totalUsdMicros: "250000",
-      tasks: [
-        {
-          task: "FOUNDRY_USAGE_TASK_REVIEW_ADVICE",
-          spentUsdMicros: "250000",
-          capUsdMicros: "10000000",
-        },
-        {
-          task: "FOUNDRY_USAGE_TASK_SOMETHING_NEW" as "FOUNDRY_USAGE_TASK_LOADS",
-          spentUsdMicros: "1",
-        },
-      ],
-    });
-    expect(view.rows.map((r) => [r.label, r.spent, r.cap?.of])).toEqual([
-      ["Review suggestions", "$0.25", "of $10.00"],
-    ]);
   });
 });

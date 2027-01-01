@@ -2200,29 +2200,6 @@ const unread = (j: StoredJob) =>
     .filter((d) => !d.extraction)
     .map((d) => d.id);
 
-/** What the workspace's jobs created this UTC month spent, in µ$. */
-export const monthSpend = (workspaceId: string) => {
-  const month = new Date().toISOString().slice(0, 7);
-  return state.jobs
-    .filter(
-      (j) => j.workspaceId === workspaceId && j.createdAt.startsWith(month),
-    )
-    .reduce((n, j) => n + j.usdMicros, 0);
-};
-
-/** monthSpend by the UTC day (YYYY-MM-DD) each job was created on. */
-export const monthSpendDays = (workspaceId: string) => {
-  const month = new Date().toISOString().slice(0, 7),
-    days = new Map<string, number>();
-  for (const j of state.jobs)
-    if (j.workspaceId === workspaceId && j.createdAt.startsWith(month))
-      days.set(
-        j.createdAt.slice(0, 10),
-        (days.get(j.createdAt.slice(0, 10)) || 0) + j.usdMicros,
-      );
-  return days;
-};
-
 /**
  * Retention: the current load, one load set-current takes (ready or partial,
  * holding no withdrawn profiles) to roll back to (`replaced`, the one a job

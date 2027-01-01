@@ -1,10 +1,7 @@
 /* Settings › Limits (limits-page.tsx): tables of three columns, the same
    widths in every one so they line up down the page: a limit's name (its
    line more under it), what is used of it (a bar and the amount) and the
-   limit, right-aligned. This month's is a panel; the other sections are
-   disclosures in one panel, closed until opened. A bar is --hf-chart-1,
-   warning from 80% and danger once full, as Usage's caps are, and its
-   value text says so in words. */
+   limit, right-aligned, in disclosures in one panel. */
 .wk-limit-table {
   width: 100%;
   border-collapse: collapse;
@@ -31,19 +28,6 @@
 .wk-limit-table tbody tr:first-child > * {
   border-top: 0;
 }
-.wk-limit-table thead th {
-  padding-block: 8px;
-  border-top: 0;
-  border-bottom: 1px solid var(--hf-border);
-  background: var(--hf-surface);
-  color: var(--hf-muted);
-  font-size: var(--hf-text-xs);
-  font-family: var(--hf-overline-font);
-  font-weight: var(--hf-overline-weight);
-  letter-spacing: var(--hf-overline-tracking);
-  text-transform: uppercase;
-}
-.wk-limit-table thead th:last-child,
 .wk-limit-table .wk-limit-value {
   text-align: right;
 }
@@ -96,31 +80,7 @@
   color: var(--hf-danger-text);
   font-weight: 600;
 }
-.wk-limit-bar {
-  display: flex;
-  height: 6px;
-  overflow: hidden;
-  border-radius: var(--hf-radius-pill);
-  background: var(--hf-sunken);
-}
-.wk-limit-fill {
-  flex: none;
-  height: 100%;
-  background: var(--hf-chart-1);
-  transition: width var(--hf-duration) var(--hf-ease);
-}
-.wk-limit-fill.is-warn {
-  background: var(--hf-warning);
-}
-.wk-limit-fill.is-full {
-  background: var(--hf-danger);
-}
-/* What running questions hold: the bar's colour, paler. */
-.wk-limit-fill.is-held {
-  opacity: 0.4;
-}
-
-/* The other sections: one panel, a disclosure each, its head the
+/* The sections: one panel, a disclosure each, its head the
    section's name, how many limits it holds and, when one is near or at
    its end, a tag saying so. */
 .wk-limit-section + .wk-limit-section {
@@ -217,12 +177,8 @@
   .wk-limit-meter {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .wk-limit-table thead:not(.hf-sr-only) {
-    display: none;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .wk-limit-fill,
   .wk-limit-chevron {
     transition: none;
   }

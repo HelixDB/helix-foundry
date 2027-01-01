@@ -853,16 +853,6 @@ describe("the mock's assessments", () => {
     expect((await call("GET", `${W}/${wf}`)).body.workflow.verdicts).toEqual([
       { verdict: "helpful", runs: "1" },
     ]);
-    const usage = (await call("GET", "/v1/workspaces/ws_acme/foundry/usage"))
-      .body.usage;
-    expect(
-      usage.tasks.find(
-        (t: any) => t.task === "FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS",
-      ),
-    ).toMatchObject({
-      spentUsdMicros: String(ASSESSMENT_USD_MICROS),
-      capUsdMicros: "20000000",
-    });
 
     // Asked for again by a manager, once it ended; spend adds up.
     expect(
