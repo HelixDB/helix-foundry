@@ -93,6 +93,19 @@ describe("tables", () => {
     ).toMatch(/1 row\. Row 3 couldn’t be read\./);
   });
 
+  it("keeps a TSV's rows after a cell that only starts with a quote", () => {
+    const out = html(
+      createElement(Delimited, {
+        text: 'id\tname\n1\t"Best" mug\n2\t"tin\n3\t"two\nlines"\n4\tcup\n',
+        source: "tsv",
+      }),
+    );
+    expect(out).toContain("4 rows.");
+    expect(out).not.toContain("couldn’t be read");
+    expect(out).toContain("&quot;Best&quot; mug");
+    expect(out).toContain("&quot;tin");
+  });
+
   it("reads JSONL a line a row", () => {
     expect(
       html(createElement(Jsonl, { text: '{"a":1}\n{"a":2}\nnope\n' })),
