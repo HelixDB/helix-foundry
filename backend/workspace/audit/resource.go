@@ -80,6 +80,8 @@ const (
 	ResourceTypeRelayLink
 	// ResourceTypeOntologyPlan is an ontology's subgraph plan.
 	ResourceTypeOntologyPlan
+	// ResourceTypeGmailAccount is a person's own Gmail sign-in, never named by its address.
+	ResourceTypeGmailAccount
 	resourceTypeCount
 )
 
@@ -121,6 +123,7 @@ var resourceTypeKeys = [...]string{
 	ResourceTypeRelay:              "relay",
 	ResourceTypeRelayLink:          "relay_link",
 	ResourceTypeOntologyPlan:       "ontology_plan",
+	ResourceTypeGmailAccount:       "gmail_account",
 }
 
 // Every resource type has a key: the table is as long as the set.

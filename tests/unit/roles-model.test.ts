@@ -165,6 +165,8 @@ describe("roles model", () => {
     ["/data", "connectors"],
     ["/data/connections/c1", "connectors"],
     ["/data/slack", undefined],
+    ["/data/gmail", undefined],
+    ["/gmail/connected", undefined],
     ["/settings", "settings"],
     ["/settings/roles", "settings"],
     ["/settings/security", "settings"],

@@ -1292,6 +1292,38 @@
   gap: var(--hf-space-2);
 }
 
+/* Connectors › Gmail (./gmail-page.tsx): what connecting means, one term a
+   row, then the button they lead to. */
+.dc-gmail-terms {
+  display: grid;
+  gap: var(--hf-space-15);
+  margin: 0;
+}
+.dc-gmail-terms > div {
+  display: grid;
+  gap: 2px;
+}
+.dc-gmail-terms dt {
+  color: var(--hf-text);
+  font-weight: 600;
+}
+.dc-gmail-terms dd,
+.dc-gmail-note {
+  margin: 0;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+  line-height: 1.5;
+}
+.dc-gmail-connect {
+  display: grid;
+  justify-items: start;
+  gap: var(--hf-space-1);
+  margin-top: var(--hf-space-2);
+}
+.dc-gmail-connect p {
+  margin: 0;
+}
+
 /* A read table file's row count, its icon beside it. */
 .dc-rows-read {
   display: flex;
@@ -1343,4 +1375,153 @@
 }
 .dc-key-panels p a:hover {
   color: var(--hf-text);
+}
+
+/* An API source's setup (event-source-setup.tsx): the coding agent's prompt,
+   then its steps. Step 1's name and description, then its example or schema
+   beside the fields read from it. */
+.dc-setup {
+  display: grid;
+  gap: var(--hf-space-2);
+}
+.dc-describe {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--hf-space-2);
+  align-items: start;
+}
+.dc-describe-mode,
+.dc-describe-wide {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.dc-describe-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+}
+.dc-describe .hf-field {
+  position: relative;
+  margin: 0;
+}
+.dc-describe textarea {
+  min-height: 0;
+  font-size: var(--hf-text-xs);
+  line-height: 1.6;
+  resize: vertical;
+}
+.dc-describe-fields {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+/* The choice above names the box, for those who see it. */
+.dc-describe-json > label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.dc-describe-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dc-event-send[hidden] {
+  display: none;
+}
+.dc-send {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.dc-send > p,
+.dc-send .dc-policy {
+  margin: 0;
+}
+.dc-send .dc-policy pre {
+  max-height: 460px;
+  padding-right: 84px;
+}
+.dc-send-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.dc-send-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+.dc-send-prompts {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius);
+  list-style: none;
+}
+.dc-send-prompts li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+}
+.dc-send-prompts li + li {
+  border-top: 1px solid var(--hf-border);
+}
+.dc-send-prompts strong {
+  font-weight: 500;
+}
+.dc-send-prompts small {
+  display: block;
+  color: var(--hf-muted);
+}
+.dc-setup-live {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.dc-setup-live > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.dc-add {
+  display: grid;
+  gap: var(--hf-space-2);
+}
+.dc-add .on-connectors {
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius);
+}
+.dc-setup-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding-left: 34px;
+}
+.dc-setup-foot p {
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .dc-describe {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dc-setup-foot {
+    padding-left: 0;
+  }
 }

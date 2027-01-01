@@ -66,6 +66,7 @@ const ORDER_LINES = [
   id: `${order}-${line}`,
   occurredAt: `2026-10-2${i}T09:${10 + i * 7}:00Z`,
   data: {
+    line_id: `${order}-${line}`,
     order_id: order,
     customer,
     product,
@@ -433,42 +434,43 @@ test("data: each connector's form", async ({ page }) => {
   await shot(page, "data", "s3-tested");
 });
 
-test("data: an API source, its send panel and its page", async ({ page }) => {
+test("data: an API source, its setup and its page", async ({ page }) => {
   await signIn(page);
   await openPicker(page);
   await pickKind(page, "API source");
+  await page.setViewportSize({ width: 1280, height: 1400 });
   await addData(page).getByLabel("Name").fill("Order lines");
   await addData(page)
-    .getByLabel("Description (optional)")
-    .fill(
-      "One line of a customer’s order: what was bought, how many and for how much.",
-    );
-  await shot(page, "data", "api-source-form");
+    .getByLabel("What is one record?")
+    .fill("One line of a customer’s order");
   await addData(page)
-    .getByRole("button", { name: "Create API source" })
+    .getByRole("textbox", { name: "Example record" })
+    .fill(JSON.stringify(ORDER_LINES[0]!.data, null, 2));
+  await shot(page, "data", "api-source-describe");
+  await addData(page)
+    .getByRole("button", { name: "Create and get API key" })
     .click();
-  await expect(addData(page)).toContainText("Order lines is ready.");
 
-  // A send token, shown once, and how to send with it.
-  await addData(page)
-    .getByRole("button", { name: "Create a send token" })
-    .click();
-  const made = addData(page).getByRole("group", { name: "New send token" });
-  await expect(made).toBeVisible();
-  // Tall enough for the token, the prompt and Send over HTTP.
-  await page.setViewportSize({ width: 1280, height: 1560 });
+  // Its API key, shown once, and the code that sends with it.
   await expect(
-    addData(page).getByRole("figure", { name: "pieces.json" }),
-  ).toBeInViewport();
-  await shot(page, "data", "api-source-send");
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await made.getByRole("button", { name: "Done" }).click();
-  await addData(page).getByRole("button", { name: "Done" }).click();
-  await expect(page).toHaveURL(/\/data\/connections\/conn_/);
-  const id = new URL(page.url()).pathname.split("/").pop()!;
+    addData(page).getByRole("group", { name: "New API key" }),
+  ).toBeVisible();
+  await expect(
+    addData(page).getByText("Waiting for your first record"),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await shot(page, "data", "api-source-send-records");
+  const id = new URL(page.url()).searchParams.get("source")!;
 
-  // An app sends order lines; they sync into the source's table.
+  // An app sends order lines; once they sync, they can go in an ontology.
   expect((await mock.sendPieces(id, { pieces: ORDER_LINES })).status).toBe(200);
+  await expect(
+    page.getByRole("button", { name: "Draft with this data" }),
+  ).toBeEnabled({ timeout: 20_000 });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await shot(page, "data", "api-source-add-to-ontology");
+
+  await page.goto(`/data/connections/${id}`);
   await expect(page.getByRole("grid", { name: "Fields" })).toContainText(
     "unit_price",
     { timeout: 20_000 },
@@ -478,7 +480,7 @@ test("data: an API source, its send panel and its page", async ({ page }) => {
     { timeout: 20_000 },
   );
   await page.waitForTimeout(800);
-  await shot(page, "data", "api-source");
+  await shot(page, "data", "api-source-page");
 
   // Generate reads it through mappings, or by entity extraction.
   await page.goto(`${CONTRACTS}/generate`);
@@ -488,7 +490,7 @@ test("data: an API source, its send panel and its page", async ({ page }) => {
   await shot(
     page,
     "ontology",
-    "generate-api-sources",
+    "generate-api-source-records",
     page.locator(".hf-panel", { has: sources }),
   );
 });

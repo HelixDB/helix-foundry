@@ -3759,7 +3759,7 @@ export const STEP_COPY: Record<
     // A local build offers no API source (data-api.ts's connectorKindsQuery).
     text: SELF_HOSTED
       ? "What Foundry’s agent drafts from: synced tables, table files, and folders of contracts, notes and other text. Any will do."
-      : "What Foundry’s agent drafts from: synced tables, pieces your agents send, table files, and folders of contracts, notes and other text. Any will do.",
+      : "What Foundry’s agent drafts from: synced tables, records your own app sends, table files, and folders of contracts, notes and other text. Any will do.",
   },
   goal: { title: "Goal", text: "Describe the questions you want to answer." },
   review: {
@@ -4005,11 +4005,11 @@ export function generationSources(
               `These sources hold ${countText(counted, "table")} and one draft reads at most ${MAX_TABLES}, table files included. Untick connectors or sets until it’s ${MAX_TABLES} or fewer.`,
             )
           : empty.length
-            ? blocked(lacking(empty, "no pieces yet"))
+            ? blocked(lacking(empty, "no records yet"))
             : unnamed.length
               ? blocked(lacking(unnamed, "no text field"))
               : undocumented.length
-                ? blocked(lacking(undocumented, "no pieces as documents yet"))
+                ? blocked(lacking(undocumented, "no records as documents yet"))
                 : !picked.length && !events.length && !docs.files && !docs.text
                   ? blocked(
                       syncing.length || docs.reading
@@ -4017,7 +4017,7 @@ export function generationSources(
                         : connectors.some(hasTables) ||
                             sources.some(pieces) ||
                             facts.sets.length
-                          ? `Choose a synced connector, ${sources.some(pieces) ? "an API source with pieces, " : ""}or a set holding documents Foundry reads.`
+                          ? `Choose a synced connector, ${sources.some(pieces) ? "an API source with records, " : ""}or a set holding documents Foundry reads.`
                           : "Connect your data or upload documents to continue.",
                     )
                   : {
@@ -4128,11 +4128,36 @@ export function generationPicks(
 }
 
 /**
+ * The API sources a link names with their modes (paths.generate's
+ * `<id>:structured` or `<id>:extraction`, apart by commas); a mode a link
+ * doesn't spell is dropped.
+ *
+ * @example
+ * eventSourceLinks("e1:structured,e2:other"); // [["e1", "FOUNDRY_EVENT_SOURCE_MODE_STRUCTURED"]]
+ */
+export const eventSourceLinks = (
+  link: string | null,
+): [string, FoundryEventSourceMode][] =>
+  (link || "").split(",").flatMap((entry) => {
+    const at = entry.lastIndexOf(":"),
+      mode = (
+        Object.entries(EVENT_SOURCE_MODE_WORDS) as [
+          FoundryEventSourceMode,
+          string,
+        ][]
+      ).find(([, word]) => word === entry.slice(at + 1))?.[0];
+    return at > 0 && mode
+      ? [[entry.slice(0, at), mode] as [string, FoundryEventSourceMode]]
+      : [];
+  });
+
+/**
  * The API sources Generate starts with, each with its mode: those an
  * `?event_sources=` link names (paths.generate's `<id>:structured` or
  * `<id>:extraction`, "" for none), else those the current version's
  * generation read (`drafted`, through its tables and its sets;
- * generationPicks, with the workspace's `sets`), none without one. Ids
+ * generationPicks, with the workspace's `sets`), none without one; and the
+ * ones `added` (`?add_event_source=`) names beside either. Ids
  * that aren't an API source of the workspace, and modes a link doesn't
  * spell, are dropped; an id named twice keeps its first mode.
  *
@@ -4151,26 +4176,16 @@ export function startingEventSources(
   drafted: Pick<OntologyGeneration, "tables" | "documentSetIds"> | undefined,
   connectors: readonly Connector[],
   sets: readonly FoundryDocumentSet[],
+  added: string | null = null,
 ): Map<string, FoundryEventSourceMode> {
-  const modes = Object.entries(EVENT_SOURCE_MODE_WORDS) as [
-    FoundryEventSourceMode,
-    string,
-  ][];
-  const wanted: [string, FoundryEventSourceMode][] =
-    prefill === null
-      ? generationPicks(drafted, connectors, sets).eventSources.map((p) => [
-          p.connectorId,
-          p.mode,
-        ])
-      : prefill
-          .split(",")
-          .flatMap((entry): [string, FoundryEventSourceMode][] => {
-            const at = entry.lastIndexOf(":"),
-              mode = modes.find(
-                ([, word]) => word === entry.slice(at + 1),
-              )?.[0];
-            return at > 0 && mode ? [[entry.slice(0, at), mode]] : [];
-          });
+  const wanted: [string, FoundryEventSourceMode][] = [
+    ...(prefill === null
+      ? generationPicks(drafted, connectors, sets).eventSources.map(
+          (p): [string, FoundryEventSourceMode] => [p.connectorId, p.mode],
+        )
+      : eventSourceLinks(prefill)),
+    ...eventSourceLinks(added),
+  ];
   return new Map(
     wanted.filter(
       ([id], i) =>
@@ -4257,7 +4272,7 @@ function walk<Id extends string>(
  * - Your company: optional; ready once its site is researched, with how
  *   many questions have an answer.
  * - Connect your data or upload documents: at least one source, any kind
- *   (generationSources): a synced connector, an API source with pieces, a
+ *   (generationSources): a synced connector, an API source with records, a
  *   table file that has been read, or a set holding text; at most
  *   MAX_TABLES tables, table files and API sources and MAX_GENERATION_SETS
  *   sets. Ids of sets and API sources that are gone are dropped.

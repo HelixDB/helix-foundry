@@ -1004,6 +1004,17 @@ foundry:
     # deployment's only: a standalone install's Slack is Helix's relay.
     user_search: ""
 
+  gmail:
+    # Workspaces are the workspace ids whose people may connect their Gmail;
+    # empty, the default, is none, and nothing names them all.
+    workspaces: []
+    # ClientID and ClientSecret are the Google OAuth client's.
+    client_id: ""
+    client_secret: ""
+    # SiteURL is the Foundry site's origin, whose /gmail/connected Google
+    # returns a sign-in to.
+    site_url: ""
+
   onboarding:
     research:
       # PerUserPerHour is how many calls one person makes in an hour:

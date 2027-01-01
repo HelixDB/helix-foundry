@@ -385,6 +385,18 @@ export const mock = {
     slackSearchScopes?: string[];
     slackSearchRevoked?: boolean;
     slackConnectUser?: string;
+    // A person's own Gmail for Founder: offered, the workspace on its own AI
+    // provider, Google ending the sign-in at the next read, Google asking the
+    // person before each read of outside mail, how long its questions stay
+    // open, Founder writing which choice to make, and how many days ahead a
+    // chat's 30 are read (mock/routes/gmail.ts).
+    gmail?: boolean;
+    gmailOwnProvider?: boolean;
+    gmailRevoked?: boolean;
+    gmailNeedsApproval?: boolean;
+    gmailApprovalMs?: number;
+    gmailUrges?: boolean;
+    gmailClockDays?: number;
     slackBackfillMs?: number;
     slackLossyDays?: number;
   }) =>

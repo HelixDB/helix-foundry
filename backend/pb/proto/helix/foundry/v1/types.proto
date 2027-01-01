@@ -673,8 +673,14 @@ message EventsConnectorConfig {
   // What each piece is, for people and Foundry's agent; at most 1000
   // characters. Absent on update leaves it unchanged.
   optional string description = 1;
-  // Output only: the top-level fields its pieces have carried, by name, each
-  // with the JSON type it holds. Ignored on create and update.
+  // The source's top-level fields, by name, each with the JSON type it
+  // holds: those declared here and those its pieces have carried. On create,
+  // they say what its pieces will carry: a piece that holds one as another
+  // type is refused, one may leave a field out, and one may add fields. None
+  // learns every field from what is sent. On update, they replace the
+  // declared fields of a source nothing was ever sent to (none leaves them
+  // unchanged); after its first send any but those it has are refused with
+  // FAILED_PRECONDITION. A type of null is decided by the first value.
   repeated EventSourceField fields = 2;
   // The top-level field holding each piece's text: the body of the piece's
   // document in the source's own set, which entity extraction reads. It
@@ -684,6 +690,11 @@ message EventsConnectorConfig {
   // source then has no documents and no extraction. Changing it re-renders
   // the newest pieces in one full sync.
   optional string text_field = 3;
+  // The field of its maker's records whose value is each piece's id, for the
+  // code its page writes: "id" when they carry it under that name, beside
+  // the data. Foundry reads the id from the piece, never by this name.
+  // Absent on update leaves it unchanged; "" clears it.
+  optional string id_field = 4;
 }
 
 // ClayConnectorConfig is a Clay source: the rows of a Clay table, which an
@@ -4960,6 +4971,10 @@ message FoundryAgentThread {
   FoundryThreadSettle settle_mark = 10;
   // When settle_mark was set; unset without one.
   google.protobuf.Timestamp settle_marked_at = 11;
+  // When Foundry deletes it: set only on a thread that read its person's
+  // Gmail, 30 days after it first did. Such a thread reads nothing but their
+  // mail from then on.
+  google.protobuf.Timestamp deletes_at = 12;
 }
 
 // FoundryThreadSettle is a settle mark a person sets on their thread.
@@ -5131,7 +5146,8 @@ message FoundryAgentTurn {
   // What the turn asked its person (helix_foundry_ask_person), which it
   // ended waiting on (its finished event's reason asked); unset when it asked
   // nothing. The person answers it (SendFoundryAgentMessage with answers)
-  // while it is the thread's newest turn and done.
+  // while it is the thread's newest turn and done. Set too when Google asked
+  // them (asked.gmail).
   FoundryAgentAsked asked = 16;
   // An answers turn's: the turn it answers, and the person's answers.
   FoundryAgentAnswers answers = 17;
@@ -5161,10 +5177,45 @@ enum FoundryAgentSurface {
 // FoundryAgentAsked is what a turn asked its person: 1 to 4 questions of the
 // Assistant's own (ids q1, q2, ...), or a generation's waiting round,
 // relayed as its agent wrote it, under its own question ids (generation
-// set). Each question is the agent's words, plain text.
+// set). Each question is the agent's words, plain text. Or Google asked them
+// itself, before it lets a message of theirs be read (gmail set, and no
+// questions).
 message FoundryAgentAsked {
   repeated AgentQuestion questions = 1;
   FoundryAgentAskedGeneration generation = 2;
+  FoundryAgentGmailApproval gmail = 3;
+}
+
+// FoundryAgentGmailApproval is what Google asks a person before it lets
+// Founder read some of their Gmail. Its asks are filled only by
+// GetFoundryAgentThread, for the thread's person, while they can be answered
+// (a day at most, until the thread goes on): a turn's event, and every other
+// route, has none. None from GetFoundryAgentThread: the questions are closed.
+message FoundryAgentGmailApproval {
+  repeated FoundryAgentGmailAsk asks = 1;
+}
+
+// FoundryAgentGmailAsk is one of Google's questions, about one call of the
+// turn. message and title are Google's words, holding what someone wrote in
+// an email: untrusted. SendFoundryAgentMessage answers all of a turn's at
+// once, each with id as question_id and one choice's value as its one option.
+message FoundryAgentGmailAsk {
+  // The call's id, its tool_use_id in the turn's events.
+  string id = 1;
+  // Google's name for what Founder calls: search_threads or get_thread.
+  string tool = 2;
+  // Markdown.
+  string message = 3;
+  string title = 4;
+  // Google's, in its order; the one that refuses is DENY_ONCE.
+  repeated FoundryAgentGmailChoice choices = 5;
+}
+
+// FoundryAgentGmailChoice is one answer Google takes: its value, and Google's
+// words for it.
+message FoundryAgentGmailChoice {
+  string value = 1;
+  string label = 2;
 }
 
 // FoundryAgentAskedGeneration is a generation whose questions a turn relayed,
@@ -5178,7 +5229,11 @@ message FoundryAgentAskedGeneration {
 
 // FoundryAgentAnswers are the person's answers to the questions turn_id
 // asked: one per question at most, as AgentQuestionAnswer says; a question
-// left out (only one that isn't blocking) is left to the Assistant.
+// left out (only one that isn't blocking) is left to the Assistant. Google's
+// (FoundryAgentGmailApproval) are all answered, on Foundry's site alone, and
+// what the person chose is kept only until the turn sends it: a turn read back
+// has no answers to them, so a client gives other choices a client token of
+// their own.
 message FoundryAgentAnswers {
   string turn_id = 1;
   repeated AgentQuestionAnswer answers = 2;
@@ -5875,6 +5930,42 @@ enum FoundrySlackConversationType {
   FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM = 3;
   // Their direct messages (search:read.im).
   FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE = 4;
+}
+
+// FoundryGmail is a person's own Gmail sign-in, which Founder reads their mail
+// with as them, live, in their own threads, keeping none of it.
+message FoundryGmail {
+  FoundryGmailAvailability availability = 1;
+  FoundryGmailState state = 2;
+  // The address Founder reads; empty when not connected. Answered to the
+  // person themselves alone.
+  string address = 3;
+  // When they last signed in; unset when not connected.
+  google.protobuf.Timestamp connected_at = 4;
+}
+
+// FoundryGmailAvailability is whether a member may sign in now, and Founder
+// read as them.
+enum FoundryGmailAvailability {
+  FOUNDRY_GMAIL_AVAILABILITY_UNSPECIFIED = 0;
+  FOUNDRY_GMAIL_AVAILABILITY_OFFERED = 1;
+  // foundry.gmail doesn't list the workspace, Founder is off, or this is a
+  // standalone install.
+  FOUNDRY_GMAIL_AVAILABILITY_OFF = 2;
+  // The workspace runs Founder on its own AI provider, which mail is never
+  // sent to: whoever runs it could read what it is sent.
+  FOUNDRY_GMAIL_AVAILABILITY_OWN_AI_PROVIDER = 3;
+}
+
+// FoundryGmailState is where a person's sign-in stands.
+enum FoundryGmailState {
+  FOUNDRY_GMAIL_STATE_UNSPECIFIED = 0;
+  FOUNDRY_GMAIL_STATE_NOT_CONNECTED = 1;
+  FOUNDRY_GMAIL_STATE_CONNECTED = 2;
+  // Google ended the sign-in (revoked, or their password changed). Not signed
+  // in to again within 7 days, it is deleted with the threads that read mail
+  // through it.
+  FOUNDRY_GMAIL_STATE_NEEDS_SIGN_IN = 3;
 }
 
 // FoundrySlackAccessRequest is a Slack user who asked to use a standalone

@@ -39,6 +39,7 @@ const (
 	AreaSlack
 	AreaSettings
 	AreaAudit
+	AreaGmail
 	areaCount
 )
 
@@ -59,6 +60,7 @@ var areaKeys = [...]string{
 	AreaSlack:       "slack",
 	AreaSettings:    "settings",
 	AreaAudit:       "audit",
+	AreaGmail:       "gmail",
 }
 
 // Every area has a key: the table is as long as the set.

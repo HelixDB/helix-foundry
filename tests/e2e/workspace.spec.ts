@@ -339,7 +339,7 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
     ).toHaveAttribute("aria-valuetext", said);
   for (const [table, label, value] of [
     ["Documents", "A text document", "1 MB"],
-    ["Synced data", "Send tokens per API source", "10"],
+    ["Synced data", "API keys per API source", "10"],
   ])
     await expect(
       limits

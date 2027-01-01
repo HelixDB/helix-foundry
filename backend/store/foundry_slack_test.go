@@ -533,7 +533,8 @@ func purged(t *testing.T, threadID string) bool {
   AND (SELECT COUNT(*)=0 FROM foundry_agent_events e JOIN foundry_agent_turns t ON t.id=e.turn_id WHERE t.thread_id=?)
   AND (SELECT COUNT(*)>0 AND SUM(input<>'' AND kind='message')=0 AND SUM(page_context IS NOT NULL)=0 AND SUM(asked IS NOT NULL)=0
        FROM foundry_agent_turns WHERE thread_id=?)
-  AND (SELECT COUNT(*)=0 FROM foundry_slack_threads WHERE agent_thread_id=?)`, threadID, threadID, threadID, threadID, threadID, threadID)
+  AND (SELECT COUNT(*)=0 FROM foundry_gmail_approvals a JOIN foundry_agent_turns t ON t.id=a.turn_id WHERE t.thread_id=?)
+  AND (SELECT COUNT(*)=0 FROM foundry_slack_threads WHERE agent_thread_id=?)`, threadID, threadID, threadID, threadID, threadID, threadID, threadID)
 }
 
 func TestFoundrySlackThreadPurge(t *testing.T) {

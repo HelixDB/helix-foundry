@@ -369,8 +369,9 @@ func TestAHelpersCLICallsTheAssistantsToolsAsThePerson(t *testing.T) {
 		assert.True(t, Tools[tool.Name], tool.Name)
 	}
 	assert.Contains(t, names, toolPrepare)
-	// Nor Slack's search: a CLI keeps tool results on the machine.
-	for _, name := range []string{"helix_foundry_execute_operation", "helix_foundry_send_pieces", "helix_list_workspaces", toolSlackSearch} {
+	// Nor what reads the person's Slack or Gmail: a CLI keeps tool results on
+	// the machine, and its subscription's provider reads them.
+	for _, name := range []string{"helix_foundry_execute_operation", "helix_foundry_send_pieces", "helix_list_workspaces", toolSlackSearch, toolMailSearch, toolMailRead} {
 		assert.NotContains(t, names, name)
 	}
 	assert.Equal(t, []actorRef{{user, ws}}, actorsOf(h), "the tools act as the turn's person, in its workspace")

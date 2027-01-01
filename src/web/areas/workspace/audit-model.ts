@@ -85,6 +85,7 @@ export const AREA_LABELS: Record<FoundryAuditArea, string> = {
   FOUNDRY_AUDIT_AREA_SLACK: "Slack",
   FOUNDRY_AUDIT_AREA_SETTINGS: "Settings",
   FOUNDRY_AUDIT_AREA_AUDIT: "Audit log",
+  FOUNDRY_AUDIT_AREA_GMAIL: "Gmail",
 };
 
 /** How a change reached Foundry, as the Source filter names it. */
@@ -145,6 +146,7 @@ export const RESOURCE_LABELS: Record<FoundryAuditResourceType, string> = {
   FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY: "Slack relay",
   FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK: "Local install’s Slack link",
   FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN: "Subgraph plan",
+  FOUNDRY_AUDIT_RESOURCE_TYPE_GMAIL_ACCOUNT: "Gmail sign-in",
 };
 
 /** A system actor's worker; a key this release doesn't know shows as itself. */
@@ -688,6 +690,18 @@ export const ACTION_LABELS: Record<
   FOUNDRY_AUDIT_ACTION_LOAD_RETRIED: {
     label: "Continued a load",
     area: "FOUNDRY_AUDIT_AREA_ONTOLOGY",
+  },
+  FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED: {
+    label: "Started connecting Gmail",
+    area: "FOUNDRY_AUDIT_AREA_GMAIL",
+  },
+  FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED: {
+    label: "Connected Gmail",
+    area: "FOUNDRY_AUDIT_AREA_GMAIL",
+  },
+  FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED: {
+    label: "Disconnected Gmail",
+    area: "FOUNDRY_AUDIT_AREA_GMAIL",
   },
 };
 

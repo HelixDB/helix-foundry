@@ -1,9 +1,12 @@
 package foundryagentworker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +20,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/integration"
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/slack"
 	"github.com/helixdb/helix-foundry/backend/slack/slackuser"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
@@ -306,4 +310,105 @@ func TestNewSearchesSlackOnlyWhenOn(t *testing.T) {
 	task, err = New(d)
 	require.NoError(t, err)
 	assert.Nil(t, task.runner.(*agent.Runner).SlackSearch, "the Slack bot off, its search is too")
+}
+
+// sweeps counts the sweeps of threads that read Gmail.
+type sweeps struct {
+	mu     sync.Mutex
+	limits []int
+	err    error
+	swept  chan struct{}
+}
+
+func (s *sweeps) SweepFoundryGmail(_ context.Context, limit int) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.limits = append(s.limits, limit)
+	select {
+	case s.swept <- struct{}{}:
+	default:
+	}
+	return 1, s.err
+}
+
+// With a workspace on foundry.gmail's list, Founder reads its people's mail as
+// them, which needs the host's people and the connectors' keyring; with none,
+// it reads no one's.
+func TestNewReadsMailOnlyForListedWorkspaces(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Foundry.Agent.Enabled = true
+	cfg.Foundry.AI.Default = config.AIDefault{Provider: "anthropic", APIKey: "sk-ant-helix-0123456789", Models: config.AIModels{
+		Draft: "claude-opus-5-5", Ask: "claude-sonnet-5-5", Extract: "claude-haiku-5-5", Verify: "claude-sonnet-5-5"}}
+	d := Deps{Cfg: &cfg, DB: foundrystore.Unimplemented{}, Sessions: noSessions{}, People: people{}}
+	task, err := New(d)
+	require.NoError(t, err)
+	assert.Nil(t, task.runner.(*agent.Runner).Mail, "no list is no one")
+
+	cfg.Foundry.Gmail = config.GmailConfig{Workspaces: []string{"ws-1"}, ClientID: "id", ClientSecret: "secret", SiteURL: "https://foundry.example.com"}
+	_, err = New(d)
+	assert.ErrorContains(t, err, "keyring")
+	cfg.Foundry.Connectors.CurrentKeyID = "k1"
+	cfg.Foundry.Connectors.CurrentKey = "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE="
+	d.People = nil
+	_, err = New(d)
+	assert.ErrorContains(t, err, "people")
+	d.People = people{}
+	task, err = New(d)
+	require.NoError(t, err)
+	mail := task.runner.(*agent.Runner).Mail
+	assert.True(t, mail.Offered("ws-1"))
+	assert.False(t, mail.Offered("ws-2"))
+}
+
+// What Founder's reading of mail left is erased whether or not Founder, or
+// Gmail, is on.
+func TestSweepsMailWithFounderOff(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Foundry.Agent.Enabled = false
+	task, err := New(Deps{Cfg: &cfg, DB: foundrystore.Unimplemented{}})
+	require.NoError(t, err)
+	require.NotNil(t, task.mail, "the store sweeps")
+	s := &sweeps{swept: make(chan struct{}, 1), err: errors.New("down")}
+	task.mail = s
+	task.cfg.HTTP.Listen = "127.0.0.1:0"
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- task.Start(ctx) }()
+	select {
+	case <-s.swept:
+	case <-time.After(10 * time.Second):
+		t.Error("nothing was swept")
+	}
+	cancel()
+	require.NoError(t, task.Stop(context.Background()))
+	<-done
+	assert.Equal(t, maxSweptMail, s.limits[0])
+
+	none, err := New(Deps{Cfg: &cfg})
+	require.NoError(t, err)
+	assert.Nil(t, none.mail, "without a store there is nothing to sweep")
+}
+
+// The failure of a turn whose thread read mail is logged by its class: the
+// provider's words may quote the prompt.
+func TestAMailTurnsFailureIsLoggedByClass(t *testing.T) {
+	failure := &agent.Failure{Message: "The model provider refused Founder's call", Permanent: true, Err: errors.New("invalid prompt: canary-body")}
+	for mailRead, quoted := range map[bool]bool{true: false, false: true} {
+		var lines bytes.Buffer
+		ctx := log.Into(context.Background(), slog.New(slog.NewJSONHandler(&lines, nil)))
+		task, _ := newTask(nil)
+		task.runner = mailRunner{err: failure, mailRead: mailRead}
+		task.process(ctx, &model.FoundryAgentTurn{ID: "turn-1", Attempts: 1})
+		assert.Contains(t, lines.String(), failure.Message)
+		assert.Equal(t, quoted, strings.Contains(lines.String(), "canary-body"), "read mail: %v", mailRead)
+	}
+}
+
+type mailRunner struct {
+	err      error
+	mailRead bool
+}
+
+func (r mailRunner) Run(context.Context, *model.FoundryAgentTurn) (*agent.Attempt, error) {
+	return &agent.Attempt{MailRead: r.mailRead}, r.err
 }

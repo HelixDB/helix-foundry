@@ -327,6 +327,9 @@
         "connectors"
       ]
     },
+    "FoundryService_DeleteFoundryGmail": {
+      "need": "free"
+    },
     "FoundryService_DeleteFoundryLoad": {
       "need": "edit",
       "areas": [
@@ -434,6 +437,9 @@
       "areas": [
         "connectors"
       ]
+    },
+    "FoundryService_FinishFoundryGmail": {
+      "need": "free"
     },
     "FoundryService_FinishFoundrySlackInstall": {
       "need": "edit",
@@ -577,6 +583,9 @@
         "settings",
         "ontologies"
       ]
+    },
+    "FoundryService_GetFoundryGmail": {
+      "need": "free"
     },
     "FoundryService_GetFoundryLoad": {
       "need": "view",
@@ -1159,6 +1168,9 @@
       "areas": [
         "connectors"
       ]
+    },
+    "FoundryService_StartFoundryGmail": {
+      "need": "free"
     },
     "FoundryService_StartFoundryRelayLink": {
       "need": "edit",

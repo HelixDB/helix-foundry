@@ -143,20 +143,23 @@ export type FounderThread = {
   // Started in Slack (its first turn's surface), through Helix Foundry's
   // Slack app.
   slack: boolean;
+  // It read its person's Gmail, so nothing reads it ahead of its opening.
+  mail: boolean;
 };
 
 /**
  * Founder's threads as the sidebar lists them, in the list's order (newest
  * first): untitled ones named so, dated by their last activity, else by
- * their start, live ones said so, and those started in Slack said so.
+ * their start, live ones said so, and those started in Slack or that read
+ * their person's Gmail said so.
  *
  * @example
  * founderThreads([
  *   { id: "t1", title: "Unpaid invoices", updatedAt: "2026-11-16T09:00:00Z", live: true },
  *   { id: "t2", createdAt: "2026-11-15T09:00:00Z", surface: "FOUNDRY_AGENT_SURFACE_SLACK" },
  * ]);
- * // [{ id: "t1", title: "Unpaid invoices", last: "2026-11-16T09:00:00Z", live: true, slack: false },
- * //  { id: "t2", title: "Untitled", last: "2026-11-15T09:00:00Z", live: false, slack: true }]
+ * // [{ id: "t1", title: "Unpaid invoices", last: "2026-11-16T09:00:00Z", live: true, slack: false, mail: false },
+ * //  { id: "t2", title: "Untitled", last: "2026-11-15T09:00:00Z", live: false, slack: true, mail: false }]
  * founderThreads(undefined); // []
  */
 export function founderThreads(
@@ -168,6 +171,7 @@ export function founderThreads(
     last: t.updatedAt || t.createdAt || "",
     live: t.live === true,
     slack: t.surface === "FOUNDRY_AGENT_SURFACE_SLACK",
+    mail: !!t.deletesAt,
   }));
 }
 

@@ -46,6 +46,7 @@ import type {
   RelayLinkFailure,
   RelayLinkRefusal,
 } from "./areas/workspace/relay-api";
+import type { GmailFailure } from "./areas/data/gmail-api";
 import type { FeedbackKind } from "./feedback";
 import type { SignInError } from "./sign-in";
 import { inAppBrowser, type InApp, type InAppBrowser } from "./in-app-browser";
@@ -244,6 +245,9 @@ export type AnalyticsEvents = {
   // the sample a link below (sample_clicked).
   onboarding_shown: undefined;
   onboarding_own_data_clicked: undefined;
+  // A link to a setup Helix prepared for a company opened the wizard filled
+  // in, or found nothing. Never whose it was.
+  prepared_setup_opened: { outcome: "found" | "missing" | "failed" };
   // The new-ontology wizard's step on screen (a workspace's first ontology
   // of its own, or another), and why creating it failed.
   ontology_step_shown: { step: WizardStepId; first: boolean };
@@ -618,6 +622,13 @@ export type AnalyticsEvents = {
   slack_search_connected: { conversations: "all" | "some" };
   slack_search_connect_failed: { reason: SlackConnectFailure };
   slack_search_disconnected: undefined;
+  // A person's own Gmail for Founder (Connectors › Gmail,
+  // /gmail/connected): leaving for Google, back signed in or why not, and
+  // signing out. Never an address, a count or what was searched for.
+  gmail_connect_started: undefined;
+  gmail_connected: undefined;
+  gmail_connect_failed: { reason: GmailFailure };
+  gmail_disconnected: undefined;
   // Connectors › Slack's mode: each linked person as themselves, or the
   // shared bot (turned on or off by an owner or admin).
   slack_mode_changed: { mode: "per_person" | "bot" };

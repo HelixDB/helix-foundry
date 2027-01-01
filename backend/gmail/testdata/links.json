@@ -1,0 +1,19 @@
+[
+  {"link": "https://mail.google.com/mail/?authuser=ada%40example.com#all/18c2f0a1b2c3d4e5", "opens": true},
+  {"link": "https://mail.google.com/mail/?authuser=ada%2Bnews%40example.com#all/18c2", "opens": true},
+  {"link": "https://mail.google.com/mail/?authuser=ada@example.com#all/18c2", "opens": false, "why": "the address isn't escaped"},
+  {"link": "http://mail.google.com/mail/?authuser=ada%40example.com#all/18c2", "opens": false, "why": "not https"},
+  {"link": "https://mail.google.com/mail/?authuser=ada%40example.com&view=cm&to=eve%40example.com#all/18c2", "opens": false, "why": "a compose address"},
+  {"link": "https://mail.google.com/mail/?view=cm&fs=1&to=eve%40example.com&body=hello", "opens": false, "why": "a compose address"},
+  {"link": "https://mail.google.com/mail/u/0/#all/18c2", "opens": false, "why": "names no account"},
+  {"link": "https://mail.google.com/mail/?authuser=ada%40example.com#inbox/18c2", "opens": false, "why": "another view"},
+  {"link": "https://mail.google.com/mail/?authuser=ada%40example.com#all/18C2", "opens": false, "why": "an id is lowercase"},
+  {"link": "https://mail.google.com/mail/?authuser=ada%40example.com#all/", "opens": false, "why": "no thread"},
+  {"link": "https://mail.google.com/mail/?authuser=ada%40example.com#all/18c2?compose=new", "opens": false, "why": "more than the thread"},
+  {"link": "https://mail.google.com/mail/?authuser=#all/18c2", "opens": false, "why": "no account"},
+  {"link": "https://mail.google.com.example.com/mail/?authuser=ada%40example.com#all/18c2", "opens": false, "why": "another host"},
+  {"link": "https://mail.google.com@example.com/mail/?authuser=ada%40example.com#all/18c2", "opens": false, "why": "another host"},
+  {"link": "https://example.com/?u=https://mail.google.com/mail/?authuser=ada%40example.com#all/18c2", "opens": false, "why": "another host"},
+  {"link": "javascript:https://mail.google.com/mail/?authuser=ada%40example.com#all/18c2", "opens": false, "why": "another scheme"},
+  {"link": "https://mail.google.com/mail/?authuser=ada%40example.com#all/18c2\n", "opens": false, "why": "more than the link"}
+]

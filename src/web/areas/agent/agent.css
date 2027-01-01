@@ -464,6 +464,23 @@ summary.ag-work-head:focus-visible {
   font-size: var(--hf-text-xs);
   overflow-wrap: anywhere;
 }
+/* A Gmail step's emails: each by its number, and its link. */
+.ag-mail-found {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--hf-text-sm);
+}
+.ag-mail-found li {
+  display: flex;
+  gap: var(--hf-space-15);
+}
+.ag-mail-found a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .ag-code {
   max-height: 220px;
   margin: 0;
@@ -506,6 +523,112 @@ summary.ag-work-head:focus-visible {
 }
 .ag-msg--person .qf-summary {
   min-width: 0;
+}
+/* Google's question before a read of mail: Google's words set apart on
+   their own ground, over the choices it gives. */
+.ag-google {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hf-space-2);
+}
+.ag-google-head,
+.ag-google-ask {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hf-space-1);
+}
+.ag-google p {
+  margin: 0;
+}
+.ag-google-tool {
+  color: var(--hf-text);
+  font-size: var(--hf-text-base);
+  font-weight: 600;
+}
+.ag-google-words {
+  display: grid;
+  gap: 6px;
+  padding: 10px var(--hf-space-15);
+  border-radius: var(--hf-radius);
+  background: var(--hf-sunken);
+}
+.ag-google-from {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+}
+/* No word of an email reorders or runs out of its box. */
+.ag-google-words blockquote {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--hf-text);
+  font-size: var(--hf-text-base);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+.ag-google-choices {
+  display: grid;
+  gap: 2px;
+}
+.ag-google-choice {
+  border-radius: var(--hf-radius);
+  color: var(--hf-text);
+  font-size: var(--hf-text-base);
+}
+.ag-google-choice:hover {
+  background: var(--hf-hover);
+}
+.ag-google-choice.is-chosen {
+  background: var(--hf-accent-soft);
+}
+.ag-google-choice label {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px var(--hf-space-15);
+  cursor: pointer;
+}
+.ag-google-choice label span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ag-google-choice input {
+  appearance: none;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  margin: 1px 0 0;
+  padding: 0;
+  /* The ring says the choice is open: 3:1 in dark. */
+  border: 1.5px solid var(--hf-faint);
+  border-radius: 50%;
+  background: var(--hf-field);
+  box-shadow: none;
+  cursor: inherit;
+}
+.ag-google-choice input:checked {
+  border: 5px solid var(--hf-accent);
+}
+/* What an "always" allows, in line with the choice's words. */
+.ag-google-choice > p {
+  padding: 0 var(--hf-space-15) 10px calc(var(--hf-space-15) + 26px);
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+  line-height: 1.5;
+}
+.ag-google-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hf-space-1) var(--hf-space-15);
+}
+.ag-google-foot .hf-btn {
+  margin-left: auto;
 }
 .ag-card {
   display: grid;
@@ -626,6 +749,25 @@ summary.ag-work-head:focus-visible {
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
+}
+/* A chat that read Gmail: what it can still do, when it goes, a new one. */
+.ag-closed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hf-space-15);
+  padding: 8px 10px 8px 16px;
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-sunken);
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+  line-height: 1.45;
+}
+.ag-closed p {
+  margin: 0;
+}
+.ag-closed .hf-btn {
+  flex: none;
 }
 .ag-box {
   display: grid;

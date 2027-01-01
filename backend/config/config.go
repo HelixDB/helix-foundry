@@ -141,6 +141,7 @@ type Foundry struct {
 	Dashboards  DashboardsConfig  `koanf:"dashboards"`
 	Automations AutomationsConfig `koanf:"automations"`
 	Slack       SlackConfig       `koanf:"slack"`
+	Gmail       GmailConfig       `koanf:"gmail"`
 	Onboarding  OnboardingConfig  `koanf:"onboarding"`
 	Audit       AuditConfig       `koanf:"audit"`
 }
@@ -344,6 +345,11 @@ func (c *Config) validateLocal() error {
 	if c.Foundry.Slack.UserSearch != SlackUserSearchOff {
 		return fmt.Errorf("local mode has no Slack search as each person: remove foundry.slack.user_search")
 	}
+	// Reading a person's Gmail takes a Google OAuth client Google reviewed,
+	// which is Helix's.
+	if c.Foundry.Gmail.On() {
+		return fmt.Errorf("local mode reads no one's Gmail: remove foundry.gmail.workspaces")
+	}
 	return nil
 }
 
@@ -454,6 +460,9 @@ func (c *Config) validateRoles(roles Roles) error {
 		if err := f.Automations.validate(); err != nil {
 			return err
 		}
+	}
+	if err := f.Gmail.validate(roles, f.Agent); err != nil {
+		return err
 	}
 	if err := f.Slack.validate(roles, c.Host.Local, f.Agent); err != nil {
 		return err

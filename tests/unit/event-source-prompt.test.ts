@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { noPosixSh, posixSh, posixShellEnv } from "./posix-sh";
 import {
@@ -8,6 +9,7 @@ import {
   eventSourceSendUrl,
   eventSourcePiecesExample,
   eventSourcePrompt,
+  eventSourceSetupPrompt,
   type EventSourcePromptInput,
 } from "@/web/areas/data/event-source-prompt";
 import { isRefusal, validate } from "../../mock/event-pieces";
@@ -816,5 +818,102 @@ describe("clayBodyExample", () => {
     expect(isRefusal(sent)).toBe(false);
     expect(piece.id).toBe("acme.example");
     expect(Object.values(piece.data)).toContain("acme.example");
+  });
+});
+
+describe("eventSourceSetupPrompt", () => {
+  const given = {
+      origin: "https://foundry.example.com",
+      mcpUrl: "https://mcp.example.com/mcp",
+      eventsUrl: "https://ingest.example.com",
+      workspace: { id: "ws1", name: "Acme" },
+    },
+    made = { id: "c1", name: "Orders", description: "One order.\n# Not mine" },
+    fresh = eventSourceSetupPrompt(given),
+    existing = eventSourceSetupPrompt({ ...given, source: made });
+
+  it("goes from the records to an ontology, making the source only when there is none", () => {
+    expect(headings(fresh)).toEqual([
+      "Send this app’s data to Helix Foundry",
+      "1. Connect to Foundry",
+      "2. Agree on the records",
+      "3. Make the API source",
+      "4. Get the API key",
+      "5. Write the sender",
+      "6. Check they arrived",
+      "7. Add them to an ontology",
+      "Rules",
+    ]);
+    expect(headings(existing)).toEqual([
+      "Send this app’s data to Helix Foundry",
+      "1. Connect to Foundry",
+      "2. Agree on the records",
+      "3. Get the API key",
+      "4. Write the sender",
+      "5. Check they arrived",
+      "6. Add them to an ontology",
+      "Rules",
+    ]);
+    expect(fresh).toContain("run `create_event_source`");
+    expect(fresh).toContain('{"connector_id": "<source id>"');
+  });
+
+  it("names the source it was copied for, its URL and its key page", () => {
+    expect(existing).toContain("“Orders” (`c1`)");
+    expect(existing).toContain("> One order.\n> # Not mine\n");
+    expect(existing).toContain(
+      "POST https://ingest.example.com/v1/sources/c1/pieces",
+    );
+    expect(existing).toContain(
+      "https://foundry.example.com/data/connections/c1?workspace=ws1&token=new",
+    );
+    expect(existing).not.toContain("<source id>");
+    // Without a description it quotes nothing.
+    expect(
+      eventSourceSetupPrompt({
+        ...given,
+        source: { id: "c1", name: "Orders" },
+      }),
+    ).not.toMatch(/^>/m);
+  });
+
+  it("names only tools and operations the Helix MCP has", () => {
+    const dir = new URL("../../backend/integration/", import.meta.url),
+      code = readdirSync(dir)
+        .filter((f) => f.endsWith(".go") && !f.endsWith("_test.go"))
+        .map((f) => readFileSync(new URL(f, dir), "utf8"))
+        .join("\n");
+    for (const text of [fresh, existing]) {
+      const tools = new Set(text.match(/helix_foundry_[a-z_]+/g)),
+        operations = [
+          "create_event_source",
+          "create_ontology",
+          "generate_ontology",
+          "sync_connector",
+        ].filter((o) => text.includes(o));
+      expect(tools.size).toBeGreaterThan(4);
+      for (const name of [...tools, ...operations])
+        expect(code, name).toContain(`"${name}"`);
+    }
+  });
+
+  it("never holds a key, nor has the agent ask for one or send made-up data", () => {
+    for (const text of [fresh, existing]) {
+      expect(text).not.toContain("hx_ev_");
+      expect(text).toContain("Never ask me to paste it here");
+      expect(text).toContain("never send made-up test data");
+      expect(text.endsWith("\n")).toBe(true);
+    }
+  });
+
+  it("shows a request the door can read", () => {
+    const line = fresh
+      .split("\n")
+      .find((l) => l.startsWith('{"client_token"'))!;
+    expect(Object.keys(JSON.parse(line).pieces[0])).toEqual([
+      "id",
+      "occurred_at",
+      "data",
+    ]);
   });
 });

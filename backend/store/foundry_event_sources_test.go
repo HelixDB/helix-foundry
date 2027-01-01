@@ -670,6 +670,84 @@ func TestUpdateEventSource(t *testing.T) {
 		assert.Equal(t, name, stored.Name)
 	})
 
+	// A rename reads the workspace's names before it waits for the source's
+	// row, so by the time a send in flight lets go of it, a plain read would
+	// still see no send, and the schema that send learned would be lost.
+	t.Run("sees a send that commits while a rename waits for the row", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		c := eventSource(t, db, workspaceID, "raced")
+		send, err := testDB.Begin()
+		require.NoError(t, err)
+		defer send.Rollback() //nolint:errcheck // committed below
+		_, err = send.Exec(`SELECT id FROM connectors WHERE id=? FOR UPDATE`, c.ID)
+		require.NoError(t, err)
+
+		name := "Renamed raced"
+		schema, err := events.Declare([]events.Field{{Name: "severity", Type: events.TypeNumber}}, 200)
+		require.NoError(t, err)
+		done := make(chan error, 1)
+		go func() {
+			done <- db.UpdateEventSource(ctx, workspaceID, c.ID, model.EventSourceUpdate{Name: &name, Fields: &model.EventSourceFields{Schema: schema, MaxFields: 200}})
+		}()
+		require.Eventually(t, func() bool {
+			var waiting int
+			err := testDB.QueryRow(`SELECT COUNT(*) FROM information_schema.innodb_trx
+WHERE trx_state='LOCK WAIT' AND trx_query LIKE '%change_cursor%'`).Scan(&waiting)
+			return err == nil && waiting == 1
+		}, 10*time.Second, 200*time.Millisecond) // InnoDB answers from a cache asked again within 100 ms
+		_, err = send.Exec(`UPDATE connectors SET config=JSON_SET(config, '$.schema', CAST('{"severity":"string"}' AS JSON)) WHERE id=?`, c.ID)
+		require.NoError(t, err)
+		_, err = send.Exec(`INSERT INTO foundry_event_batches (id, workspace_id, connector_id, seq, s3_key, events, bytes, first_at, last_at)
+VALUES (?, ?, ?, 1, 'k', 1, 1, NOW(6), NOW(6))`, id.New(), workspaceID, c.ID)
+		require.NoError(t, err)
+		require.NoError(t, send.Commit())
+
+		assert.ErrorIs(t, <-done, store.ErrEventSourceSent)
+		config, _, _, _ := storedEventSource(t, c)
+		assert.Equal(t, map[string]any{"severity": "string"}, config["schema"])
+	})
+
+	// Declared fields are the maker's until the first send, then the sends':
+	// replacing them then would drop a field the rows hold.
+	t.Run("replaces declared fields until something is sent", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		c := eventSource(t, db, workspaceID, "declared")
+		declare := func(fields ...events.Field) error {
+			schema, err := events.Declare(fields, 200)
+			require.NoError(t, err)
+			return db.UpdateEventSource(ctx, workspaceID, c.ID, model.EventSourceUpdate{Fields: &model.EventSourceFields{Schema: schema, MaxFields: 200}})
+		}
+		schema := func() any {
+			config, _, _, _ := storedEventSource(t, c)
+			return config["schema"]
+		}
+		require.NoError(t, declare(events.Field{Name: "severity", Type: events.TypeNumber}))
+		assert.Equal(t, map[string]any{"severity": "number"}, schema())
+
+		// Its text field stays locked in whatever replaces them, and the sync
+		// it queued, which found nothing, sends nothing.
+		require.NoError(t, db.UpdateEventSource(ctx, workspaceID, c.ID, textField("notes")))
+		finishSyncs(t, c)
+		eventCursor(t, c, 0)
+		require.NoError(t, declare(events.Field{Name: "severity", Type: events.TypeString}))
+		assert.Equal(t, map[string]any{"severity": "string", "notes": "string"}, schema())
+		var refused *events.Refusal
+		assert.ErrorAs(t, declare(events.Field{Name: "notes", Type: events.TypeNumber}), &refused)
+
+		sent(t, db, eventSend(t, c, "o", `{"severity":"high"}`))
+		assert.ErrorIs(t, declare(events.Field{Name: "severity", Type: events.TypeNumber}), store.ErrEventSourceSent)
+		assert.Equal(t, map[string]any{"severity": "string", "notes": "string"}, schema())
+		assert.NoError(t, declare(events.Field{Name: "severity", Type: events.TypeString}, events.Field{Name: "notes", Type: events.TypeString}))
+
+		// Merged batches may be gone: the cursor still says something came.
+		eventCursor(t, c, 1)
+		_, err := testDB.Exec(`DELETE FROM foundry_event_batches WHERE connector_id=?`, c.ID)
+		require.NoError(t, err)
+		assert.ErrorIs(t, declare(events.Field{Name: "severity", Type: events.TypeNumber}), store.ErrEventSourceSent)
+	})
+
 	// A rename follows create's rule, and keeping one's own name is no clash.
 	t.Run("refuses a rename to another source's name", func(t *testing.T) {
 		ctx := context.Background()

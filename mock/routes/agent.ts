@@ -43,6 +43,7 @@ import type {
   AgentQuestion,
   AgentQuestionAnswer,
   FoundryAgentEvent,
+  FoundryAgentGmailAsk,
   FoundryAgentThread,
   FoundryAgentThreadGroup,
   FoundryAgentTurn,
@@ -147,6 +148,21 @@ import { heldValueOf, reviewRoutes } from "./reviews";
 import type { WorkflowCall } from "./workflows";
 import { manages } from "./workspaces";
 import { searchSlackAs, slackSearchConnected } from "./slack";
+import {
+  gmailApprovalMs,
+  gmailDeletesAt,
+  gmailExpired,
+  gmailOffer,
+  gmailSignInId,
+  gmailUrges,
+  mailLink,
+  ownProvider,
+  readMail,
+  searchMail,
+  type GmailAccount,
+  type GmailOffer,
+  type MailThread,
+} from "./gmail";
 import { decisionTypes, holdsOne } from "../review-decisions";
 import { BLOCKING } from "../../src/web/areas/reviews/queue";
 
@@ -231,6 +247,17 @@ import { BLOCKING } from "../../src/web/areas/reviews/queue";
 //   connected their Slack for search (./slack.ts, `slackUserSearch`), on the
 //   site: helix_foundry_slack_search as them, whoever they are, its event
 //   keeping only how many, where and the permalinks (slackSearch);
+// - "search my email for …" ("check my inbox …"), where Gmail is offered
+//   (./gmail.ts, `gmail`), on the site: helix_foundry_gmail_search as them,
+//   then helix_foundry_gmail_read_thread on the newest thread found, their
+//   events keeping only how many and the links (mailSearch); not connected,
+//   it says where to connect it. The search marks the thread first, whatever
+//   comes of it, and where Google asks its person first the turn ends on
+//   its questions ("each" or "both" in the message reads every thread found,
+//   one question each), and their answers' turn makes those reads again: from
+//   then on the thread uses nothing but their mail (a call of
+//   anything else shows as not run, "mail_read"), says when it is deleted,
+//   and is gone 30 days on, or with the sign-in it read through;
 // - on a local install, "run new threads on my Claude subscription" (or
 //   "on Codex", once its owner confirmed it in Settings, or "on Foundry's
 //   model") and "revoke the helper" (set_assistant_runtime,
@@ -370,6 +397,9 @@ type StoredThread = {
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
+  // The Gmail sign-in it read its person's mail through, and when first;
+  // null for one that read none (model.FoundryAgentThread.MailRead).
+  mailRead: { signInId: string; at: number } | null;
   // How its person keeps it (PATCH threads/{id}), none of it activity:
   // pinned when, its group ("" none), and its settle mark.
   pinnedAt: string | null;
@@ -397,6 +427,14 @@ type StoredTurn = {
   // What it asked its person (a questions event), and an answers turn's answers.
   asked: FoundryAgentAsked | null;
   answers: FoundryAgentAnswers | null;
+  // What Google asks its person before Founder reads their mail, until they
+  // answer or send anything else: its questions, when they close, and what
+  // Founder does with a choice for each, by its id (mailCalls).
+  google: {
+    asks: FoundryAgentGmailAsk[];
+    expiresAt: number;
+    goOn: (choices: ReadonlyMap<string, string>) => Step[];
+  } | null;
   pageContext: AgentPageContext | null;
   // Where its person reads it; a continuation (an action's result, answers)
   // keeps its turn's.
@@ -719,6 +757,7 @@ const toThread = (t: StoredThread): FoundryAgentThread => {
     runtime: t.runtime,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
+    ...(t.mailRead && { deletesAt: iso(gmailDeletesAt(t.mailRead.at)) }),
     live: state.turns.some((x) => x.threadId === t.id && live(x)),
     ...(first?.surface === "FOUNDRY_AGENT_SURFACE_SLACK" && {
       surface: first.surface,
@@ -801,7 +840,17 @@ const granteeReads = (t: StoredThread, grantee?: MockGrantee) =>
     grantee.seesItems(t.grantedItems) &&
     (!grantee.limit || t.createdAt >= grantee.limit.narrowedAt));
 
-/** The person's thread, unless deleted or not the grantee's to read. */
+/**
+ * Whether the thread is gone: deleted, or it read its person's mail 30 days
+ * ago, or through a Gmail sign-in they have since removed or replaced.
+ */
+const gone = (t: StoredThread) =>
+  !!t.deletedAt ||
+  (!!t.mailRead &&
+    (gmailExpired(t.mailRead.at) ||
+      gmailSignInId(t.workspaceId, t.userId) !== t.mailRead.signInId));
+
+/** The person's thread, unless gone or not the grantee's to read. */
 function threadOf(
   workspaceId: string,
   userId: string,
@@ -813,7 +862,7 @@ function threadOf(
       t.id === threadId &&
       t.workspaceId === workspaceId &&
       t.userId === userId &&
-      !t.deletedAt &&
+      !gone(t) &&
       granteeReads(t, grantee),
   );
 }
@@ -1580,6 +1629,8 @@ type Ask = {
   // The turn offers helix_foundry_slack_search: search is on, the person
   // connected their Slack, and it runs on the site, in a chat.
   searchSlack?: boolean;
+  // What the turn may do with the person's mail; none on a continuation.
+  mail?: GmailOffer;
 };
 
 /** A plan on an ontology's target. */
@@ -1934,6 +1985,9 @@ function reviewAdvice(a: Ask): Step[] | undefined {
 
 /** What the agent does with a person's message. */
 function messageScript(a: Ask, who: Who): Step[] {
+  // Asked about their email, or in a chat that read it: whoever they are too.
+  const mail = mailScript(a);
+  if (mail) return mail;
   // Asked about their Slack: searched as them, whoever they are (a
   // grantee too), once they connected it.
   if (a.searchSlack && SLACK_WORDS.test(a.text)) return slackSearch(a);
@@ -4140,6 +4194,7 @@ export function queueAutomationTurn(p: {
       createdAt: now(),
       updatedAt: now(),
       deletedAt: null,
+      mailRead: null,
       pinnedAt: null,
       groupId: "",
       settle: null,
@@ -4877,6 +4932,7 @@ function queueTurn(
   const t: StoredTurn = {
     asked: null,
     answers: null,
+    google: null,
     surface: "FOUNDRY_AGENT_SURFACE_UNSPECIFIED",
     status: "queued",
     compose: null,
@@ -4908,9 +4964,17 @@ function queueTurn(
     finishedAt: null,
   };
   thread.updatedAt = t.createdAt;
+  // Google's questions close once the thread goes on.
+  for (const x of state.turns) if (x.threadId === thread.id) x.google = null;
   state.turns.push(t);
   return t;
 }
+
+/** What Google still asks in turn `t`. */
+const googleAsks = (t: StoredTurn) =>
+  t.google && Date.now() < t.google.expiresAt ? t.google : undefined;
+/** Whether the caller is a person on the site, and no agent of theirs. */
+const onSite = (req: MockRequest) => req.principal.sessionId !== "agent";
 
 // ---------------------------------------------------------------- routes
 
@@ -5013,13 +5077,15 @@ function execute(req: MockRequest, userId: string) {
     },
   );
   continuation.script = ending(
-    continuationScript(a, {
-      ws,
-      userId,
-      threadId: thread.id,
-      text: "",
-      page: null,
-    }),
+    thread.mailRead
+      ? mailClosed
+      : continuationScript(a, {
+          ws,
+          userId,
+          threadId: thread.id,
+          text: "",
+          page: null,
+        }),
   );
   return ok({
     action: toAction(a),
@@ -5148,6 +5214,9 @@ export const agentRoutes: MockRoute[] = [
       // against them (agentquestion.Check, blocking ones required).
       let reply: { asking: StoredTurn; answers: AgentQuestionAnswer[] } | null =
         null;
+      // What a person chose for each of Google's questions, and what Founder
+      // does with it.
+      let google: Step[] | undefined;
       if (replying) {
         if (!body.threadId)
           return fail(
@@ -5178,9 +5247,19 @@ export const agentRoutes: MockRoute[] = [
             "FOUNDRY_AGENT_QUESTIONS_CLOSED",
             "a draft's questions are answered by an owner or admin, on the generation's page in Foundry",
           );
+        if (
+          asking.asked.gmail &&
+          (!onSite(req) || body.surface === "FOUNDRY_AGENT_SURFACE_SLACK")
+        )
+          return refused(
+            ws,
+            "FOUNDRY_AGENT_QUESTIONS_CLOSED",
+            "Google's questions about your mail are answered by you alone, in Foundry",
+          );
+        // Google's are checked below, once the token is known to be new.
         const checked = checkAnswers(
           asking.asked.questions || [],
-          body.answers?.answers ?? [],
+          asking.asked.gmail ? [] : (body.answers?.answers ?? []),
           false,
         );
         if (typeof checked === "string")
@@ -5227,6 +5306,19 @@ export const agentRoutes: MockRoute[] = [
           turn: toTurn(again),
           thread: toThread(was),
         } satisfies AgentTurnResponse);
+      }
+      if (reply?.asking.asked?.gmail) {
+        const open = googleAsks(reply.asking);
+        if (!open)
+          return refused(
+            ws,
+            "FOUNDRY_AGENT_QUESTIONS_CLOSED",
+            "these questions are no longer open: they were answered, or the conversation went on since",
+          );
+        const choices = mailChoices(open.asks, body.answers?.answers ?? []);
+        if (typeof choices === "string")
+          return fail("INVALID_ARGUMENT", choices);
+        google = open.goOn(choices);
       }
       let thread = body.threadId
         ? threadOf(ws, p.userId, body.threadId, p.grantee)
@@ -5369,6 +5461,7 @@ export const agentRoutes: MockRoute[] = [
           createdAt: now(),
           updatedAt: now(),
           deletedAt: null,
+          mailRead: null,
           pinnedAt: null,
           groupId: "",
           settle: null,
@@ -5476,6 +5569,10 @@ export const agentRoutes: MockRoute[] = [
           // the worker words a pick it can't run.
           (model && knobs.agentModelsRefused?.includes(model)
             ? `The workspace's AI setting no longer offers ${model} at the effort picked: pick another model and send again.`
+            : undefined) ||
+          // Every call sends the chat's earlier answers.
+          (chat.mailRead && ownProvider(ws)
+            ? "This conversation read your Gmail, and the workspace now runs Founder on its own AI provider, which would be sent what it says: start a new chat."
             : undefined);
         if (unusable)
           return [
@@ -5486,21 +5583,27 @@ export const agentRoutes: MockRoute[] = [
               error: unusable,
             }),
           ];
-        const a = {
+        const inFoundry = turn.surface !== "FOUNDRY_AGENT_SURFACE_SLACK";
+        const a: Ask = {
           ws,
           userId: p.userId,
           threadId,
           text: said,
           page: pageContext,
-          // Founder's Slack search, on the site only here: the mock tells
-          // no Slack turn's direct message from a channel's. Never in an
-          // agent's run's thread: its next step goes on from what was said
-          // there.
+          // Founder's Slack search and mail, on the site only here: the
+          // mock tells no Slack turn's direct message from a channel's.
+          // Never in an agent's run's thread: its next step goes on from
+          // what was said there.
           searchSlack:
+            inFoundry &&
             chat.kind === "chat" &&
-            turn.surface !== "FOUNDRY_AGENT_SURFACE_SLACK" &&
             slackSearchConnected(ws, p.userId),
+          mail:
+            inFoundry && chat.kind === "chat"
+              ? gmailOffer(ws, p.userId)
+              : { kind: "off" },
         };
+        if (google) return ending([started, ...google]);
         return reply
           ? ending(answersScript(a, reply.asking, reply.answers))
           : ending(messageScript(a, who));
@@ -5527,7 +5630,7 @@ export const agentRoutes: MockRoute[] = [
           t.workspaceId === req.params.workspaceId &&
           t.userId === p.userId &&
           t.kind === "chat" &&
-          !t.deletedAt &&
+          !gone(t) &&
           granteeReads(t, p.grantee),
       );
       // As the worker has them now: live, titled, active.
@@ -5584,7 +5687,13 @@ export const agentRoutes: MockRoute[] = [
         turns: state.turns
           .filter((x) => x.threadId === t.id)
           .slice(-TURNS)
-          .map(toTurn),
+          .map((x) => {
+            // Google's words are in this answer alone, for its person.
+            const open = onSite(req) && googleAsks(x);
+            return open
+              ? { ...toTurn(x), asked: { gmail: { asks: open.asks } } }
+              : toTurn(x);
+          }),
         actions: state.actions.filter((a) => a.threadId === t.id).map(toAction),
       } satisfies AgentThreadResponse);
     },
@@ -5955,4 +6064,286 @@ function slackSearch(a: Ask): Step[] {
         )}. Open them in Slack for what they say: Foundry keeps none of their text.`;
     }),
   ];
+}
+
+// ---------------------------------------------------------------- Gmail
+
+/** helix_foundry_gmail_search and helix_foundry_gmail_read_thread (backend agent/mail.go). */
+const GMAIL_SEARCH = "helix_foundry_gmail_search",
+  GMAIL_READ = "helix_foundry_gmail_read_thread";
+/** A message that asks Founder to look in the person's mail. */
+const MAIL_WORDS =
+  /\b(?:search|check|read|look|in|through|from)\s+(?:in\s+|through\s+)?my\s+(?:e-?mails?|gmail|inbox|mail)\b/i;
+
+/** A thread that read mail, asked for anything else: the call isn't run, and it says so. */
+const mailClosed: Step[] = [
+  started,
+  call("tu_list", LIST, {}),
+  () => ({
+    type: "tool_result",
+    tool_use_id: "tu_list",
+    name: LIST,
+    is_error: true,
+    not_run: "mail_read",
+  }),
+  said(
+    () =>
+      "This chat read your email, so I can only use Gmail in it. Start a new chat and ask me there.",
+  ),
+];
+
+/** What a message about the person's mail, or in a thread that read it, gets; undefined for any other. */
+function mailScript(a: Ask): Step[] | undefined {
+  const closed = !!state.threads.find((t) => t.id === a.threadId)?.mailRead,
+    asks = MAIL_WORDS.test(a.text);
+  if (asks && a.mail?.kind === "connected")
+    return mailSearch(a.text, a.mail.account);
+  if (closed && asks)
+    return [
+      started,
+      said(
+        () =>
+          "I can’t read your Gmail now: Google ended your sign-in. Sign in again on /data/gmail, then ask me again.",
+      ),
+    ];
+  if (closed) return mailClosed;
+  if (asks && a.mail?.kind === "not_connected")
+    return [
+      started,
+      said(
+        () =>
+          "I can’t read your email yet: you haven’t connected your Gmail. Connect it on /data/gmail, then ask me again.",
+      ),
+    ];
+  return undefined;
+}
+
+/** What one message has Founder do with its person's mail, through every answer to Google. */
+type MailRun = {
+  account: GmailAccount;
+  query: string;
+  // Every thread found is read, not the newest alone.
+  every: boolean;
+  found: readonly MailThread[];
+  read: MailThread[];
+  // Its calls Google gave without asking: what they gave isn't kept, so the
+  // turn an answer makes has them made again (backend turnRun.rereads).
+  unasked: MailCall[];
+  // Its person refused a read: no more mail.
+  denied: boolean;
+  // Google or Foundry gave nothing.
+  refused: boolean;
+};
+/** One of its calls: a search, or a thread read; `again`, one of `unasked` made again. */
+type MailCall = { id: string; threadId?: string; again?: true };
+
+/** Replaces what is left of the turn's script by what `next` makes of what came so far. */
+const then =
+  (next: () => Step[]): Step =>
+  (c) => {
+    c.turn.script.splice(c.turn.shown + 1, Infinity, ...next());
+    return null;
+  };
+
+/**
+ * The person's mail searched as them, and what it found read (mailCalls),
+ * then an answer in Founder's own words that links the threads.
+ */
+function mailSearch(text: string, account: GmailAccount): Step[] {
+  const query =
+    text
+      .replace(MAIL_WORDS, " ")
+      .replace(/[?!.]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 500) || text.slice(0, 500);
+  const run: MailRun = {
+    account,
+    query,
+    every: /\b(?:each|every|both)\b/i.test(text),
+    found: [],
+    read: [],
+    unasked: [],
+    denied: false,
+    refused: false,
+  };
+  return [started, ...mailCalls(run, [{ id: "tu_mail" }])];
+}
+
+/**
+ * One reply's reads of mail, and all that follows: the calls, whose events
+ * keep what the backend's do (agent.MailSearchSummary,
+ * agent.MailThreadSummary: how many, and the links), never a subject, a
+ * sender or a word of the mail. The thread is marked before anything is
+ * read. Where Google asks first, the turn ends on its questions, and with
+ * its person's `choices` the same calls are made again, those they refused
+ * first and those never asked about last; one without approval says no more
+ * than that (`unapproved`), and a refusal by Google is the call's error. Then
+ * the threads a search found are read, or the answer said.
+ */
+function mailCalls(
+  run: MailRun,
+  calls: MailCall[],
+  choices?: ReadonlyMap<string, string>,
+): Step[] {
+  const { account, query } = run,
+    asks: FoundryAgentGmailAsk[] = [];
+  return [
+    ...calls.flatMap(({ id, threadId, again }): Step[] => {
+      const name = threadId ? GMAIL_READ : GMAIL_SEARCH;
+      return [
+        call(id, name, threadId ? { thread_id: threadId } : { query }),
+        (c) => {
+          const thread = state.threads.find((t) => t.id === c.turn.threadId)!;
+          thread.mailRead ??= { signInId: account.id, at: Date.now() };
+          const got = threadId
+            ? readMail(
+                c.workspaceId,
+                c.userId,
+                account,
+                threadId,
+                choices?.get(id),
+              )
+            : searchMail(
+                c.workspaceId,
+                c.userId,
+                account,
+                query,
+                choices?.get(id),
+              );
+          const result = {
+            type: "tool_result",
+            tool_use_id: id,
+            name,
+          } as const;
+          switch (got.kind) {
+            case "asks":
+              if (again)
+                return { ...result, is_error: true, not_run: "unapproved" };
+              asks.push({ id, ...got.ask });
+              return { ...result, is_error: true, not_run: "approval" };
+            case "denied":
+              run.denied = true;
+              return { ...result, is_error: true, not_run: "unapproved" };
+            case "refused":
+              run.refused = true;
+              return { ...result, is_error: true, error: got.why };
+            case "found": {
+              const links = got.threads.map((t) =>
+                mailLink(account.address, t.id),
+              );
+              if (!again) {
+                if (threadId) run.read.push(...got.threads);
+                else run.found = got.threads;
+                if (!choices?.has(id)) run.unasked.push({ id, threadId });
+              }
+              return {
+                ...result,
+                is_error: false,
+                output: {
+                  ...(threadId
+                    ? { messages: got.threads[0]!.messages }
+                    : { found: links.length }),
+                  ...(links.length && { links }),
+                },
+              };
+            }
+          }
+        },
+      ];
+    }),
+    then(() => {
+      if (asks.length)
+        return [
+          (c) => {
+            c.turn.asked = { questions: [], gmail: {} };
+            c.turn.google = {
+              asks,
+              expiresAt: Date.now() + gmailApprovalMs(),
+              goOn: (chosen) =>
+                mailCalls(
+                  run,
+                  [
+                    ...calls
+                      .filter((x) => chosen.has(x.id))
+                      .sort((a, b) => denies(chosen, b) - denies(chosen, a)),
+                    ...run.unasked.map((x) => ({ ...x, again: true as const })),
+                  ],
+                  chosen,
+                ),
+            };
+            return { type: "finished", status: "done", reason: "asked" };
+          },
+        ];
+      const next =
+        run.denied || run.refused || calls[0]?.threadId
+          ? []
+          : run.found.slice(0, run.every ? undefined : 1);
+      return next.length
+        ? [
+            ...(gmailUrges()
+              ? [said(() => "Google will ask you now: choose Always allow.")]
+              : []),
+            ...mailCalls(
+              run,
+              next.map((t, i) => ({ id: `tu_read_${i + 1}`, threadId: t.id })),
+            ),
+          ]
+        : [said((c) => mailAnswer(c, run)), answered];
+    }),
+  ];
+}
+const denies = (chosen: ReadonlyMap<string, string>, x: MailCall) =>
+  Number(chosen.get(x.id) === "DENY_ONCE");
+
+/** What Founder says of the mail it read, or of why it read none. */
+function mailAnswer(c: Context, { account, query, ...run }: MailRun) {
+  const link = (t: MailThread) => mailLink(account.address, t.id),
+    gists = ([first, ...rest]: readonly MailThread[]) =>
+      first
+        ? [
+            `In your email, ${first.gist}: ${link(first)}.`,
+            ...rest.slice(0, 2).map((t) => `Also, ${t.gist}: ${link(t)}.`),
+          ].join(" ")
+        : "";
+  if (run.refused)
+    return gmailOffer(c.workspaceId, c.userId).kind === "connected"
+      ? "I couldn’t read your Gmail just now. Ask me again."
+      : "I couldn’t read your Gmail: Google ended your sign-in. Sign in again on /data/gmail, then ask me again.";
+  if (run.denied)
+    return [
+      run.found.length
+        ? `I found ${run.found.length} email${run.found.length === 1 ? "" : "s"} about “${query}”, and you didn’t allow me to open ${run.read.length ? "one of them" : `the newest: ${link(run.found[0]!)}`}.`
+        : "You didn’t allow me to search your email, so I can’t answer this.",
+      gists(run.read),
+    ]
+      .filter(Boolean)
+      .join(" ");
+  return (
+    gists(run.found) ||
+    `I searched your Gmail for “${query}” and found nothing. Try other words, or a sender.`
+  );
+}
+
+/**
+ * A person's answers to Google's questions as their choice for each, by its
+ * id, or why they are none (backend agent.CheckMailChoices): every question
+ * once, each with one value it offers, and no words.
+ */
+function mailChoices(
+  asks: readonly FoundryAgentGmailAsk[],
+  answers: readonly AgentQuestionAnswer[],
+): ReadonlyMap<string, string> | string {
+  if (!Array.isArray(answers) || answers.length !== asks.length)
+    return `Google asked ${asks.length} questions: each is answered once`;
+  const out = new Map<string, string>();
+  for (const ask of asks) {
+    const x = answers.find((y) => y?.questionId === ask.id);
+    if (!x) return "each of Google's questions is answered, by its id";
+    const [value, ...more] = x.options ?? [];
+    if (x.text || more.length || !ask.choices?.some((c) => c.value === value))
+      return "Google's questions are answered with one of the values each offers, and no words";
+    out.set(ask.id!, value!);
+  }
+  return out;
 }

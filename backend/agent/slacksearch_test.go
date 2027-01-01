@@ -158,10 +158,11 @@ func TestSlackSearchIsOfferedOnlyToItsPersonAlone(t *testing.T) {
 		h := newHarness(t, say("Hello."))
 		withSlack(h)
 		h.db.threadErr = errors.New("down")
-		a, err := h.runner.Run(context.Background(), message("Hi"))
-		require.NoError(t, err)
-		assert.Equal(t, StopAnswered, a.Stop, "the turn runs without it")
-		assert.False(t, offers(h))
+		_, err := h.runner.Run(context.Background(), message("Hi"))
+		var f *Failure
+		require.ErrorAs(t, err, &f)
+		assert.False(t, f.Permanent, "it may have read mail: the attempt waits until that can be told")
+		assert.Empty(t, h.model.requests)
 	})
 	t.Run("search off", func(t *testing.T) {
 		h := newHarness(t, say("Hello."))
