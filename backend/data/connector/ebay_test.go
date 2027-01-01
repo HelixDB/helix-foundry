@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1329,10 +1328,11 @@ func TestEbayShipments(t *testing.T) {
 	t.Run("longer than the attempt has", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), ebayPublishTime+2*time.Second)
 		defer cancel()
-		var answered atomic.Int32
 		_, sinks, err := read(t, ctx, func(f *ebayFake) {
-			f.shipping = func(string) {
-				if answered.Add(1) > 20 {
+			// By order, not by arrival: a few are asked for at once, and a busy
+			// machine may hold the newest one back past twenty others.
+			f.shipping = func(id string) {
+				if id >= order(20) {
 					time.Sleep(3 * time.Second)
 				}
 			}
