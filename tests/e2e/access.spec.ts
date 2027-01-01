@@ -1052,11 +1052,11 @@ test("a busy or paused database reads as what it is, through grants", async ({
   await as.goto("/explore/ont_acme_contracts/records?type=Invoice");
   await expect(as.getByText("1–50 of 65")).toBeVisible();
   await expect(as.getByText("already runs")).toHaveCount(0);
-  // Queries paused: billing's words, with nothing to retry.
+  // Queries paused, with nothing to retry.
   await mock.configure({ helixGate: "WORKSPACE_GATE_REASON_NO_SUBSCRIPTION" });
   await as.goto("/explore/ont_acme_contracts/records?type=Customer");
   await expect(
-    as.getByText("Queries are paused: this workspace has no active Helix plan"),
+    as.getByText("Queries on this database are paused"),
   ).toBeVisible();
   await expect(as.getByRole("button", { name: "Retry" })).toHaveCount(0);
 });

@@ -34,11 +34,11 @@ const foundryDashboardFrom = ` FROM foundry_dashboards d LEFT JOIN foundry_dashb
 // workspace has max dashboards already (a FoundryDashboardLimit refusal), in
 // one transaction holding the workspace's lock. ErrConflict: its creator has
 // one with d's client token, which the caller answers with that one.
-func (s *mysqlDB) CreateFoundryDashboard(ctx context.Context, d *model.FoundryDashboard, max int) error {
+func (s *mysqlDB) CreateFoundryDashboard(ctx context.Context, d *model.FoundryDashboard, max model.Cap) error {
 	switch {
 	case d.ID == "" || d.WorkspaceID == "" || d.CreatedByUserID == "":
 		return fmt.Errorf("foundry dashboard is missing an id")
-	case len(d.Spec) == 0 || max < 1:
+	case len(d.Spec) == 0 || !max.Allows(1):
 		return fmt.Errorf("foundry dashboard %s needs a spec and a positive cap", d.ID)
 	}
 	return s.withTx(ctx, func(tx *mysqlDB) error {
@@ -47,7 +47,7 @@ func (s *mysqlDB) CreateFoundryDashboard(ctx context.Context, d *model.FoundryDa
 		}
 		// The same create again answers the dashboard it made, even at the
 		// cap that dashboard filled.
-		var count int
+		var count int64
 		if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_dashboards WHERE workspace_id=? AND created_by_user_id=? AND client_token=?`,
 			d.WorkspaceID, d.CreatedByUserID, d.ClientToken).Scan(&count); err != nil {
 			return err
@@ -58,7 +58,7 @@ func (s *mysqlDB) CreateFoundryDashboard(ctx context.Context, d *model.FoundryDa
 		if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_dashboards WHERE workspace_id=?`, d.WorkspaceID).Scan(&count); err != nil {
 			return err
 		}
-		if count >= max {
+		if !max.Allows(count + 1) {
 			return model.FoundryDashboardRefusal{Reason: model.FoundryDashboardLimit,
 				Detail: fmt.Sprintf("the workspace has %d dashboards, as many as it may: delete one first", count)}
 		}
@@ -167,7 +167,7 @@ SET name=?, description=?, spec=?, revision=revision+1, updated_by_user_id=?, up
 // pinner saw); its revision stays. Pinning one pinned already, or unpinning
 // one that isn't, changes nothing. A workspace pins at most maxPinned (a
 // FoundryDashboardLimit refusal), counted under its lock.
-func (s *mysqlDB) SetFoundryDashboardPinned(ctx context.Context, workspaceID, id, userID string, expected int64, pinned bool, maxPinned int) error {
+func (s *mysqlDB) SetFoundryDashboardPinned(ctx context.Context, workspaceID, id, userID string, expected int64, pinned bool, maxPinned model.Cap) error {
 	if expected < 1 {
 		return fmt.Errorf("pinning foundry dashboard %s needs the revision it was read at", id)
 	}
@@ -183,12 +183,12 @@ func (s *mysqlDB) SetFoundryDashboardPinned(ctx context.Context, workspaceID, id
 			_, err := tx.db.ExecContext(ctx, `UPDATE foundry_dashboards SET pinned_at=NULL, pinned_by_user_id=NULL WHERE id=?`, id)
 			return err
 		}
-		var count int
+		var count int64
 		if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_dashboards WHERE workspace_id=? AND pinned_at IS NOT NULL`,
 			workspaceID).Scan(&count); err != nil {
 			return err
 		}
-		if count >= maxPinned {
+		if !maxPinned.Allows(count + 1) {
 			return model.FoundryDashboardRefusal{Reason: model.FoundryDashboardLimit,
 				Detail: fmt.Sprintf("the workspace has %d pinned dashboards, as many as it may: unpin one first", count)}
 		}

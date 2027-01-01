@@ -98,12 +98,3 @@ UPDATE customers SET name = N'Ada L' WHERE id = 1`)
 		t.Fatalf("customers = %v", rows)
 	}
 }
-
-// Free reads in full only: it allows no cursor capture, and SQL Server is a
-// Pro kind, so a Free workspace's sync is refused.
-func TestSQLServerNeedsPro(t *testing.T) {
-	f, _ := sqlserverFixture(t, "free", `{}`)
-	if _, err := f.syncer.Run(t.Context(), f.sync); err == nil {
-		t.Fatal("a Free workspace synced SQL Server")
-	}
-}

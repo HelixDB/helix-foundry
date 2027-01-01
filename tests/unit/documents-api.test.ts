@@ -37,7 +37,7 @@ describe("uploadDocument", () => {
     );
     expect(await upload()).toEqual({
       step: "failed",
-      error: "client_token is required",
+      error: "client_token is required.",
       retry: false,
     });
   });
@@ -201,6 +201,72 @@ describe("a document's bytes", () => {
     await expect(documentQueries.bytes("ws_1", "d").queryFn()).rejects.toThrow(
       "only an uploaded document can be read",
     );
+  });
+});
+
+describe("a whole list of documents", () => {
+  // The WFE's pages over `count` documents, 200 at most each.
+  const serve = (count: number) =>
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      const query = new URL(String(url), "http://x").searchParams;
+      const from = Number(query.get("pageToken") || 0),
+        to = from + Number(query.get("pageSize"));
+      return Response.json({
+        documents: Array.from(
+          { length: Math.max(Math.min(to, count) - from, 0) },
+          (_, i) => ({ id: `d${from + i}` }),
+        ),
+        nextPageToken: to < count ? String(to) : "",
+      });
+    });
+  const ids = (count: number) =>
+    Array.from({ length: count }, (_, i) => `d${i}`);
+  const urls = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+
+  it.each([0, 1, 200, 201, 1001, 2000])(
+    "lists all %i of the workspace's uploads",
+    async (count) => {
+      serve(count);
+      const { documentQueries } = await import(
+        "@/web/areas/documents/documents-api"
+      );
+      const listed = await documentQueries.workspace("ws_1").queryFn();
+      expect(listed.map((d) => d.id)).toEqual(ids(count));
+      expect(fetch).toHaveBeenCalledTimes(Math.max(Math.ceil(count / 200), 1));
+      expect(urls()[0]).toBe(
+        "/papi/v1/workspaces/ws_1/foundry/documents?pageSize=200",
+      );
+    },
+  );
+
+  it("ends on a last page that holds none", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        Response.json({ documents: [{ id: "d0" }], nextPageToken: "t" }),
+      )
+      .mockResolvedValueOnce(Response.json({}));
+    const { documentQueries } = await import(
+      "@/web/areas/documents/documents-api"
+    );
+    expect(
+      (await documentQueries.workspace("ws_1").queryFn()).map((d) => d.id),
+    ).toEqual(["d0"]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("lists all an ontology reads, keeping its filter on every page", async () => {
+    serve(1001);
+    const { documentQueries } = await import(
+      "@/web/areas/documents/documents-api"
+    );
+    const read = await documentQueries
+      .list("ws_1", "ont_1", "review")
+      .queryFn();
+    expect(read.documents.map((d) => d.id)).toEqual(ids(1001));
+    expect(urls().slice(0, 2)).toEqual([
+      "/papi/v1/workspaces/ws_1/foundry/ontologies/ont_1/documents?status=review&pageSize=200",
+      "/papi/v1/workspaces/ws_1/foundry/ontologies/ont_1/documents?status=review&pageSize=200&pageToken=200",
+    ]);
   });
 });
 

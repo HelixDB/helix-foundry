@@ -743,14 +743,16 @@ func TestFoundryAuditEventsOnVitess(t *testing.T) {
 	require.NoError(t, err)
 	up := string(raw)
 	up = up[strings.Index(up, "CREATE TABLE") : strings.Index(up, "-- +goose Down")-1]
-	for _, stmt := range []string{"DROP TABLE IF EXISTS foundry_audit_events", "DROP TABLE IF EXISTS workspaces",
-		strings.TrimSuffix(strings.TrimSpace(up), ";"), hostWorkspacesDDL} {
+	// vtgate takes a statement at a time.
+	for _, stmt := range append([]string{"DROP TABLE IF EXISTS foundry_audit_events", "DROP TABLE IF EXISTS workspaces",
+		"DROP TABLE IF EXISTS workspace_plans", strings.TrimSuffix(strings.TrimSpace(up), ";")}, strings.Split(hostWorkspacesDDL, ";")...) {
 		_, err := vdb.ExecContext(ctx, stmt)
 		require.NoError(t, err, stmt)
 	}
 	t.Cleanup(func() {
 		_, _ = vdb.Exec("DROP TABLE IF EXISTS foundry_audit_events")
 		_, _ = vdb.Exec("DROP TABLE IF EXISTS workspaces")
+		_, _ = vdb.Exec("DROP TABLE IF EXISTS workspace_plans")
 	})
 	st := store.NewMySQL(vdb, hostWorkspaces{})
 	events, ws := seedAuditEvents(t, ctx, st, 42, 300, 60)

@@ -42,6 +42,27 @@ export function FeedbackButton({ rail }: { rail: boolean }) {
   );
 }
 
+/**
+ * The way to do what a page asks with "Contact Helix": the feedback dialog,
+ * which reaches the Helix team with the page it was sent from.
+ */
+export function ContactHelix({ size }: { size?: "sm" }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        size={size}
+        icon={MessageSquareText}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        Contact Helix
+      </Button>
+      {open && <FeedbackDialog onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 function FeedbackDialog({ onClose }: { onClose: () => void }) {
   const { id, notify } = useWorkspace(),
     { pathname } = useLocation();

@@ -103,11 +103,7 @@ func TestSyncerConnectorDocuments(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.db.CreateConnector(ctx, &model.Connector{ID: connectorID, WorkspaceID: ws, Kind: "fake", Name: "Notes app",
 		Config: json.RawMessage(`{}`), SecretCiphertext: sealed, SecretKeyID: keyID, SecretHint: "…"}))
-	plans := config.DefaultPlans()
-	for i := range plans {
-		plans[i].Kinds = append(plans[i].Kinds, "fake")
-	}
-	planCatalog, err := foundryplan.NewCatalog(plans, nil)
+	planCatalog, err := foundryplan.NewCatalog(config.DefaultPlans())
 	require.NoError(t, err)
 	kind := &notesKind{notes: [][3]string{{"n2", "1|a", "second"}, {"n1", "1|a", "first"}}}
 	bucket := &syncBucket{objects: map[string][]byte{}}

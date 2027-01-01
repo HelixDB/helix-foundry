@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // and every failure layer (BFF, WFE, database) mapped to a kind and a
 // message. Writes never leave the browser.
 
+const QUERIES_PAUSED =
+  "Queries on this database are paused. Contact Helix to turn them back on.";
+
 type Call = { url: string; init: RequestInit };
 let calls: Call[], replies: (Response | Error)[];
 const json = (status: number, body: unknown) =>
@@ -116,6 +119,7 @@ describe("executeDatabaseQuery", () => {
     replies.push(answer(402, '{"error":"tenant_disabled"}'));
     expect(await executeDatabaseQuery(target, request)).toMatchObject({
       kind: "disabled",
+      message: QUERIES_PAUSED,
     });
     replies.push(answer(503, "<html>bad gateway</html>"));
     expect(await executeDatabaseQuery(target, request)).toMatchObject({
@@ -144,7 +148,7 @@ describe("executeDatabaseQuery", () => {
         json(400, { code: 9, message: "tenant queries are disabled" }),
         { kind: "disabled" },
       ],
-      // A billing gate's FAILED_PRECONDITION keeps the WFE's words.
+      // A billing gate's words name a billing nobody has in Foundry.
       [
         json(400, {
           code: 9,
@@ -154,8 +158,7 @@ describe("executeDatabaseQuery", () => {
         {
           kind: "disabled",
           status: 400,
-          message:
-            "Queries are paused: the workspace has no active plan; choose a plan to resume.",
+          message: QUERIES_PAUSED,
         },
       ],
       [
@@ -307,104 +310,30 @@ describe("executeDatabaseQuery", () => {
   });
 });
 
-describe("queriesPaused", () => {
-  const refused = (
-    kind: "disabled" | "invalid" | "database",
-    message: string,
-    status = 400,
-  ) => ({
-    ok: false as const,
-    kind,
-    status,
-    code: null,
-    message,
-    elapsedMs: 1,
-  });
-  const NO_PLAN = refused(
-    "disabled",
-    "Queries are paused: the workspace has no active plan; choose a plan to resume.",
-  );
-
-  it("tells a workspace with no active plan from the other billing gates", async () => {
-    const { queriesPaused } = await load();
-    expect(queriesPaused(NO_PLAN)).toBe("no_plan");
-    for (const message of [
-      "Queries are paused: the workspace's plan payment is overdue; update the payment method to resume.",
-      "Queries are paused: the workspace has used its plan's query quota; turn on overage or upgrade the plan to resume.",
-      "Queries are paused: overage is on but the credit balance is spent; top up to resume.",
-      "Queries for this database are paused; check the workspace's billing status or contact support.",
-    ])
-      expect(queriesPaused(refused("disabled", message))).toBe("billing");
-    // The database's own 402 and the WFE's older words.
-    expect(
-      queriesPaused(
-        refused("disabled", "Queries are paused for billing.", 402),
-      ),
-    ).toBe("billing");
-  });
-
-  it("reads the WFE's paused words, wherever they were kept", async () => {
-    const { pausedFailure, queriesPaused } = await load();
-    const noPlan = pausedFailure(
-      "queries are paused: the workspace has no active plan; choose a plan to resume",
-    );
-    expect(noPlan).toMatchObject({
-      ok: false,
-      kind: "disabled",
-      status: 400,
-      message:
-        "Queries are paused: the workspace has no active plan; choose a plan to resume.",
-    });
-    expect(queriesPaused(noPlan!)).toBe("no_plan");
-    expect(
-      pausedFailure(
-        "queries for this database are paused; check the workspace's billing status or contact support",
-      )?.kind,
-    ).toBe("disabled");
-    expect(pausedFailure("Tenant queries are disabled")?.message).toBe(
-      "Queries are paused for this database because of the workspace’s Helix billing. Check Billing in the Helix dashboard to resume.",
-    );
-    expect(pausedFailure("the database refused a write")).toBeNull();
-    expect(pausedFailure("")).toBeNull();
-  });
-
-  it("is null for any other failure, whatever its message says", async () => {
-    const { queriesPaused } = await load();
-    expect(queriesPaused(refused("invalid", "bad shape"))).toBeNull();
-    expect(
-      queriesPaused(refused("database", "the workspace has no active plan")),
-    ).toBeNull();
-  });
-
-  it("maps the WFE's no-plan refusal end to end", async () => {
-    const { executeDatabaseQuery, queriesPaused } = await load();
-    replies.push(
-      json(400, {
-        code: 9,
-        message:
-          "queries are paused: the workspace has no active plan; choose a plan to resume",
-      }),
-    );
-    const result = await executeDatabaseQuery(target, request);
-    expect(!result.ok && queriesPaused(result)).toBe("no_plan");
-  });
-
-  it("is what the explorer's words and the pages' reads say", async () => {
+describe("paused queries", () => {
+  it("read the same in the explorer's words and the pages' reads", async () => {
+    const { executeDatabaseQuery } = await load();
     const { describeFailure } = await import(
       "@/web/areas/explore/explorer/query/failure"
     );
-    const { ReadFailed, pausedOf } = await import("@/web/areas/explore/reads");
-    expect(describeFailure(NO_PLAN)).toEqual({
-      title: "Queries are paused: this workspace has no active Helix plan",
-      hint: "Choose a plan in the Helix dashboard to resume them.",
-      tone: "amber",
-    });
-    expect(describeFailure(refused("disabled", "Paused.", 402)).title).toBe(
-      "Queries are paused for billing",
+    const { ReadFailed, isPaused } = await import("@/web/areas/explore/reads");
+    replies.push(
+      json(400, { code: 9, message: "tenant queries are disabled" }),
+      answer(402, '{"error":"tenant_disabled"}'),
+      json(400, { code: 3, message: "the workspace has no active plan" }),
     );
-    expect(pausedOf(new ReadFailed(NO_PLAN))).toBe(NO_PLAN);
-    expect(pausedOf(new ReadFailed(refused("invalid", "bad")))).toBeNull();
-    expect(pausedOf(new Error("Queries are paused"))).toBeNull();
-    expect(pausedOf(undefined)).toBeNull();
+    for (const paused of [true, true, false]) {
+      const result = await executeDatabaseQuery(target, request);
+      if (result.ok) throw new Error("the read should have failed");
+      expect(isPaused(new ReadFailed(result))).toBe(paused);
+      if (paused)
+        expect(describeFailure(result)).toEqual({
+          title: "Queries on this database are paused",
+          hint: "Contact Helix to turn them back on.",
+          tone: "amber",
+        });
+    }
+    expect(isPaused(new Error("Queries are paused"))).toBe(false);
+    expect(isPaused(undefined)).toBe(false);
   });
 });

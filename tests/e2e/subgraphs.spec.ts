@@ -526,19 +526,8 @@ test("the sample's draft splits as the contract's worked example, and its load m
   await mock.configure({
     ontologyStepMs: 300,
     loadStepMs: 200,
-    checkoutCardOnFile: true,
   });
   await signInToNewWorkspace(page);
-  // The mock sells databases with Pro (sample.spec.ts).
-  await page.goto("/settings/billing");
-  await page.getByRole("button", { name: "Upgrade", exact: true }).click();
-  await page
-    .getByRole("dialog", { name: "Upgrade Foundry" })
-    .getByRole("button", { name: "Upgrade to Pro" })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: /Foundry Pro/ }),
-  ).toContainText("Active", { timeout: 15_000 });
   await page.goto("/ontology/sample");
   const ws = (
     (await getFromWfe(page, "/v1/workspaces")).workspaces as {

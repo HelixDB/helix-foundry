@@ -838,6 +838,10 @@ describe("what a remap reads again", () => {
     expect(rereadText(3, ["a", "b"], [], 5)).toBe(
       "v3 changes what `a` and `b` read, so every document they read is read again (within the $5 cap).",
     );
+    // An install's cap is its settings', which the site can't read.
+    expect(rereadText(3, ["contracts"], [])).toBe(
+      "v3 changes what `contracts` reads, so every document it reads is read again (within a load’s spending cap).",
+    );
   });
 });
 
@@ -1214,6 +1218,7 @@ describe("the dialog's words", () => {
       reloadCostText([{ ...rows[0], row: { name: "usage" } }], ["usage"], 20),
     ).toMatch(/^Re-reads 0 tables;/);
     expect(reloadCostText(rows, [], 5)).toMatch(/within the \$5 cap\.$/);
+    expect(reloadCostText(rows, [])).toMatch(/within a load’s spending cap\.$/);
   });
 
   it("says a row's tables, and how many are behind", () => {

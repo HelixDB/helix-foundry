@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
+import { seedVersions } from "../../mock/routes/ontology";
 import { applyConfig, config, db, resetState } from "../../mock/state";
 import * as subgraphs from "@/web/areas/ontology/subgraphs";
 
@@ -404,6 +405,13 @@ describe("mock ontology generations", () => {
     const running = await get(ws, first.id);
     expect(running.status).toBe("ONTOLOGY_GENERATION_STATUS_RUNNING");
     expect(running).not.toHaveProperty("queueAhead");
+    expect((await get(renewals, second.id)).queueAhead).toBe(1);
+    // Another workspace's take turns with this one's: none is ahead.
+    seedVersions(
+      [{ ...running, id: "gen_other", workspaceId: "ws_other" }],
+      [],
+      { ontologyId: "ont_other", versionId: "" },
+    );
     expect((await get(renewals, second.id)).queueAhead).toBe(1);
     // Lists never say it.
     const listed = (await call("GET", `${renewals}/generations`)).body

@@ -28,7 +28,6 @@ import { Callout, FlowStep } from "../ontology/parts";
 import { ontologyQueries } from "../ontology/queries";
 import { SAMPLE } from "../ontology/sample";
 import { ontologyName } from "../ontology/scope";
-import { ProGate, isProRequired } from "../workspace/pro-gate";
 import {
   connectorQuery,
   createConnector,
@@ -493,15 +492,9 @@ function Describe({
         )}
       </div>
       {error && (
-        <div className="dc-describe-wide">
-          {isProRequired(error) ? (
-            <ProGate feature="API sources" />
-          ) : (
-            <p role="alert" className="error-box">
-              {errorText(error)}
-            </p>
-          )}
-        </div>
+        <p role="alert" className="error-box dc-describe-wide">
+          {errorText(error)}
+        </p>
       )}
     </form>
   );

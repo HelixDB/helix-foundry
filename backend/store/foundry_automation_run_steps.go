@@ -14,11 +14,33 @@ import (
 // ClaimFoundryAutomationRun leases the run due first to workerID, with its
 // spec: queued and due, or running under a lease that ran out. nil means none
 // is due.
+//
+// A run due in a workspace that may start no work (Workspaces.Stopped) is
+// cancelled instead, with the reason, before any is claimed: its next step
+// would act on what a person saw weeks before.
 func (s *mysqlDB) ClaimFoundryAutomationRun(ctx context.Context, workerID string, lease time.Duration) (*model.FoundryAutomationRun, error) {
+	stopped := dueFoundryAutomationRun + ` AND ` + s.workspaces.Stopped("foundry_automation_runs.workspace_id")
+	var ending bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM foundry_automation_runs WHERE `+stopped+`)`).Scan(&ending); err != nil {
+		return nil, fmt.Errorf("find the runs of workspaces whose plan ended: %w", err)
+	}
+	if ending {
+		if err := s.withTx(ctx, func(tx *mysqlDB) error {
+			runs, err := tx.lockByID(ctx, "foundry_automation_runs", stopped)
+			if err != nil {
+				return err
+			}
+			return tx.cancelFoundryAutomationRuns(ctx, runs, foundryAutomationRunsCancel{Run: "The workspace's Foundry plan ended.",
+				Step: "The workspace's Foundry plan ended.", Turn: planEnded, Answer: "The workspace's Foundry plan ended before the run finished."})
+		}); err != nil {
+			return nil, fmt.Errorf("cancel the runs of workspaces whose plan ended: %w", err)
+		}
+	}
 	return claimLease(ctx, s.root, "foundry automation run", "foundry_automation_runs", workerID, lease,
 		func(tx *sql.Tx) (*model.FoundryAutomationRun, string, error) {
 			r, err := scanFoundryAutomationRun(tx.QueryRowContext(ctx, "SELECT spec, "+foundryAutomationRunColumns+`
-FROM foundry_automation_runs WHERE `+dueFoundryAutomationRun+` ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`), true)
+FROM foundry_automation_runs WHERE `+dueFoundryAutomationRun+`
+  AND NOT `+s.workspaces.Stopped("foundry_automation_runs.workspace_id")+` ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`), true)
 			if err != nil {
 				return nil, "", err
 			}

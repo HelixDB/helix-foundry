@@ -1,6 +1,7 @@
 "use strict";
 
 const { apiUrl } = require("../api");
+const clock = require("../clock");
 const { ontologyField } = require("../fields");
 const {
   questionOut,
@@ -8,10 +9,12 @@ const {
   questionOutputFields,
 } = require("../questions");
 
-// Lists come without results, so each finished question is read once more for
-// its answer: only the newest few, which is every one that can finish between
-// two polls (Ask takes at most 30 questions an hour).
-const MAX_QUESTIONS = 10;
+// Lists come without results, so each finished question of the list's first
+// page, its newest 50, is read once more for its answer. Zapier drops those
+// it was given before, and a workspace that asks as fast as Foundry lets it
+// can't finish more than a page between two polls. Foundry refuses a
+// connection's requests past 10 a second, so they go READS_A_SECOND at a time.
+const READS_A_SECOND = 8;
 
 const perform = async (z, bundle) => {
   const ontology = encodeURIComponent(bundle.inputData.ontology_id);
@@ -24,16 +27,22 @@ const perform = async (z, bundle) => {
   )
     ? (q) => q.done
     : (q) => q.done && q.status === "answered";
-  const finished = listed.data.questions.filter(wanted).slice(0, MAX_QUESTIONS);
-  const read = await Promise.all(
-    finished.map((q) =>
-      z.request({
-        url: apiUrl(
-          `/v1/ontologies/${ontology}/questions/${encodeURIComponent(q.id)}`,
+  const finished = listed.data.questions.filter(wanted);
+  const read = [];
+  for (let i = 0; i < finished.length; i += READS_A_SECOND) {
+    if (i > 0) await clock.sleep(1000);
+    read.push(
+      ...(await Promise.all(
+        finished.slice(i, i + READS_A_SECOND).map((q) =>
+          z.request({
+            url: apiUrl(
+              `/v1/ontologies/${ontology}/questions/${encodeURIComponent(q.id)}`,
+            ),
+          }),
         ),
-      }),
-    ),
-  );
+      )),
+    );
+  }
   return read.map((response) =>
     questionOut(response.data, bundle.inputData.ontology_id),
   );

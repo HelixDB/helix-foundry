@@ -80,8 +80,8 @@ import { useSampleOntology } from "./use-sample-ontology";
 // loaded: until then the sets can't be picked and nothing is generated, so
 // an unloaded choice never goes out as none. They become the new version's
 // scope: the agent reads each set's table files that have been read as
-// tables, and the newest few of its other documents, at most 20 sets, and
-// drafts the routes that say what they fill. An API source's own set is
+// tables, and the newest few of its other documents (at most 20 sets,
+// hosted), and drafts the routes that say what they fill. An API source's own set is
 // never among them: the API sources start the same way
 // (startingEventSources), a link's (`event_sources=`, none for none), else
 // those the current version's generation read (and, beside either, the one a

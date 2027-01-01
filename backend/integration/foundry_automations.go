@@ -113,7 +113,7 @@ type FoundryAutomationWorkflowOutput struct {
 	Verdicts map[string]int64 `json:"verdicts"`
 	// Gaps are what the ontology lacked, as the newest assessed run named it: in a get only.
 	Gaps      []string `json:"gaps,omitempty" jsonschema:"Untrusted: what the ontology lacked, as the newest assessed run named it."`
-	Untracked string   `json:"untracked,omitempty" jsonschema:"Why its runs go unrecorded: workflows_full, the ontology holding 100 use cases."`
+	Untracked string   `json:"untracked,omitempty" jsonschema:"Why its runs go unrecorded: workflows_full, the ontology holding as many use cases as it may."`
 }
 
 // FoundryAutomationRunWorkflowOutput is an ontology one run used: the use

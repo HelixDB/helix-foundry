@@ -42,7 +42,7 @@ type generationStore struct {
 	// setsErr, when set, is what ListFoundryDocumentSets returns.
 	setsErr error
 	// perHour is the workspace cap the last enqueue was given.
-	perHour int
+	perHour foundrymodel.Cap
 	// enqueueErr, when set, is what EnqueueOntologyGeneration returns.
 	enqueueErr error
 	// titleErr, when set, is what SetOntologyGenerationTitle returns.
@@ -125,7 +125,7 @@ func (s *generationStore) GetActiveOntologyGeneration(_ context.Context, ontolog
 	return nil, foundrystore.ErrNotFound
 }
 
-func (s *generationStore) EnqueueOntologyGeneration(_ context.Context, gen *foundrymodel.OntologyGeneration, perHour int) error {
+func (s *generationStore) EnqueueOntologyGeneration(_ context.Context, gen *foundrymodel.OntologyGeneration, perHour foundrymodel.Cap) error {
 	s.perHour = perHour
 	if s.enqueueErr != nil {
 		return s.enqueueErr
@@ -180,13 +180,14 @@ func (s *generationStore) ListOntologyGenerations(_ context.Context, ontologyID 
 }
 
 // generationService has one Stripe connector with a synced customers table
-// and allows maxTables tables per generation.
-func generationService(t *testing.T, maxTables int) (*Service, *generationStore) {
+// and allows maxTables tables and 20 document sets per generation.
+func generationService(t *testing.T, maxTables foundrymodel.Cap) (*Service, *generationStore) {
 	t.Helper()
 	s, ontologies := ontologyService(t)
 	store := &generationStore{ontologyStore: ontologies}
 	cfg := &config.Config{}
 	cfg.Foundry.Ontology.MaxTables = maxTables
+	cfg.Foundry.Ontology.MaxDocumentSets = 20
 	cfg.Foundry.Ontology.PerHour = 10
 	s.deps.DB, s.deps.Cfg = store, cfg
 	s.deps.GenerationTitles = drafting.NewTitler(nil, nil)
@@ -363,22 +364,31 @@ func TestFoundryOntologyGenerationRPCs(t *testing.T) {
 		}
 	})
 	// A workspace may hold more sets than one draft reads, from its
-	// ontologies' sets before release 1; a generation picks at most 20.
-	t.Run("reads at most maxDocumentSets sets", func(t *testing.T) {
+	// ontologies' sets before release 1; a generation picks at most 20. An
+	// install, whose workspace holds any number, has no such cap.
+	t.Run("reads at most 20 sets, any number with no cap", func(t *testing.T) {
 		s, store := generationService(t, 50)
 		var all []string
-		for i := range maxDocumentSets + 1 {
+		for i := range 21 {
 			id := fmt.Sprintf("set-%02d", i)
 			store.sets = append(store.sets, &foundrymodel.FoundryDocumentSet{ID: id, WorkspaceID: "ws-1", Name: id})
 			all = append(all, id)
 		}
-		_, err := generate(s, &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", DocumentSetIds: all})
-		if status.Code(err) != codes.InvalidArgument || len(store.generations) != 0 {
+		if _, err := generate(s, &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", DocumentSetIds: all}); status.Code(err) != codes.InvalidArgument ||
+			len(store.generations) != 0 {
 			t.Fatalf("%d sets: %v", len(all), err)
 		}
 		if _, err := generate(s, &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1",
-			DocumentSetIds: append(all[:maxDocumentSets:maxDocumentSets], all[0])}); err != nil {
-			t.Fatalf("%d sets, one twice: %v", maxDocumentSets, err)
+			DocumentSetIds: append(all[:20:20], all[0])}); err != nil {
+			t.Fatalf("20 sets, one twice: %v", err)
+		}
+		sets := store.sets
+		s, store = generationService(t, 50)
+		store.sets = sets
+		s.deps.Cfg.Foundry.Ontology.MaxDocumentSets = foundrymodel.NoCap
+		if _, err := generate(s, &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", DocumentSetIds: all}); err != nil ||
+			len(store.generations[0].Input.DocumentSetIDs) != len(all) {
+			t.Fatalf("%d sets with no cap: %v", len(all), err)
 		}
 	})
 	t.Run("fails when the sets can't be read", func(t *testing.T) {
@@ -854,7 +864,7 @@ func TestGenerateOntologyEventSources(t *testing.T) {
 	//   - ev-3 never synced, with no text field;
 	//   - ev-4 synced with rows, its text field reply, its set 2 documents;
 	//   - ev-5 with a text field no sync has used yet, so no set.
-	sourced := func(t *testing.T, maxTables int) (*Service, *generationStore) {
+	sourced := func(t *testing.T, maxTables foundrymodel.Cap) (*Service, *generationStore) {
 		t.Helper()
 		s, store := generationService(t, maxTables)
 		for _, c := range []struct{ id, name, config string }{
@@ -900,6 +910,26 @@ func TestGenerateOntologyEventSources(t *testing.T) {
 		}
 		if got, want := tablesOf(store.generations[0]), []string{"conn-1/customers@", "ev-1/events@sync-ev-1"}; !slices.Equal(got, want) {
 			t.Fatalf("tables = %v, want %v", got, want)
+		}
+	})
+	t.Run("reads any number of tables with no cap", func(t *testing.T) {
+		for _, tc := range []struct {
+			cap  foundrymodel.Cap
+			want codes.Code
+		}{{foundrymodel.NoCap, codes.OK}, {201, codes.OK}, {200, codes.InvalidArgument}} {
+			s, store := generationService(t, tc.cap)
+			store.tables = nil
+			for n := range 201 {
+				store.tables = append(store.tables, &foundrymodel.ConnectorTable{ConnectorID: "conn-1", WorkspaceID: "ws-1",
+					TableName: fmt.Sprintf("t%03d", n), RowCount: 1, Columns: []byte(`[]`)})
+			}
+			_, err := s.GenerateOntology(ctx, &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+			if status.Code(err) != tc.want {
+				t.Fatalf("cap %d: %v", tc.cap, err)
+			}
+			if tc.want == codes.OK && len(store.generations[0].Input.Tables) != 201 {
+				t.Fatalf("cap %d: %d tables", tc.cap, len(store.generations[0].Input.Tables))
+			}
 		}
 	})
 	// A Clay source takes pieces as an API source does, so a generation picks
@@ -1084,10 +1114,10 @@ func TestGenerateOntologyEventSources(t *testing.T) {
 		}
 	})
 	// A source's set is one of the sets a generation reads.
-	t.Run("counts an extracted source's set toward maxDocumentSets", func(t *testing.T) {
+	t.Run("counts an extracted source's set toward the 20", func(t *testing.T) {
 		s, store := sourced(t, 50)
 		var chosen []string
-		for i := range maxDocumentSets - 1 {
+		for i := range 19 {
 			id := fmt.Sprintf("set-%02d", i)
 			store.sets = append(store.sets, &foundrymodel.FoundryDocumentSet{ID: id, WorkspaceID: "ws-1", Name: id})
 			chosen = append(chosen, id)
@@ -1102,7 +1132,7 @@ func TestGenerateOntologyEventSources(t *testing.T) {
 			EventSources: picks[:1]}); err != nil {
 			t.Fatalf("%d sets and one source: %v", len(chosen), err)
 		}
-		if got := store.generations[0].Input.DocumentSetIDs; len(got) != maxDocumentSets || !slices.Contains(got, "set-ev-1") {
+		if got := store.generations[0].Input.DocumentSetIDs; len(got) != 20 || !slices.Contains(got, "set-ev-1") {
 			t.Fatalf("sets = %v", got)
 		}
 	})

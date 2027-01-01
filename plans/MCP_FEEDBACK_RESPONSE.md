@@ -60,7 +60,7 @@ An attempt that began (the agent sent an event) is charged its cap and now count
 
 - `started_at` and `model`, which the API already returned and the MCP dropped.
 - `draft` once it succeeded: the stored draft's own `status` (`done` or `budget_exhausted`), its `load_refusal` and what its last turn spent, read from the result version by the MCP.
-- `queue_ahead` while queued: how many generations the worker takes before this one, those running and those queued to start earlier, of every workspace, a number only (`OntologyGeneration.queue_ahead = 27`, set by `GetOntologyGeneration` alone, one covered count over the claim's index). Task-capable clients read it in the task's message ("Generation queued, 3 ahead").
+- `queue_ahead` while queued: how many of the workspace's generations the worker takes before this one, those running and those queued to start earlier (`OntologyGeneration.queue_ahead = 27`, set by `GetOntologyGeneration` alone). Task-capable clients read it in the task's message ("Generation queued, 3 of your drafts are ahead of it").
 - `compact` (input, off by default): leaves out the goal and the inputs every poll repeats. Founder isn't offered it, and no prompt sends it until hosted serves it, since an older backend refuses an input it doesn't know.
 
 A generation's total spend across attempts is not added: it needs a column, and the engine's usage on an answered turn has to be checked for per-turn or cumulative first (follow-ups).
@@ -99,7 +99,6 @@ The site's setup prompts and the tool descriptions say what a long queue is (`qu
 
 - **A stopped question's cap.** Today, and after this branch, an attempt that began and was stopped by Helix's own worker is charged the question's cap. Not charging it is fairer to the customer and costs Helix the model spend it can't measure.
 - **A stopped generation.** Given back uncounted, as a load is, so deploys never fail a draft but each one reruns the turn. Counting a stop that already spent would bound that, and fail a draft after three deploys.
-- **`queue_ahead` is a count across workspaces.** It names nothing, but it is other customers' load as a number.
 
 ## Checks
 

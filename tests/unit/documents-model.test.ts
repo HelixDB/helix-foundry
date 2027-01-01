@@ -1646,6 +1646,22 @@ describe("deep reads", () => {
       again: false,
       text: "claude-haiku-5-5 reads its 3 pages as pictures. Usually under $0.01, at most $0.03; this month has $10.00 left for reading PDFs with AI.",
     });
+    // No month's budget (an install), nothing of a month; nothing left is
+    // one spent.
+    expect(
+      deepReadOffer(
+        { ...quote, monthLeftUsdMicros: undefined, unmetered: true },
+        true,
+      ),
+    ).toMatchObject({
+      text: "claude-haiku-5-5 reads its 3 pages as pictures. Usually under $0.01, at most $0.03.",
+    });
+    for (const monthLeftUsdMicros of ["0", undefined])
+      expect(
+        deepReadOffer({ ...quote, monthLeftUsdMicros }, true),
+      ).toMatchObject({
+        text: expect.stringContaining("this month has $0 left"),
+      });
     expect(
       deepReadOffer(
         {

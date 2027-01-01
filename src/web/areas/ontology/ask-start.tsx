@@ -17,6 +17,7 @@ import {
   SettingsLinked,
   useAiConfigured,
 } from "../workspace/ai-gate";
+import { PlanEnded, usePlanEnded } from "../workspace/plan-ended";
 import { startQuestions } from "./ask-model";
 import { withLoad } from "./model";
 import { askQuestion, ontologyQueries } from "./queries";
@@ -78,6 +79,7 @@ export function AskStart({
     { id: o, ontology } = useOntology(),
     access = useReadAccess(),
     qc = useQueryClient(),
+    ended = usePlanEnded(),
     aiReady = useAiConfigured();
   const [asking, setAsking] = useState<Asking>({ kind: "idle" });
   const version = useQuery({
@@ -107,7 +109,8 @@ export function AskStart({
   };
   const loadOf = load.current ? null : load.id;
   // Founder's chat has its own composer: without the questions, nothing.
-  if (where === "founder" && !canAsk) return null;
+  if (where === "founder" && (!canAsk || ended)) return null;
+  if (canAsk && ended && !asked) return <PlanEnded why={ended} />;
   return (
     <section className="on-ask-start" aria-label="Ask about your data">
       {canAsk && (

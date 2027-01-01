@@ -223,7 +223,7 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
       notify(`Deleted ${d.name}.`);
       navigate(paths.dataDocuments());
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
       setDeleting(false);
     } finally {
       setPending(false);

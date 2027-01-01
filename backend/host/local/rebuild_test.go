@@ -98,7 +98,7 @@ func (f rebuildFixture) load(t *testing.T, ontologyID, versionID, tag string) {
 func (f rebuildFixture) claim(t *testing.T) *model.FoundryGraphJob {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; {
-		job, err := f.st.ClaimFoundryGraphJob(context.Background(), "w", time.Minute)
+		job, err := f.st.ClaimFoundryGraphJob(context.Background(), "w", time.Minute, 100)
 		if err != nil {
 			t.Fatal(err)
 		}

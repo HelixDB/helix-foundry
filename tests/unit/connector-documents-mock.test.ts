@@ -147,6 +147,32 @@ describe("a Granola sync's documents", () => {
     );
   });
 
+  it("lists up to 200 a page when asked, and refuses any other size", async () => {
+    await granola();
+    const set = `setId=${(await setOf("notes"))!.id}`;
+    const first = await page(`${set}&pageSize=200`);
+    expect(first.documents).toHaveLength(200);
+    const rest = await page(
+      `${set}&pageSize=200&pageToken=${first.nextPageToken}`,
+    );
+    expect(rest.documents).toHaveLength(200);
+    const last = await page(
+      `${set}&pageSize=200&pageToken=${rest.nextPageToken}`,
+    );
+    expect(last).toMatchObject({ nextPageToken: "" });
+    expect(last.documents).toHaveLength(18);
+    expect((await page(`${set}&pageSize=0`)).documents).toHaveLength(50);
+    for (const size of ["-1", "201", "1.5", "many"])
+      expect(
+        (await call("GET", `${DOCS}?${set}&pageSize=${size}`)).status,
+        size,
+      ).toBe(400);
+    expect(
+      (await call("GET", `${DOCS}?ids=d1&pageSize=50`)).status,
+      "ids and a size",
+    ).toBe(400);
+  });
+
   it("adds a Transcripts set when they are turned on, and empties it when they are off", async () => {
     const connectorId = await granola(true);
     const transcripts = await setOf("transcripts");
@@ -1059,7 +1085,7 @@ describe("a connector's sets and documents", () => {
         refusal(await call("GET", `${DOCS}?ids=${a!.id}&${extra}`)),
       ).toEqual([
         INVALID_ARGUMENT,
-        "ids takes no set_id or page_token: it lists those documents only",
+        "ids takes no set_id, page_token or page_size: it lists those documents only",
       ]);
   });
 

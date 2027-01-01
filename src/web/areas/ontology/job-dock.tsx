@@ -37,6 +37,7 @@ import {
   isWaiting,
   ontologyQueries,
 } from "./queries";
+import { usePlanEnded } from "../workspace/plan-ended";
 import { liveHoldLine } from "./plan-edit";
 import { ontologyName } from "./scope";
 import { useSampleOntology } from "./use-sample-ontology";
@@ -464,6 +465,7 @@ function LoadCard({
     summary = useReviewSummary().get(o),
     live = l?.jobs?.find(isLiveJob),
     name = useOntologyLabel(ws, o),
+    planEnded = usePlanEnded(),
     held = useHeldJob(live?.id),
     // Its bar finishes beside the ending before it goes.
     bar =
@@ -490,7 +492,9 @@ function LoadCard({
         live?.kind === "reload"
           ? `${reloadJobText(live, l)!.replace(/`/g, "")}${live.status === "queued" ? ": queued" : ""}`
           : live?.status === "queued"
-            ? "Load queued"
+            ? planEnded
+              ? "The load starts when a card is added"
+              : "Load queued"
             : "Loading the database"
       }
       ending={loadEnding(l, o, summary?.loadId === l.id ? summary : undefined)}

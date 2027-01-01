@@ -1184,6 +1184,24 @@ describe("mock document sets", () => {
     ).not.toBe(200);
   });
 
+  it("reads a PDF of up to 1,000 pages on an install", async () => {
+    vi.stubEnv("MOCK_LOCAL_TOKEN", "local-token");
+    vi.resetModules();
+    try {
+      const { readPdfText } = await import("../../mock/pdf-text");
+      const read = (n: number) =>
+        readPdfText(textPdf(Array.from({ length: n }, () => ["A page."])));
+      expect(await read(1_000)).toMatchObject({ ok: true, pages: 1_000 });
+      expect(await read(1_001)).toMatchObject({
+        ok: false,
+        message: "the PDF has 1001 pages; Helix reads PDFs of up to 1000",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
   it("reads a PDF's text once, page by page, and says why one can't be read", async () => {
     const terms = await uploaded("terms.pdf", TERMS),
       scan = await uploaded("scan.pdf", textPdf([[], []])),
@@ -1827,24 +1845,25 @@ describe("mock document dedupe and the cap", () => {
   });
 
   it("counts uploaded documents and live uploads, not abandoned ones", async () => {
-    for (let i = 0; i < 200; i++)
+    Object.assign(config, { maxDocuments: 20 });
+    for (let i = 0; i < 20; i++)
       expect((await create(`d${i}.md`, Buffer.from(`# ${i}\n`))).status).toBe(
         200,
       );
     expect(refusal(await create("over.md", Buffer.from("# over\n")))).toEqual([
       400,
-      "a workspace holds up to 200 documents; delete one first",
+      "a workspace holds up to 20 documents; delete one first",
     ]);
     // Fifteen minutes on, the uploads that never came are abandoned.
     vi.setSystemTime(Date.now() + 16 * 60_000);
-    for (let i = 0; i < 200; i++)
+    for (let i = 0; i < 20; i++)
       expect(
         (await create(`n${i}.md`, Buffer.from(`# new ${i}\n`))).status,
       ).toBe(200);
     // Asked for again, an abandoned one takes a place again: there is none.
     expect(refusal(await create("d0.md", Buffer.from("# 0\n")))).toEqual([
       400,
-      "a workspace holds up to 200 documents; delete one first",
+      "a workspace holds up to 20 documents; delete one first",
     ]);
   });
 });

@@ -764,7 +764,7 @@ describe("Foundry plan", () => {
         tier,
       });
 
-    it("switches Pro to Max and back at once, reading the old plan once", async () => {
+    it("switches to Max at once, reading the old plan once, and to Pro with the period", async () => {
       const up = await checkout("t1", "FOUNDRY_TIER_MAX");
       // A switch charges the card on file: no checkout page.
       expect(body(up).checkoutUrl).toBeUndefined();
@@ -780,8 +780,14 @@ describe("Foundry plan", () => {
 
       const down = await checkout("t2", "FOUNDRY_TIER_PRO");
       expect(body(down).checkoutUrl).toBeUndefined();
-      expect(body(down).plan.tier).toBe("FOUNDRY_TIER_MAX");
-      await plan();
+      const switching = {
+        tier: "FOUNDRY_TIER_MAX",
+        cancelAtPeriodEnd: true,
+        nextPlanCode: "pro",
+      };
+      expect(body(down).plan).toMatchObject(switching);
+      expect(await plan()).toMatchObject(switching);
+      Object.assign(config, { foundryPeriodEnded: true });
       expect((await plan()).tier).toBe("FOUNDRY_TIER_PRO");
       expect(isFoundryPro("ws_acme")).toBe(true);
     });
@@ -814,10 +820,12 @@ describe("Foundry plan", () => {
         cancelAtPeriodEnd: false,
       });
       await post("/v1/foundry/plan:cancel", ws);
-      await checkout("t1", "FOUNDRY_TIER_PRO");
+      setFoundryPlan("ws_acme", "FOUNDRY_TIER_PRO");
+      await post("/v1/foundry/plan:cancel", ws);
+      await checkout("t1", "FOUNDRY_TIER_MAX");
       await plan();
       expect(await plan()).toMatchObject({
-        tier: "FOUNDRY_TIER_PRO",
+        tier: "FOUNDRY_TIER_MAX",
         cancelAtPeriodEnd: false,
       });
     });

@@ -24,7 +24,7 @@ func (f foundryFixture) workflow(t *testing.T, tag string) *model.FoundryWorkflo
 		ID: id26("FW-" + tag), WorkspaceID: f.ontology.WorkspaceID, OntologyID: f.ontology.ID, Name: "Workflow " + tag,
 		Description: "does " + tag, ClientToken: "workflow-" + tag, CreatedByUserID: id26("U-ADA"),
 	}
-	require.NoError(t, f.db.CreateFoundryWorkflow(context.Background(), w))
+	require.NoError(t, f.db.CreateFoundryWorkflow(context.Background(), w, model.FoundryWorkflowsMax))
 	return w
 }
 
@@ -75,17 +75,17 @@ func TestFoundryWorkflows(t *testing.T) {
 	t.Run("the same client token is a conflict", func(t *testing.T) {
 		again := *w
 		again.ID = id26("FW-A2")
-		assert.ErrorIs(t, f.db.CreateFoundryWorkflow(ctx, &again), store.ErrConflict)
+		assert.ErrorIs(t, f.db.CreateFoundryWorkflow(ctx, &again, model.FoundryWorkflowsMax), store.ErrConflict)
 	})
 	t.Run("another ontology's id is not found", func(t *testing.T) {
 		_, err := f.db.GetFoundryWorkflow(ctx, id26("FO-OTHER"), w.ID)
 		assert.ErrorIs(t, err, store.ErrNotFound)
 	})
 	t.Run("missing fields are refused", func(t *testing.T) {
-		assert.Error(t, f.db.CreateFoundryWorkflow(ctx, &model.FoundryWorkflow{ID: id26("FW-X")}))
+		assert.Error(t, f.db.CreateFoundryWorkflow(ctx, &model.FoundryWorkflow{ID: id26("FW-X")}, model.FoundryWorkflowsMax))
 		blank := *w
 		blank.ID, blank.ClientToken, blank.Name = id26("FW-BLANK"), "blank", "  "
-		assert.Error(t, f.db.CreateFoundryWorkflow(ctx, &blank))
+		assert.Error(t, f.db.CreateFoundryWorkflow(ctx, &blank, model.FoundryWorkflowsMax))
 	})
 	t.Run("an ontology holds at most FoundryWorkflowsMax", func(t *testing.T) {
 		for i := 1; i < model.FoundryWorkflowsMax; i++ {
@@ -95,7 +95,7 @@ func TestFoundryWorkflows(t *testing.T) {
 			ID: id26("FW-OVER"), WorkspaceID: f.ontology.WorkspaceID, OntologyID: f.ontology.ID, Name: "over",
 			ClientToken: "over", CreatedByUserID: id26("U-ADA"),
 		}
-		assert.ErrorIs(t, f.db.CreateFoundryWorkflow(ctx, over), store.ErrLimitExceeded)
+		assert.ErrorIs(t, f.db.CreateFoundryWorkflow(ctx, over, model.FoundryWorkflowsMax), store.ErrLimitExceeded)
 
 		// Pages of 30, newest first, then nothing.
 		seen := map[string]bool{}
@@ -135,7 +135,7 @@ func TestFoundryWorkflowOfDeletedOntology(t *testing.T) {
 		ID: id26("FW-LATE"), WorkspaceID: f.ontology.WorkspaceID, OntologyID: f.ontology.ID, Name: "late",
 		ClientToken: "late", CreatedByUserID: id26("U-ADA"),
 	}
-	assert.ErrorIs(t, f.db.CreateFoundryWorkflow(ctx, again), store.ErrNotFound)
+	assert.ErrorIs(t, f.db.CreateFoundryWorkflow(ctx, again, model.FoundryWorkflowsMax), store.ErrNotFound)
 }
 
 func TestFoundryWorkflowRuns(t *testing.T) {

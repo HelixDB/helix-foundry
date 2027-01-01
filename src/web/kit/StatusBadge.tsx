@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cx } from "./util";
 
@@ -36,6 +36,13 @@ const meta: Record<Status, { label: string; tone: Tone; live?: boolean }> = {
   draft: { label: "Draft", tone: "neutral" },
 };
 
+/**
+ * What keeps every queued job from starting, when something does: a badge
+ * that would read "Queued" then reads "Waiting: <why>" (in a table's cell,
+ * "Waiting" alone to the eye).
+ */
+export const QueuedWhy = createContext("");
+
 export function StatusBadge({
   status,
   label,
@@ -48,7 +55,9 @@ export function StatusBadge({
   size?: "sm" | "md";
   className?: string;
 }) {
-  const m = meta[status];
+  const m = meta[status],
+    why = useContext(QueuedWhy),
+    text = label ?? m.label;
   return (
     <span
       className={cx(
@@ -60,7 +69,13 @@ export function StatusBadge({
       )}
     >
       <span className={cx("hf-status-dot", m.live && "is-live")} aria-hidden />
-      {label ?? m.label}
+      {status === "queued" && text === m.label && why ? (
+        <span>
+          Waiting<span className="hf-status-why">: {why}</span>
+        </span>
+      ) : (
+        text
+      )}
     </span>
   );
 }

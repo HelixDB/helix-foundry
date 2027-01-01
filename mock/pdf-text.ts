@@ -1,4 +1,5 @@
 import { extractText, getDocumentProxy } from "unpdf";
+import { LOCAL_TOKEN } from "./state";
 
 // The mock's stand-in for the WFE's document worker reading a PDF once,
 // when its upload completes (the backend's document/read/pdf.go, PDFium in
@@ -9,8 +10,8 @@ import { extractText, getDocumentProxy } from "unpdf";
 // one of no pages or more than MAX_PAGES, or text past MAX_TEXT_BYTES
 // fails, in the WFE's words.
 
-/** The most pages a PDF may have to be read (`max_pages`). */
-export const MAX_PAGES = 150;
+/** The most pages a PDF may have to be read (`max_pages`), more on an install. */
+export const MAX_PAGES = LOCAL_TOKEN ? 1_000 : 150;
 /** The most text a PDF's read may give, in UTF-8 bytes (`max_text_bytes`). */
 export const MAX_TEXT_BYTES = 1_048_576;
 

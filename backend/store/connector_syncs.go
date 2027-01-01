@@ -217,104 +217,36 @@ FROM connector_syncs WHERE connector_id=? AND workspace_id=? ORDER BY created_at
 	return scanAll(rows, scanConnectorSync)
 }
 
-// connectorSyncDue is a sync c a worker may claim: a queued one whose retry
-// time has come, or a running one whose lease expired, of a workspace whose
-// syncs of its class running under a live lease are fewer than the
-// statement's next argument. The classes are event sources' syncs (origin
-// events) and the rest: an event source's sync takes seconds, and must not
-// wait hours behind a database's, nor hold one back. A follow-up (active_key
-// 2) is never due.
-const connectorSyncDue = `((c.status='queued' AND c.next_attempt_at <= NOW(6)) OR (c.status='running' AND c.lease_until < NOW(6)))
-  AND c.active_key = 1
+// connectorSyncTurns claims connector syncs, a workspace's oldest due first.
+// One is due once its retry time has come, or its lease ran out while it ran,
+// and while the syncs of its class its workspace runs under a live lease are
+// fewer than the limit. The classes are event sources' syncs (origin events)
+// and the rest: an event source's sync takes seconds, and must not wait hours
+// behind a database's, nor hold one back. A follow-up (active_key 2) is never
+// due, nor is a sync of a workspace that may start no work
+// (Workspaces.Stopped): it waits until the workspace may again.
+func connectorSyncTurns(workspaces Workspaces) claimTurns[model.ConnectorSync] {
+	return claimTurns[model.ConnectorSync]{
+		what: "connector sync", table: "connector_syncs", columns: connectorSyncColumns, scan: scanConnectorSync,
+		due: `(status='queued' AND next_attempt_at <= NOW(6) OR status='running' AND lease_until < NOW(6))
+  AND active_key = 1
   AND (SELECT COUNT(*) FROM connector_syncs r
-    WHERE r.workspace_id=c.workspace_id AND r.status='running' AND r.lease_until >= NOW(6) AND r.id<>c.id
-      AND (r.origin='events') = (c.origin='events')) < ?`
+    WHERE r.workspace_id=connector_syncs.workspace_id AND r.status='running' AND r.lease_until >= NOW(6)
+      AND (r.origin='events') = (connector_syncs.origin='events')) < ?
+  AND NOT ` + workspaces.Stopped("connector_syncs.workspace_id"),
+		first: `next_attempt_at, id`, order: `next_attempt_at, id`,
+	}
+}
 
-// ClaimConnectorSync leases the oldest due sync to workerID: a queued one whose
-// retry time has come, or a running one whose lease expired, while its
-// workspace runs fewer than maxRunning syncs of its class, so a workspace
-// with many connectors can't hold every worker. Nil means none is due.
-//
-// Claims in one workspace take turns: each locks the workspace's row first,
-// before its transaction reads anything, so its count reads what every
-// claim before it committed, and maxRunning holds however many workers claim
-// at once. The workspace comes from a read before the transaction, without
-// a lock: claims at once read the same one, and each that finds it filled
-// (or its due syncs taken) by the time it holds the lock reads again past
-// the workspaces it tried, so workers claiming together still each get a
-// sync while any workspace has one due. A workspace that is gone has no row
-// to lock: its syncs, which end at once (the syncer fails them), are claimed
-// without taking turns.
+// ClaimConnectorSync leases a due sync to workerID, workspaces taking turns
+// (claimTurns, connectorSyncTurns), while its workspace runs fewer than
+// maxRunning syncs of its class, so a workspace with many connectors can't
+// hold every worker. Nil means none is due.
 //
 // A follow-up (active_key 2, EnqueueConnectorFollowUp) is never due: it waits
 // for the live sync to end.
 func (s *mysqlDB) ClaimConnectorSync(ctx context.Context, workerID string, lease time.Duration, maxRunning int) (*model.ConnectorSync, error) {
-	var tried []any
-	for {
-		var workspaceID string
-		pick := `SELECT c.workspace_id FROM connector_syncs c WHERE ` + connectorSyncDue
-		if len(tried) > 0 {
-			pick += ` AND c.workspace_id NOT IN (?` + strings.Repeat(`,?`, len(tried)-1) + `)`
-		}
-		switch err := s.db.QueryRowContext(ctx, pick+`
-ORDER BY c.next_attempt_at, c.id LIMIT 1`, append([]any{maxRunning}, tried...)...).Scan(&workspaceID); {
-		case errors.Is(err, sql.ErrNoRows):
-			return nil, nil
-		case err != nil:
-			return nil, fmt.Errorf("select connector sync claim: %w", err)
-		}
-		sync, err := s.claimConnectorSync(ctx, workerID, lease, maxRunning, workspaceID)
-		if sync != nil || err != nil {
-			return sync, err
-		}
-		tried = append(tried, workspaceID)
-	}
-}
-
-// claimCandidates is how many of a workspace's due syncs, oldest first, a
-// claim tries to lock before it moves on to the next workspace.
-const claimCandidates = 4
-
-// claimConnectorSync is ClaimConnectorSync in workspaceID, under its row's
-// lock: nil when the workspace has no sync due by the time it holds it, or
-// another transaction holds each of its oldest.
-//
-// The candidates come from a read that locks nothing, and each is then
-// locked by its id alone. connector_syncs has no index on workspace_id, so a
-// locking read of one workspace's due syncs would scan, and lock, every
-// workspace's (InnoDB locks the rows a locking read scans, not only those
-// it returns), and claims in other workspaces would skip their own syncs.
-// That read is the transaction's first plain one, made once the workspace's
-// lock is held, so it, and the counts the locking reads make (a locking
-// clause locks only the outer query's rows; Vitess cannot parse FOR UPDATE
-// OF), see every claim the workspace's earlier turns committed.
-func (s *mysqlDB) claimConnectorSync(ctx context.Context, workerID string, lease time.Duration, maxRunning int, workspaceID string) (*model.ConnectorSync, error) {
-	return claimLease(ctx, s.root, "connector sync", "connector_syncs", workerID, lease, func(tx *sql.Tx) (*model.ConnectorSync, string, error) {
-		if err := s.workspaces.Lock(ctx, tx, workspaceID); err != nil && !errors.Is(err, ErrNotFound) {
-			return nil, "", fmt.Errorf("lock workspace %s: %w", workspaceID, err)
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT c.id FROM connector_syncs c WHERE c.workspace_id=? AND `+connectorSyncDue+`
-ORDER BY c.next_attempt_at, c.id LIMIT `+fmt.Sprint(claimCandidates), workspaceID, maxRunning)
-		if err != nil {
-			return nil, "", err
-		}
-		ids, err := scanAll(rows, func(r rowScanner) (syncID string, err error) { return syncID, r.Scan(&syncID) })
-		if err != nil {
-			return nil, "", err
-		}
-		for _, syncID := range ids {
-			sync, err := scanConnectorSync(tx.QueryRowContext(ctx, "SELECT "+connectorSyncColumns+`
-FROM connector_syncs c WHERE c.id=? AND `+connectorSyncDue+` FOR UPDATE SKIP LOCKED`, syncID, maxRunning))
-			switch {
-			case errors.Is(err, ErrNotFound):
-				continue // held by another transaction, or no longer due
-			case err != nil:
-				return nil, "", err
-			}
-			return sync, sync.ID, nil
-		}
-		return nil, "", ErrNotFound
-	}, func(tx *sql.Tx, sync *model.ConnectorSync, now, leaseUntil time.Time) error {
+	return connectorSyncTurns(s.workspaces).claim(ctx, s, workerID, lease, maxRunning, func(tx *sql.Tx, sync *model.ConnectorSync, now, leaseUntil time.Time) error {
 		// A new attempt has read nothing yet, whatever the one before it did.
 		if _, err := tx.ExecContext(ctx, `UPDATE connector_syncs SET last_progress_at=NULL, running_state=NULL WHERE id=?`, sync.ID); err != nil {
 			return fmt.Errorf("claim connector sync %s: %w", sync.ID, err)

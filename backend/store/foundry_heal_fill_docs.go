@@ -445,7 +445,8 @@ const foundryFillSpendQueued = 7 * 24 * time.Hour
 // once its backoff ended, with no job live, to send again (Resume). Of a
 // load's moved fills, one whose collect saved a cursor comes first, so the
 // documents it owed stay owed until it resumes (another's fresh collect
-// would end them).
+// would end them). None of a workspace that may start no work
+// (Workspaces.Stopped).
 func (s *mysqlDB) DueFoundryHealFills(ctx context.Context, limit int) ([]model.FoundryFillDue, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+foundryHealFillColumns+`, o.workspace_id, h.finding, f.state='applying'`+foundryHealFillFrom+`
 JOIN foundry_ontologies o ON o.id=f.ontology_id AND o.current_load_id=f.load_id
@@ -454,6 +455,7 @@ LEFT JOIN foundry_load_moves m ON m.load_id=l.id
 JOIN `+s.workspaces.Table()+` ws ON ws.id=o.workspace_id
 JOIN foundry_heal_findings h ON h.ontology_id=f.ontology_id AND h.fingerprint=f.fingerprint
 WHERE o.deleted_at IS NULL AND ws.deleted_at IS NULL AND ws.status NOT IN ('deleting', 'deleted') AND l.status IN ('ready', 'partial')
+  AND NOT `+s.workspaces.Stopped("o.workspace_id")+`
   AND ((f.state='moved' AND h.status='open'
         AND NOT EXISTS (SELECT 1 FROM foundry_heal_fills p WHERE p.load_id=f.load_id AND p.state='moved' AND p.paused_until>NOW(6))
         AND (COALESCE(m.marker_version_id, l.version_id)=f.to_version_id OR EXISTS (SELECT 1 FROM foundry_heal_fills c

@@ -1,0 +1,60 @@
+package integration
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
+)
+
+const planOver = "Your free trial of Foundry ended on 3 March. An owner or admin can add a card to start it again."
+
+// endedBackend refuses a question because workspace-1's plan has ended.
+type endedBackend struct{ *signInBackend }
+
+func (endedBackend) AskFoundryQuestion(context.Context, *foundryv1.AskFoundryQuestionRequest, ...grpc.CallOption) (*foundryv1.FoundryQuestionResponse, error) {
+	return nil, planEnded()
+}
+
+func planEnded() error {
+	st, err := status.New(codes.FailedPrecondition, planOver).
+		WithDetails(&errdetails.ErrorInfo{Reason: "FOUNDRY_PLAN_ENDED", Metadata: map[string]string{"workspace_id": "workspace-1"}})
+	if err != nil {
+		panic(err)
+	}
+	return st.Err()
+}
+
+// An agent refused because the workspace's plan ended reads one stable code,
+// the backend's sentence and the page where an owner adds a card, however it
+// is refused; a host with no site gives the sentence alone, and HTTP answers
+// 412 with the code.
+func TestPlanEndedKeepsItsCodeAndLinksThePlan(t *testing.T) {
+	ask := map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "question": "Who renews next?", "client_token": "0123456789abcdef"}
+	host := &Service{Foundry: endedBackend{newSignInBackend()}, FoundryURL: "https://foundry.example"}
+	_, refused := call(t, connect(t, host, manager()), toolFoundryAsk, ask)
+	assert.Equal(t, "foundry_plan_ended: "+planOver+" https://foundry.example/settings/billing?workspace=workspace-1", refused)
+
+	host.FoundryURL = ""
+	_, refused = call(t, connect(t, host, manager()), toolFoundryAsk, ask)
+	assert.Equal(t, "foundry_plan_ended: "+planOver, refused)
+
+	code, message, ok := ToolErrorDetails(FoundryError(planEnded()))
+	require.True(t, ok)
+	assert.Equal(t, "foundry_plan_ended", code)
+	assert.Equal(t, planOver, message)
+
+	w := httptest.NewRecorder()
+	WriteHTTPError(w, FoundryError(planEnded()), "request-1")
+	assert.Equal(t, http.StatusPreconditionFailed, w.Code)
+	assert.JSONEq(t, `{"error":{"code":"foundry_plan_ended","message":"`+planOver+`","request_id":"request-1"}}`, w.Body.String())
+}

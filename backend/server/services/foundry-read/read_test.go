@@ -170,7 +170,7 @@ func (g *gateway) sent() ([]string, []string) {
 type onPro struct{}
 
 func (onPro) Status(context.Context, string) (foundryplan.Status, error) {
-	return foundryplan.Status{Plan: &foundryplan.Plan{Code: "pro", AutumnPlanID: "foundry-pro", Rank: 1}}, nil
+	return foundryplan.Status{Plan: &foundryplan.Plan{Code: "pro", AutumnPlanID: "foundry-pro", Rank: 1}, State: foundryplan.Paid{}}, nil
 }
 
 type store struct {

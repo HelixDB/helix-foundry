@@ -595,7 +595,4 @@ func TestOracleCursorColumns(t *testing.T) {
 	if _, err := k.Changes(t.Context(), Source{Settings: settings}, nil, json.RawMessage(`nope`), nil); !errors.Is(err, ErrCursorExpired) {
 		t.Fatalf("an unreadable cursor = %v", err)
 	}
-	if !slices.Contains(KindNames(), "oracle") {
-		t.Fatal("the catalog has no oracle kind")
-	}
 }

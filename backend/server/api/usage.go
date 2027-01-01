@@ -72,7 +72,7 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 		}
 		deepSpent = spend.SpentMicros
 		deep = &foundryv1.FoundryUsageEntry{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_DEEP_READS, SpentUsdMicros: spend.SpentMicros,
-			ReservedUsdMicros: spend.ReservedMicros, CapUsdMicros: &plan.budget.CapMicros}
+			ReservedUsdMicros: spend.ReservedMicros, CapUsdMicros: plan.budget.CapMicros.Limit()}
 	}
 	spentDays, err := s.deps.DB.ListFoundryUsageDays(ctx, ws, month.Since)
 	if err != nil {
@@ -86,32 +86,29 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 		}
 		days = append(days, &foundryv1.FoundryUsageDay{Day: timestamppb.New(d.Day), Task: task, SpentUsdMicros: d.USDMicros})
 	}
-	assessCap := cfg.Workflows.Assess.MonthlyMicros()
-	adviceCap := cfg.Reviews.Advise.MonthlyMicros()
 	// events-only: the allowance every event source shares is the API sources'.
 	sourcesCap := cfg.SetAllowances()[foundrymodel.ConnectorKindEvents].WorkspaceMicros
-	questionsCap := cfg.Ask.MonthlyMicros()
 	usage := &foundryv1.FoundryUsage{
 		MonthStart: timestamppb.New(month.Since),
 		ResetsAt:   timestamppb.New(month.Since.AddDate(0, 1, 0)),
 		// API sources' spend is part of the loads'.
 		TotalUsdMicros: loads + questions.SpentMicros + assessments + advice + deepSpent,
 		Tasks: []*foundryv1.FoundryUsageEntry{
-			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_LOADS, SpentUsdMicros: loads, CapUsdMicros: &month.CapMicros},
+			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_LOADS, SpentUsdMicros: loads, CapUsdMicros: month.CapMicros.Limit()},
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_API_SOURCES, SpentUsdMicros: sources, CapUsdMicros: &sourcesCap},
 			{
 				Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_QUESTIONS, SpentUsdMicros: questions.SpentMicros,
-				ReservedUsdMicros: questions.ReservedMicros, CapUsdMicros: &questionsCap,
+				ReservedUsdMicros: questions.ReservedMicros, CapUsdMicros: cfg.Ask.MonthlyMicros().Limit(),
 			},
-			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS, SpentUsdMicros: assessments, CapUsdMicros: &assessCap},
-			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_REVIEW_ADVICE, SpentUsdMicros: advice, CapUsdMicros: &adviceCap},
+			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS, SpentUsdMicros: assessments, CapUsdMicros: cfg.Workflows.Assess.MonthlyMicros().Limit()},
+			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_REVIEW_ADVICE, SpentUsdMicros: advice, CapUsdMicros: cfg.Reviews.Advise.MonthlyMicros().Limit()},
 		},
 		Days: days,
 	}
 	if deep != nil {
 		usage.Tasks = append(usage.Tasks, deep)
 	}
-	return &foundryv1.FoundryUsageResponse{Usage: usage, Limits: foundryLimits(&s.deps.Cfg.Foundry)}, nil
+	return &foundryv1.FoundryUsageResponse{Usage: usage, Limits: foundryLimits(s.deps.Cfg)}, nil
 }
 
 // usageDayTasks are the tasks whose spend splits by day.
@@ -120,30 +117,32 @@ var usageDayTasks = map[foundrymodel.FoundryUsageDayTask]foundryv1.FoundryUsageT
 	foundrymodel.FoundryUsageDayQuestions: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_QUESTIONS,
 }
 
-// foundryLimits are the fixed limits cfg holds every workspace to, each
-// read where the check that enforces it reads it.
-func foundryLimits(cfg *config.Foundry) *foundryv1.FoundryLimits {
+// foundryLimits are the fixed limits c holds every workspace to, each read
+// where the check that enforces it reads it; 0 is no limit, so a client never
+// reads model.NoCap.
+func foundryLimits(c *config.Config) *foundryv1.FoundryLimits {
+	cfg := &c.Foundry
 	return &foundryv1.FoundryLimits{
 		LoadMaxUsdMicros:                 int64(math.Round(cfg.Graph.MaxJobUSD * 1e6)),
 		QuestionMaxUsdMicros:             cfg.Ask.MaxMicros(),
-		GranteeQuestionsMonthlyUsdMicros: cfg.Ask.GranteeMonthlyMicros(),
+		GranteeQuestionsMonthlyUsdMicros: int64(max(cfg.Ask.GranteeMonthlyMicros(), 0)),
 		TextDocumentMaxBytes:             cfg.Documents.MaxBytes,
 		TableDocumentMaxBytes:            cfg.Documents.MaxTableBytes,
 		PdfDocumentMaxBytes:              cfg.Documents.MaxPDFBytes,
 		PdfMaxPages:                      int32(cfg.Documents.Worker.MaxPages),
-		UploadedDocuments:                int32(cfg.Documents.MaxPerWorkspace),
-		DocumentSets:                     maxDocumentSets,
+		UploadedDocuments:                int32(max(cfg.Documents.MaxPerWorkspace, 0)),
+		DocumentSets:                     int32(max(c.Host.Hold(maxDocumentSets), 0)),
 		ConnectorSetDocuments:            int32(cfg.Documents.MaxPerStream),
 		SyncedTableMaxRows:               cfg.Sync.MaxRowsPerTable,
 		SyncedTableMaxBytes:              cfg.Sync.MaxTableBytes,
 		SyncsRunning:                     int32(cfg.Sync.MaxRunningPerWorkspace),
 		ApiSources:                       int32(cfg.Events.MaxSourcesPerWorkspace),
 		ApiSourceTokens:                  int32(cfg.Events.MaxTokensPerSource),
-		GenerationTables:                 int32(max(0, cfg.Ontology.MaxTables)),
-		GenerationsPerHour:               int32(cfg.Ontology.PerHour),
+		GenerationTables:                 int32(max(cfg.Ontology.MaxTables, 0)),
+		GenerationsPerHour:               int32(max(cfg.Ontology.PerHour, 0)),
 		LoadsKept:                        int32(cfg.Graph.RetainLoads),
-		QuestionsPerHour:                 int32(cfg.Ask.PerHour),
+		QuestionsPerHour:                 int32(max(cfg.Ask.PerHour, 0)),
 		QuestionsRunning:                 int32(cfg.Ask.MaxRunning),
-		GranteeQuestionsPerHour:          int32(cfg.Ask.GranteePerHour),
+		GranteeQuestionsPerHour:          int32(max(cfg.Ask.GranteePerHour, 0)),
 	}
 }

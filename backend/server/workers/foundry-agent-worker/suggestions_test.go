@@ -382,16 +382,22 @@ func TestSuggestionsStayWithinTheAssistantsBudget(t *testing.T) {
 	s, _ := newSuggester(db, m)
 	// The worst case is three calls of the prompt and 4,000 tokens out:
 	// over 24,000 micros at these prices.
-	db.spent = s.monthly - 24_000
+	db.spent = s.monthly.Left(24_000)
 	s.drain(context.Background())
 	assert.Empty(t, m.requests, "no call that might not fit")
 	assert.Equal(t, model.FoundryAutomationSuggestionsEnd{Failure: "Founder's monthly budget is spent"}, db.ended["ver-1"])
 
 	db, m = newSuggestionDB("ver-1"), &scriptedModel{answers: []answer{toolCall(goodAnswer)}}
 	s, _ = newSuggester(db, m)
-	db.spent = s.monthly - 100_000
+	db.spent = s.monthly.Left(100_000)
 	s.drain(context.Background())
 	assert.NotEmpty(t, db.ended["ver-1"].Suggestions, "room for the worst case")
+
+	db, m = newSuggestionDB("ver-1"), &scriptedModel{answers: []answer{toolCall(goodAnswer)}}
+	s, _ = newSuggester(db, m)
+	s.monthly, db.spent = model.NoCap, 1_000_000_000_000
+	s.drain(context.Background())
+	assert.NotEmpty(t, db.ended["ver-1"].Suggestions, "any month with no cap")
 }
 
 // A model that thinks though no effort is asked for has room for that beside
@@ -411,7 +417,7 @@ func TestSuggestionsLeaveRoomForThinking(t *testing.T) {
 			b.Model = m
 			return b, nil
 		}
-		db.spent = s.monthly - left
+		db.spent = s.monthly.Left(left)
 		s.drain(context.Background())
 		return m
 	}

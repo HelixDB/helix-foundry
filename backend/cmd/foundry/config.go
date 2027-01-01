@@ -3,8 +3,11 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/mail"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +22,7 @@ import (
 	foundryconfig "github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/host/local"
 	localmail "github.com/helixdb/helix-foundry/backend/host/local/mail"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
@@ -233,10 +237,28 @@ type LogConfig struct {
 }
 
 // defaults are Foundry's own defaults under the install's. An install
-// keeps its audit log for ever: its owner decides, not a hosted policy.
+// keeps its audit log for ever: its owner decides, not a hosted policy. And
+// it has no usage limits: every cap that may be none is (model.NoCap), as
+// the machine and the model key are the owner's. What bounds one run or the
+// machine stays, in foundry.yaml.
 func defaults() Config {
 	f := foundryconfig.Defaults()
 	f.Foundry.Audit.Retention = 0
+	// Every connector but Clay, which sends through the hosted API sources door.
+	f.Foundry.Connectors.Kinds = slices.DeleteFunc(foundryconfig.ConnectorKinds(), func(kind string) bool { return kind == model.ConnectorKindClay })
+	const noCapUSD = float64(model.NoCap)
+	f.Foundry.AI.Probe.PerHour = model.NoCap
+	f.Foundry.Agent.PerHour, f.Foundry.Agent.MonthlyUSD = model.NoCap, noCapUSD
+	f.Foundry.Ask.PerHour, f.Foundry.Ask.MonthlyUSD = model.NoCap, noCapUSD
+	f.Foundry.Ask.GranteePerHour, f.Foundry.Ask.GranteeMonthlyUSD = model.NoCap, noCapUSD
+	f.Foundry.Automations.MaxPerWorkspace, f.Foundry.Automations.RunsPerDay, f.Foundry.Automations.MonthlyUSD = model.NoCap, model.NoCap, noCapUSD
+	f.Foundry.Documents.MaxPerWorkspace, f.Foundry.Documents.DeepRead.MonthlyUSD = model.NoCap, noCapUSD
+	f.Foundry.Graph.MonthlyUSD = noCapUSD
+	f.Foundry.Onboarding.Research = foundryconfig.CompanyResearchConfig{PerUserPerHour: model.NoCap, MonthlyUSD: noCapUSD}
+	f.Foundry.Ontology.MaxTables, f.Foundry.Ontology.MaxDocumentSets, f.Foundry.Ontology.PerHour = model.NoCap, model.NoCap, model.NoCap
+	f.Foundry.Ontology.PlanAdvice = foundryconfig.CompanyResearchConfig{PerUserPerHour: model.NoCap, MonthlyUSD: noCapUSD}
+	f.Foundry.Reviews.Advise.MonthlyUSD = noCapUSD
+	f.Foundry.Workflows.Assess.MonthlyUSD = noCapUSD
 	c := Config{
 		Foundry: f.Foundry,
 		Backend: BackendConfig{FoundryRead: f.Read},
@@ -272,9 +294,11 @@ func (c *Config) foundry() *foundryconfig.Config {
 // variable names a key by its segments joined with "_" (HELIX_DB_DSN is
 // db.dsn) or, for keys with underscores of their own, with "__"
 // (HELIX_LOCAL__SITE_TOKEN is local.site_token); an empty one is unset.
-// Secrets it still lacks come from local.secrets_dir. A foundry.ai.default
-// with no provider is one found on this machine as the install starts
-// (package ai/detect), extras and all; "none" is none, and no extras either.
+// What an owner caps in local/.env is read by ownersCaps, and a draft or a
+// turn given longer has what waits for it wait longer too. Secrets it still
+// lacks come from local.secrets_dir. A foundry.ai.default with no provider is
+// one found on this machine as the install starts (package ai/detect), extras
+// and all; "none" is none, and no extras either.
 func load(path string) (*Config, error) {
 	k := koanf.New(".")
 	if err := k.Load(structs.Provider(defaults(), "koanf"), nil); err != nil {
@@ -300,15 +324,22 @@ func load(path string) (*Config, error) {
 		}
 		return strings.ToLower(strings.ReplaceAll(s, "__", ".")), v
 	})
+	owner := koanf.New(".")
 	for _, p := range []*env.Env{single, nested} {
-		if err := k.Load(p, nil); err != nil {
+		if err := owner.Load(p, nil); err != nil {
 			return nil, fmt.Errorf("load env: %w", err)
 		}
+	}
+	if err := k.Merge(owner); err != nil {
+		return nil, fmt.Errorf("load env: %w", err)
 	}
 	// local.mail has no password field, so one set here would be dropped
 	// unread: refused, naming where it goes.
 	if k.Exists("local.mail.password") {
 		return nil, errors.New("local.mail.password is never read from foundry.yaml or the environment: put the SMTP password in local.secrets_dir's smtp-password (local/.env's FOUNDRY_SMTP_PASSWORD), local.aws_secrets.smtp_password or local.azure_key_vault.smtp_password")
+	}
+	if err := ownersCaps(k); err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
 	}
 	var cfg Config
 	if err := k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{
@@ -325,6 +356,9 @@ func load(path string) (*Config, error) {
 	}); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
 	}
+	f := &cfg.Foundry
+	f.Ontology.Timeout = max(f.Ontology.Timeout, time.Duration(f.Ontology.Agent.Limits.MaxWallSecs)*time.Second+foundryconfig.AgentAttemptMargin)
+	f.Slack.BusyWait = max(f.Slack.BusyWait, f.Agent.AttemptTimeout())
 	if err := cfg.fillSecrets(); err != nil {
 		return nil, err
 	}
@@ -355,6 +389,50 @@ func load(path string) (*Config, error) {
 		return nil, fmt.Errorf("validate config: %w", err)
 	}
 	return &cfg, nil
+}
+
+// ownersCaps checks what local/.env may cap, naming the variable an owner
+// sets, and holds one run to its month: a month is 0, which spends nothing,
+// or more, or model.NoCap; a run's cap is above 0, and never above the
+// month's, so no two of them stop the install from starting.
+func ownersCaps(k *koanf.Koanf) error {
+	for _, run := range []struct{ key, variable string }{
+		{"foundry.graph.max_job_usd", "FOUNDRY_LOAD_MAX_USD"},
+		{"foundry.ontology.agent.limits.max_usd", "FOUNDRY_DRAFT_MAX_USD"},
+		{"foundry.ontology.agent.limits.max_steps", "FOUNDRY_DRAFT_MAX_STEPS"},
+		{"foundry.ontology.agent.limits.max_wall_secs", "FOUNDRY_DRAFT_MAX_SECS"},
+		{"foundry.ask.max_usd", "FOUNDRY_ASK_MAX_USD"},
+		{"foundry.ask.max_steps", "FOUNDRY_ASK_MAX_STEPS"},
+		{"foundry.ask.max_reads", "FOUNDRY_ASK_MAX_READS"},
+		{"foundry.agent.max_usd", "FOUNDRY_ASSISTANT_MAX_USD"},
+		{"foundry.agent.max_steps", "FOUNDRY_ASSISTANT_MAX_STEPS"},
+		{"foundry.agent.max_wall_secs", "FOUNDRY_ASSISTANT_MAX_SECS"},
+		{"foundry.automations.max_usd", "FOUNDRY_WORKFLOWS_MAX_USD"},
+	} {
+		if v, err := strconv.ParseFloat(k.String(run.key), 64); err != nil || !(v > 0) || math.IsInf(v, 0) {
+			return fmt.Errorf("%s (%s) is %q: it must be a number above 0, or empty for the install's own", run.variable, run.key, k.String(run.key))
+		}
+	}
+	for _, month := range []struct{ key, variable, run string }{
+		{"foundry.graph.monthly_usd", "FOUNDRY_MONTHLY_USD", "foundry.graph.max_job_usd"},
+		{"foundry.ask.monthly_usd", "FOUNDRY_ASK_MONTHLY_USD", "foundry.ask.max_usd"},
+		{"foundry.agent.monthly_usd", "FOUNDRY_ASSISTANT_MONTHLY_USD", "foundry.agent.max_usd"},
+		{"foundry.automations.monthly_usd", "FOUNDRY_WORKFLOWS_MONTHLY_USD", "foundry.automations.max_usd"},
+		// Review advice has no cap of one run.
+		{"foundry.reviews.advise.monthly_usd", "FOUNDRY_REVIEW_ADVICE_MONTHLY_USD", ""},
+	} {
+		v, err := strconv.ParseFloat(k.String(month.key), 64)
+		if err != nil || !(v >= 0) && v != float64(model.NoCap) || math.IsInf(v, 0) {
+			return fmt.Errorf("%s (%s) is %q: it must be US dollars a month, 0 to spend nothing, or empty for no limit", month.variable, month.key, k.String(month.key))
+		}
+		if month.run == "" || v <= 0 || k.Float64(month.run) <= v {
+			continue
+		}
+		if err := k.Set(month.run, v); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // validate refuses a team configuration the install can't sign anyone in

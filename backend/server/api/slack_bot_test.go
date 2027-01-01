@@ -85,7 +85,7 @@ func TestASlackBotTalksToFounder(t *testing.T) {
 	require.NotNil(t, thread.Granted, "a grantee's thread")
 	assert.ElementsMatch(t, []access.Target{access.ConnectorTarget("conn-1"), access.DocumentSetTarget("set-general")}, thread.Granted.Targets)
 	require.Len(t, store.limits, 1)
-	assert.Equal(t, 99, store.limits[0].PerHour, "the bot's hour, not a person's")
+	assert.EqualValues(t, 99, store.limits[0].PerHour, "the bot's hour, not a person's")
 
 	again, err := send(bot, "bot-1", "")
 	require.NoError(t, err)
@@ -115,7 +115,7 @@ func TestASlackBotTalksToFounder(t *testing.T) {
 	assert.Equal(t, codes.NotFound, status.Code(err))
 	theirs, err := send(ada, "ada-2", "")
 	require.NoError(t, err)
-	assert.Equal(t, 7, store.limits[len(store.limits)-1].PerHour, "a person's hour")
+	assert.EqualValues(t, 7, store.limits[len(store.limits)-1].PerHour, "a person's hour")
 	_, err = client.GetFoundryAgentThread(bot, &foundryv1.GetFoundryAgentThreadRequest{WorkspaceId: "ws-1", Id: theirs.GetTurn().GetThreadId()})
 	assert.Equal(t, codes.NotFound, status.Code(err))
 	mine, err := client.ListFoundryAgentThreads(ada, &foundryv1.ListFoundryAgentThreadsRequest{WorkspaceId: "ws-1"})
@@ -207,7 +207,7 @@ func TestASlackBotAsksWithinTheWorkspacesQuestions(t *testing.T) {
 	assert.Equal(t, ask.MonthlyMicros(), limits.GranteeCapMicros)
 	listed, err := client.ListFoundryQuestions(as(agent), &foundryv1.ListFoundryQuestionsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
 	require.NoError(t, err)
-	assert.Equal(t, ask.MonthlyMicros(), listed.GetBudget().GetMonthlyUsdMicros())
+	assert.EqualValues(t, ask.MonthlyMicros(), listed.GetBudget().GetMonthlyUsdMicros())
 	assert.Equal(t, int32(ask.PerHour), listed.GetBudget().GetHourlyLimit())
 
 	held.slackBot = ""

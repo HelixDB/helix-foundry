@@ -30,7 +30,22 @@ const (
 	// itself after its runs failed in a row. Its subject is the automation's
 	// notice_id, new at each such pause.
 	FoundryNotifyAutomationPaused FoundryNotificationKind = "automation_paused"
+	// FoundryNotifyTrialLaunch tells the owner of a workspace that had no
+	// trial that one starts on a day to come. This and the two below are
+	// queued by the host (QueueFoundryPlanEmail); their subject is an id the
+	// host makes new for each trial, or change of one, it tells of.
+	FoundryNotifyTrialLaunch FoundryNotificationKind = "trial_launch"
+	// FoundryNotifyTrialEnding tells the owner their trial ends in a few days
+	// (TrialEndingBefore).
+	FoundryNotifyTrialEnding FoundryNotificationKind = "trial_ending"
+	// FoundryNotifyTrialEnded tells the owner their trial has ended, and what
+	// stopped.
+	FoundryNotifyTrialEnded FoundryNotificationKind = "trial_ended"
 )
+
+// TrialEndingBefore is how long before a trial's end its trial_ending email
+// is due.
+const TrialEndingBefore = 3 * 24 * time.Hour
 
 // FoundryNotificationStatus is where an email is in its sending.
 type FoundryNotificationStatus string
@@ -72,6 +87,19 @@ type FoundryNotification struct {
 	CreatedAt    time.Time
 	// SentAt is set exactly once it is sent.
 	SentAt *time.Time
+}
+
+// FoundryPlanEmail is an email about a workspace's trial, for the host to
+// queue.
+type FoundryPlanEmail struct {
+	// Kind is FoundryNotifyTrialLaunch, FoundryNotifyTrialEnding or
+	// FoundryNotifyTrialEnded.
+	Kind FoundryNotificationKind
+	// NoticeID is the trial it tells of: a kind goes once for each.
+	NoticeID    string
+	WorkspaceID string
+	// UserID is the owner it goes to.
+	UserID string
 }
 
 // FoundryNotificationOutcome ends a claim: FoundryNotificationDelivered,

@@ -206,6 +206,10 @@ func TestFoundryDocumentSetRPCs(t *testing.T) {
 		if _, err := createSet(s, "One more", ""); status.Code(err) != codes.FailedPrecondition {
 			t.Fatalf("past the cap: %v", err)
 		}
+		s.deps.Cfg.Host.Local = true
+		if _, err := createSet(s, "One more", ""); err != nil {
+			t.Fatalf("a self-hosted install has no such limit: %v", err)
+		}
 	})
 
 	// A set holding a document stays; once empty it goes, and its name is free.
@@ -475,6 +479,7 @@ func TestFoundryDocumentSetRPCs(t *testing.T) {
 			"101 ids":        {Ids: append(hundred, "doc-1")},
 			"ids and a set":  {Ids: []string{"doc-1"}, SetId: "set-general"},
 			"ids and a page": {Ids: []string{"doc-1"}, PageToken: "p"},
+			"ids and a size": {Ids: []string{"doc-1"}, PageSize: 50},
 		} {
 			if _, err := read(req); status.Code(err) != codes.InvalidArgument {
 				t.Errorf("%s: %v, want InvalidArgument", name, err)

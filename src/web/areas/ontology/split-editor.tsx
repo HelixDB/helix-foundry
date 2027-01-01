@@ -307,7 +307,7 @@ export function SplitEditor({
       // Splitting went off between the read and the click: the version is
       // read again, and with it goes the tab or its Edit split.
       if (isSplitOff(e)) {
-        notify(errorText(e), true);
+        notify(errorText(e), e);
         setDraft(null);
         void qc.invalidateQueries({
           queryKey: ontologyQueries.version(ws, o, version.id).queryKey,

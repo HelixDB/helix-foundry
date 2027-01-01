@@ -145,14 +145,13 @@ function LoadExplorer({
     }),
     [version.data, naming],
   );
-  // A local build has no members or billing to send anyone to.
+  // A local build has no members to send anyone to.
   const links = useMemo(
     () =>
       SELF_HOSTED
         ? { load: paths.ontology(o) }
         : {
             members: `${DASHBOARD_URL}/${encodeURIComponent(slug)}/members`,
-            billing: `${DASHBOARD_URL}/${encodeURIComponent(slug)}/billing`,
             load: paths.ontology(o),
           },
     [slug, o],

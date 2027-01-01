@@ -54,8 +54,9 @@ func guarded(desc *grpc.ServiceDesc, authorize grpc.UnaryServerInterceptor) *grp
 // context, for the handler to narrow what it answers; and a reader only
 // where access.ReaderAdmits, in its own workspace, with its Reader on the
 // context and nothing narrowed. A person's call, a grantee's included, is
-// then held to their role's levels (checkRole). A call it admits is
-// recorded in the workspace's audit log (audit).
+// then held to their role's levels (checkRole), and everyone's to the
+// workspace's plan (requirePlan). A call it admits is recorded in the
+// workspace's audit log (audit).
 func (s *Service) authorize(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	ctx = context.WithValue(ctx, sourceReadsKey{}, sourceaccess.New(s.deps.DB, s.deps.People, time.Now()))
 	c, err := s.callerOf(ctx, actor(ctx), req)
@@ -72,10 +73,16 @@ func (s *Service) authorize(ctx context.Context, req any, info *grpc.UnaryServer
 		if !access.ReaderAdmits(info.FullMethod) || !ok || ws.GetWorkspaceId() != c.WorkspaceID {
 			return nil, errNotGranted
 		}
+		if err := s.requirePlan(ctx, info.FullMethod, req); err != nil {
+			return nil, err
+		}
 		ctx = access.WithCaller(ctx, c)
 		return s.audit(ctx, req, info, handler)
 	}
 	if ctx, err = s.checkRole(ctx, info.FullMethod, req); err != nil {
+		return nil, err
+	}
+	if err := s.requirePlan(ctx, info.FullMethod, req); err != nil {
 		return nil, err
 	}
 	return s.audit(ctx, req, info, handler)

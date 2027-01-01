@@ -99,7 +99,7 @@ func TestDiscoverFoundryOntologyQuestions(t *testing.T) {
 	// A second round sends no second email.
 	require.NoError(t, f.db.AnswerOntologyGeneration(ctx, f.ontology.ID, gen.ID, 2, []agentquestion.Answer{{QuestionID: "q1", Text: "That one"}}))
 	assert.Zero(t, discover(t, f.db, time.Now().Add(-time.Hour)), "an answered generation waits no longer")
-	claimed, err := f.db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
+	claimed, err := f.db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane, 100)
 	require.NoError(t, err)
 	require.NoError(t, f.db.FinishOntologyGeneration(ctx, claimed.ID, "worker-1", asked(4)))
 	assert.Zero(t, discover(t, f.db, time.Now().Add(-time.Hour)), "a generation has one email")
@@ -688,4 +688,55 @@ func TestDiscoverFoundryNotificationsConcurrently(t *testing.T) {
 	wg.Wait()
 	assert.Equal(t, 5, queued, "each email is counted by the one that queued it")
 	assert.Len(t, notifications(t), 5)
+}
+
+// Each of a trial's emails is queued once for each trial it tells of, whatever
+// became of the first; one that was extended is a new trial to tell of, with
+// the first email's row still there.
+func TestQueueFoundryPlanEmail(t *testing.T) {
+	ctx := context.Background()
+	db := newTestStore(t)
+	email := func(kind model.FoundryNotificationKind, notice string) model.FoundryPlanEmail {
+		return model.FoundryPlanEmail{Kind: kind, NoticeID: id26(notice), WorkspaceID: id26("FPE-WS"), UserID: id26("FPE-U")}
+	}
+	for i, kind := range []model.FoundryNotificationKind{model.FoundryNotifyTrialLaunch, model.FoundryNotifyTrialEnding, model.FoundryNotifyTrialEnded} {
+		queued, err := db.QueueFoundryPlanEmail(ctx, id26(fmt.Sprintf("FPE-%d", i)), email(kind, "FPE-N1"))
+		require.NoError(t, err)
+		assert.True(t, queued, "%s", kind)
+
+		n, err := db.ClaimFoundryNotification(ctx, "t1", time.Minute)
+		require.NoError(t, err)
+		require.NotNil(t, n, "%s is due at once", kind)
+		assert.Equal(t, kind, n.Kind)
+		assert.Equal(t, id26("FPE-N1"), n.SubjectID)
+		assert.Equal(t, id26("FPE-WS"), n.WorkspaceID)
+		assert.Equal(t, id26("FPE-U"), n.UserID)
+		assert.Nil(t, n.OntologyID)
+		require.NoError(t, db.FinishFoundryNotification(ctx, n.ID, "t1", model.FoundryNotificationDelivered{}))
+
+		queued, err = db.QueueFoundryPlanEmail(ctx, id26(fmt.Sprintf("FPE-AGAIN-%d", i)), email(kind, "FPE-N1"))
+		require.NoError(t, err)
+		assert.False(t, queued, "%s was sent", kind)
+	}
+	n, err := db.ClaimFoundryNotification(ctx, "t2", time.Minute)
+	require.NoError(t, err)
+	assert.Nil(t, n)
+
+	queued, err := db.QueueFoundryPlanEmail(ctx, id26("FPE-EXTENDED"), email(model.FoundryNotifyTrialEnding, "FPE-N2"))
+	require.NoError(t, err)
+	assert.True(t, queued, "the trial was extended")
+	n, err = db.ClaimFoundryNotification(ctx, "t3", time.Minute)
+	require.NoError(t, err)
+	require.NotNil(t, n)
+	assert.Equal(t, id26("FPE-EXTENDED"), n.ID)
+
+	for name, bad := range map[string]model.FoundryPlanEmail{
+		"another email's kind": email(model.FoundryNotifySampleFollowUp, "FPE-N3"),
+		"no trial":             {Kind: model.FoundryNotifyTrialEnded, WorkspaceID: id26("FPE-WS"), UserID: id26("FPE-U")},
+		"no workspace":         {Kind: model.FoundryNotifyTrialEnded, NoticeID: id26("FPE-N3"), UserID: id26("FPE-U")},
+		"no owner":             {Kind: model.FoundryNotifyTrialEnded, NoticeID: id26("FPE-N3"), WorkspaceID: id26("FPE-WS")},
+	} {
+		_, err := db.QueueFoundryPlanEmail(ctx, id26("FPE-BAD"), bad)
+		assert.Error(t, err, name)
+	}
 }

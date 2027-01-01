@@ -18,37 +18,14 @@ func catalogSelling(t *testing.T, pro, max string) *Catalog {
 	t.Helper()
 	plans := config.DefaultPlans()
 	plans[1].AutumnPlanID, plans[2].AutumnPlanID = pro, max
-	c, err := NewCatalog(plans, nil)
+	c, err := NewCatalog(plans)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return c
 }
 
-// workspaceAccounts holds billing accounts by workspace; a workspace absent
-// from the map has never been billed.
 func TestFoundryCatalog(t *testing.T) {
-	// A plan naming a kind no connector has would gate nothing; it is refused when the deployment starts.
-	t.Run("refuses an unknown kind", func(t *testing.T) {
-		plans := config.DefaultPlans()
-		plans[1].Kinds = append(plans[1].Kinds, "zendesk")
-		if _, err := NewCatalog(plans, []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "postgres", "mysql", "s3"}); err == nil {
-			t.Fatal("NewCatalog succeeded, want error")
-		}
-	})
-	// A refused kind names the cheapest plan that unlocks it.
-	t.Run("finds the lowest plan with a kind", func(t *testing.T) {
-		c := catalogSelling(t, proPlan, maxPlan)
-		if got := c.LowestWith("postgres"); got == nil || got.Code != "pro" {
-			t.Fatalf("LowestWith(postgres) = %+v, want pro", got)
-		}
-		if got := c.LowestWith("stripe"); got == nil || got.Code != "free" {
-			t.Fatalf("LowestWith(stripe) = %+v, want free", got)
-		}
-		if got := c.LowestWith("zendesk"); got != nil {
-			t.Fatalf("LowestWith(zendesk) = %+v, want none", got)
-		}
-	})
 	// A billing system names the sold plans only; Free is no plan of its.
 	t.Run("finds a sold plan by its billing plan", func(t *testing.T) {
 		c := catalogSelling(t, proPlan, "")

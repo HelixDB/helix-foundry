@@ -56,7 +56,7 @@ const ownedFoundryAutomationRun = ` WHERE id=? AND status='running' AND lease_ow
 // CreateFoundryAutomation stores a, waiting for its owner's approval, under
 // its workspace's lock: past max automations is a FoundryAutomationLimit
 // refusal, and the owner's client token used before is ErrConflict.
-func (s *mysqlDB) CreateFoundryAutomation(ctx context.Context, a *model.FoundryAutomation, max int) error {
+func (s *mysqlDB) CreateFoundryAutomation(ctx context.Context, a *model.FoundryAutomation, max model.Cap) error {
 	if a.ID == "" || a.WorkspaceID == "" || a.OwnerUserID == "" || len(a.Spec) == 0 || a.TriggerKind == "" {
 		return fmt.Errorf("foundry automation is incomplete")
 	}
@@ -64,11 +64,11 @@ func (s *mysqlDB) CreateFoundryAutomation(ctx context.Context, a *model.FoundryA
 		if err := tx.workspaces.Lock(ctx, tx.db, a.WorkspaceID); err != nil {
 			return err
 		}
-		var count int
+		var count int64
 		if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_automations WHERE workspace_id=?`, a.WorkspaceID).Scan(&count); err != nil {
 			return err
 		}
-		if count >= max {
+		if !max.Allows(count + 1) {
 			return model.FoundryAutomationRefusal{Reason: model.FoundryAutomationLimit,
 				Detail: fmt.Sprintf("the workspace has %d agents, as many as it may; delete one first", count)}
 		}

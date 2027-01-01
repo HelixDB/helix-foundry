@@ -92,7 +92,7 @@ type Deps struct {
 }
 
 type jobQueue interface {
-	ClaimFoundryGraphJob(ctx context.Context, workerID string, lease time.Duration) (*model.FoundryGraphJob, error)
+	ClaimFoundryGraphJob(ctx context.Context, workerID string, lease time.Duration, maxRunning int) (*model.FoundryGraphJob, error)
 	RenewFoundryGraphJobLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	FinishFoundryGraphJob(ctx context.Context, jobID, workerID string, outcome model.FoundryGraphJobOutcome) (model.FoundryGraphJobFinish, error)
 	ParkFoundryGraphJob(ctx context.Context, jobID, workerID string, until time.Time) (bool, error)
@@ -102,9 +102,10 @@ type jobQueue interface {
 // goroutine of its own: its agent sidecar and work volume are sized for that
 // many loads' snapshots, which share the worker's snapshot cache. A
 // deployment that keeps one at a time runs more jobs with more replicas of
-// the worker, each with its own sidecar. The claim (ClaimFoundryGraphJob,
-// FOR UPDATE SKIP LOCKED) hands each job to one worker, an ontology has at
-// most one live job, so slots never run two jobs of one ontology, and
+// the worker, each with its own sidecar. The claim (ClaimFoundryGraphJob)
+// hands each job to one worker, workspaces taking turns, none running more
+// than foundry.graph.max_running_per_workspace; an ontology has at most one
+// live job, so slots never run two jobs of one ontology, and
 // renewLease stops an attempt before its lease could lapse, so no two
 // workers ever write one load. Each job boosts only its own database
 // (boost), and the proxy sends a query the gateway rate limited (429) again
@@ -251,7 +252,7 @@ func (t *Task) Stop(ctx context.Context) error {
 // drain claims due jobs while a slot is free, each run on its own goroutine.
 func (t *Task) drain(ctx context.Context) {
 	kit.Drain(ctx, t.slots, &t.running, "claim graph job failed", func(ctx context.Context) (func(context.Context), error) {
-		job, err := t.queue.ClaimFoundryGraphJob(ctx, t.workerID, t.cfg.Lease)
+		job, err := t.queue.ClaimFoundryGraphJob(ctx, t.workerID, t.cfg.Lease, t.cfg.MaxRunningPerWorkspace)
 		if err != nil || job == nil {
 			return nil, err
 		}

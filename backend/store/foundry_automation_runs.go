@@ -190,7 +190,7 @@ FROM foundry_automation_runs WHERE automation_id=? AND trigger_key=?`, a.ID, run
 // the automation's, so two automations of one workspace never both take the
 // last run of the day.
 func (s *mysqlDB) foundryAutomationRoom(ctx context.Context, a *model.FoundryAutomation, limits model.FoundryAutomationLimits) (*model.FoundryAutomationRefusal, error) {
-	var live, today int
+	var live, today int64
 	if err := s.db.QueryRowContext(ctx, `SELECT
   (SELECT COUNT(*) FROM foundry_automation_runs WHERE live_automation=?),
   (SELECT COUNT(*) FROM foundry_automation_runs WHERE workspace_id=? AND created_at >= NOW(6) - INTERVAL 1 DAY AND status <> 'skipped')`,
@@ -200,7 +200,7 @@ func (s *mysqlDB) foundryAutomationRoom(ctx context.Context, a *model.FoundryAut
 	switch {
 	case live > 0:
 		return &model.FoundryAutomationRefusal{Reason: model.FoundryAutomationBusy, Detail: "a run of the agent is still going"}, nil
-	case today >= limits.RunsPerDay:
+	case !limits.RunsPerDay.Allows(today + 1):
 		return &model.FoundryAutomationRefusal{Reason: model.FoundryAutomationRunsPerDay,
 			Detail: fmt.Sprintf("the workspace's agents ran %d times in the last 24 hours, as many as they may", today)}, nil
 	}

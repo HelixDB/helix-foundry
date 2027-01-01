@@ -264,7 +264,7 @@ func (d *documents) pause(ctx context.Context, allowance model.FoundrySetAllowan
 		case !ok:
 			// Its connector was deleted since the set was ensured.
 			return retryable(fmt.Errorf("read the spend of document set %s: it is gone", s.setID))
-		case (set.Left(allowance) <= 0 || spent >= budget.CapFor(nil)) && len(s.held) > 0 && r.sync.RequestedByUserID == nil:
+		case (set.Left(allowance) <= 0 || budget.CapFor(nil).Left(spent) <= 0) && len(s.held) > 0 && r.sync.RequestedByUserID == nil:
 			s.pause = paused
 			if err := r.s.DB.MarkFoundryDocumentSetSkipped(ctx, ws, s.setID, now); err != nil {
 				return retryable(fmt.Errorf("mark document set %s skipped: %w", s.setID, err))

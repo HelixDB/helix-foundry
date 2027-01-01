@@ -154,6 +154,9 @@ type Runner struct {
 	// SlackSearch searches Slack as a person who connected their Slack
 	// account (toolSlackSearch); nil while foundry.slack.user_search is off.
 	SlackSearch SlackSearch
+	// MaxWorkflows is how many use cases an ontology holds, those of the
+	// automations whose steps this runs among them.
+	MaxWorkflows model.Cap
 	// Mail reads a person's own Gmail as them (toolMailSearch, toolMailRead);
 	// nil while foundry.gmail lists no workspace.
 	Mail     Mail
@@ -644,7 +647,7 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 		t.slackSearch = offeredSlackSearch(ctx, r.SlackSearch, r.DB, turn, thread)
 	}
 	if step != nil {
-		t.uses = NewAutomationUses(r.DB, step.run, step.name, step.spec)
+		t.uses = NewAutomationUses(r.DB, step.run, step.name, step.spec, r.MaxWorkflows)
 	}
 	client, offered, err := serve(session, tools, func(server *mcp.Server) {
 		t.reportTool(server)

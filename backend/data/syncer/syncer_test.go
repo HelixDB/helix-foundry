@@ -350,18 +350,9 @@ func (m *memorySnapshots) Delete(_ context.Context, key string) error {
 	return nil
 }
 
-// testPlans is the default catalog, Free, Pro and Max, with the test's fake kind on every plan.
-func testPlans() []config.PlanConfig {
-	plans := config.DefaultPlans()
-	for i := range plans {
-		plans[i].Kinds = append(plans[i].Kinds, "fake")
-	}
-	return plans
-}
-
 func catalog(t *testing.T) *foundryplan.Catalog {
 	t.Helper()
-	c, err := foundryplan.NewCatalog(testPlans(), nil)
+	c, err := foundryplan.NewCatalog(config.DefaultPlans())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +366,7 @@ type plan struct {
 }
 
 func (p plan) Status(_ context.Context, _ string) (foundryplan.Status, error) {
-	c, err := foundryplan.NewCatalog(testPlans(), nil)
+	c, err := foundryplan.NewCatalog(config.DefaultPlans())
 	if err != nil {
 		return foundryplan.Status{}, err
 	}
@@ -602,25 +593,27 @@ func TestSyncerRun(t *testing.T) {
 			t.Fatalf("failure = %+v", fl)
 		}
 	})
-	// A workspace that dropped to Free stops syncing its databases; buying Pro again is the fix.
-	t.Run("stops a paid kind on a free workspace", func(t *testing.T) {
-		f := newFixture(t, "http://unused", "mysql", `{"host":"127.0.0.1","port":1,"database":"x","user":"u","disable_tls":true}`, plan{code: "free"})
+	// The deployment's list decides which kinds sync, whatever the plan.
+	t.Run("stops a kind switched off", func(t *testing.T) {
+		f := newFixture(t, stripeServer(t, http.StatusOK), "stripe", `{"mode":"test"}`, plan{code: "max"})
+		f.syncer.Catalog = f.syncer.Catalog.Offering([]string{"mysql"})
 		_, err := f.syncer.Run(context.Background(), f.sync)
-		if fl := failure(t, err); !fl.Permanent || !fl.PlanRequired || fl.Message != "this connector needs Foundry Pro" {
+		if fl := failure(t, err); !fl.Permanent || !fl.NotOffered || fl.Message != "Stripe connections are switched off here" {
 			t.Fatalf("failure = %+v", fl)
 		}
 	})
-	// An Autumn outage must neither stop a Free connector nor open a paid one.
-	t.Run("runs a free kind on Free's rules while the plan can't be read", func(t *testing.T) {
-		f := newFixture(t, stripeServer(t, http.StatusOK), "stripe", `{"mode":"test"}`, plan{err: errors.New("autumn down")})
+	// A sync whose plan can't be read is tried again rather than run on a
+	// guess: Free's rules would read every table in full and drop the cursor.
+	t.Run("waits while the plan can't be read", func(t *testing.T) {
+		f := newFixture(t, stripeServer(t, http.StatusOK), "stripe", `{"mode":"test"}`, plan{err: errors.New("billing is away")})
+		const cursor = `{"since":"evt_1"}`
+		f.store.connectors["conn-1"].ChangeCursor = json.RawMessage(cursor)
 		res, err := f.syncer.Run(context.Background(), f.sync)
-		if err != nil || res.Plan.Code != "free" {
-			t.Fatalf("Run = (%+v, %v)", res, err)
+		if fl := failure(t, err); fl.Permanent || fl.TablesFailed || res.Plan != nil {
+			t.Fatalf("failure = %+v, plan = %+v", fl, res.Plan)
 		}
-		g := newFixture(t, "http://unused", "mysql", `{"host":"127.0.0.1","port":1,"database":"x","user":"u","disable_tls":true}`, plan{err: errors.New("autumn down")})
-		_, err = g.syncer.Run(context.Background(), g.sync)
-		if fl := failure(t, err); fl.Permanent {
-			t.Fatalf("failure = %+v, want a retry", fl)
+		if got := string(f.store.connectors["conn-1"].ChangeCursor); got != cursor || len(f.store.tables) != 0 {
+			t.Fatalf("cursor = %s, tables = %v", got, f.store.tables)
 		}
 	})
 	// A key the provider rejects comes back every time until someone enters

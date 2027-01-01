@@ -28,6 +28,10 @@ foundry:
     current_key: ""
     previous_key_id: ""
     previous_key: ""
+    # Kinds are the connector kinds the deployment offers, the same on every
+    # plan. Name them where connectors are on; a connector of a kind left
+    # out stays, can't sync, and starts again once the kind is back.
+    kinds: ["stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "convex", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "triple_whale", "paypal", "mollie", "sevdesk", "dealhub", "apollo", "rest", "ebay", "events", "sharepoint_server"]
     # AllowPrivateHosts lets database connectors dial loopback and private
     # addresses. Local installs only: hosted, it would open the host's own network to customers.
     allow_private_hosts: false
@@ -62,7 +66,7 @@ foundry:
     # MaxRunningPerWorkspace is how many syncs of one workspace run at once
     # across the workers, in each of two classes (event sources' syncs, and
     # the rest), so a workspace with many connectors can't hold every worker.
-    max_running_per_workspace: 1
+    max_running_per_workspace: 2
     max_attempts: 3
     max_rows_per_table: 2000000
     # MaxTableBytes caps one table's snapshot, uncompressed, for every kind.
@@ -99,11 +103,16 @@ foundry:
     # the agent's internal error (INTERNAL) gets at most
     # engine.InternalAttempts.
     max_attempts: 3
-    # MaxTables caps the tables, synced and table files, one generation reads.
-    max_tables: 200
+    # MaxTables caps the tables, synced and table files, one generation
+    # reads. It, MaxDocumentSets and PerHour may be -1, no cap, on a
+    # self-hosted install.
+    max_tables: -1
+    # MaxDocumentSets caps the document sets one generation, and so its
+    # version's loads, read.
+    max_document_sets: -1
     # PerHour caps the generations a workspace may start in an hour; the
     # backend checks it when one is requested.
-    per_hour: 10
+    per_hour: -1
     # AnswerDays is how long a generation waits for answers to the agent's
     # questions: after it, the worker answers each with the agent's default
     # and carries on, so an ontology is never held by questions no one
@@ -123,9 +132,15 @@ foundry:
     # RevisionLane runs revisions (an edit's preview or save) in a lane of
     # their own, one at a time beside the drafts, so an edit never waits
     # behind a draft; the agent then needs a turn for it. Off, drafts and
-    # revisions share the Concurrency slots, the one due longest first, as a
-    # hosted replica sized for one attempt at a time runs them.
+    # revisions share the Concurrency slots, as a hosted replica sized for one
+    # attempt at a time runs them.
     revision_lane: false
+    # MaxRunningPerWorkspace is how many generations of one workspace run at
+    # once across the workers, in each lane, so one workspace can't hold
+    # every worker: a deployment of many keeps it below its workers' slots
+    # (replicas times Concurrency), and one that runs a single workspace sets
+    # it to Concurrency.
+    max_running_per_workspace: 2
     agent:
       # Addr is the sidecar's gRPC address.
       addr: "127.0.0.1:50051"
@@ -162,12 +177,13 @@ foundry:
     # answers one draft with no reason, as any failure of advice does.
     plan_advice:
       # PerUserPerHour is how many calls one person makes in an hour:
-      # research and goals together, or advice alone.
-      per_user_per_hour: 30
+      # research and goals together, or advice alone. Both limits may be -1,
+      # no cap, on a self-hosted install.
+      per_user_per_hour: -1
       # MonthlyUSD is a workspace's monthly budget for them, apart from every
       # other: a call is made only while what the month spent plus the
       # call's worst case fits it.
-      monthly_usd: 1
+      monthly_usd: -1
 
   ai:
     # Default is the deployment's provider. Hosted it is Helix's Claude and
@@ -207,7 +223,7 @@ foundry:
       poll_interval: 2s
       timeout: 2m0s
       lease: 5m0s
-      per_hour: 10
+      per_hour: -1
       max_attempts: 3
 
   documents:
@@ -224,8 +240,9 @@ foundry:
     media_types: ["text/markdown", "text/mdx", "text/plain", "application/json", "text/csv", "text/tab-separated-values", "application/x-ndjson", "application/vnd.apache.parquet", "application/pdf", "text/vtt"]
     # MaxPerWorkspace caps a workspace's uploads: those uploaded, and those
     # waiting for their bytes for less than UploadTTL (an older one was
-    # abandoned). A connector's documents take no place in it.
-    max_per_workspace: 200
+    # abandoned). A connector's documents take no place in it. -1 is no cap,
+    # on a self-hosted install.
+    max_per_workspace: -1
     # MaxPerStream caps the documents a connector keeps of one stream: a
     # full read keeps the newest MaxPerStream at the source, 1 to
     # MaxDocumentsPerStream.
@@ -251,8 +268,8 @@ foundry:
       # MonthlyUSD is a workspace's monthly budget for deep reads, apart from
       # every other task's: a read is queued only while what the month's
       # reads spent, what the live ones hold back and its own worst case fit
-      # it.
-      monthly_usd: 10
+      # it. 0 spends nothing; -1 is no cap, on a self-hosted install.
+      monthly_usd: -1
       # Concurrency is how many pages of one read are read at once.
       concurrency: 4
       # MaxPageOutputTokens is the most a page's call may write, and the
@@ -276,6 +293,12 @@ foundry:
     # Agent.MaxWorkBytes. A deployment that runs a worker per pod keeps 1 and
     # runs more jobs with more replicas.
     concurrency: 1
+    # MaxRunningPerWorkspace is how many jobs of one workspace run at once
+    # across the workers, deletes aside, so one workspace can't hold every
+    # worker: a deployment of many keeps it below its workers' slots (replicas
+    # times Concurrency), and one that runs a single workspace sets it to
+    # Concurrency.
+    max_running_per_workspace: 3
     # Timeout bounds one attempt: downloads, Ingest and Extract.
     timeout: 2h0m0s
     # MaxAttempts caps a job's attempts at a failure a retry may fix; the
@@ -310,10 +333,10 @@ foundry:
     documents_in_flight: 4
     # MaxJobUSD caps one job's model spend; MonthlyUSD a workspace's per
     # calendar month, across its ontologies, checked before work is queued
-    # and when it runs (MonthBudget). Work no person started stops MaxJobUSD
-    # short of MonthlyUSD, which must be above it.
+    # and when it runs (MonthBudget). MonthlyUSD is at least MaxJobUSD, or 0,
+    # which spends nothing, or -1, no cap, on a self-hosted install.
     max_job_usd: 20
-    monthly_usd: 100
+    monthly_usd: -1
     # Apply makes a refresh bring the current load up to date in place,
     # writing only what changed; off, every refresh builds a new load.
     apply: true
@@ -408,15 +431,17 @@ foundry:
     read_scan_entities: 20000
     # MonthlyUSD is a workspace's monthly budget for questions, separate
     # from foundry.graph.monthly_usd; MaxRunning and PerHour bound its
-    # questions at once and asked in an hour.
-    monthly_usd: 30
-    max_running: 2
-    per_hour: 30
+    # questions at once and asked in an hour. MonthlyUSD, PerHour and the
+    # grantee's two may be -1, no cap, on a self-hosted install; a
+    # MonthlyUSD of 0 spends nothing.
+    monthly_usd: -1
+    max_running: 4
+    per_hour: -1
     # GranteeMonthlyUSD and GranteePerHour bound one grantee of a workspace's
     # source grants (a member, or an agent's key) within those, so one of them
     # can't spend the workspace's questions.
-    grantee_monthly_usd: 10
-    grantee_per_hour: 10
+    grantee_monthly_usd: -1
+    grantee_per_hour: -1
 
   enrichment:
     http:
@@ -727,8 +752,9 @@ foundry:
       # MonthlyUSD is a workspace's monthly budget for assessments, apart
       # from its questions' and loads'. An assessment is skipped once what
       # the month's charged plus MaxUSD would pass it; several workers may
-      # each start one at that edge, so it can pass by MaxUSD a worker.
-      monthly_usd: 20
+      # each start one at that edge, so it can pass by MaxUSD a worker. 0
+      # spends nothing; -1 is no cap, on a self-hosted install.
+      monthly_usd: -1
       # MaxUSD is what one attempt is expected to spend at most: the agent
       # fits the run to the model's context, about 100,000 tokens at most.
       max_usd: 1
@@ -748,8 +774,9 @@ foundry:
       # Founder's, questions' and loads'. A batch is sent only while what the
       # month spent plus the batch's worst case fits it; replicas advising
       # loads of one workspace at once can each pass that check, so a month
-      # may pass it by a batch's worst case a replica.
-      monthly_usd: 10
+      # may pass it by a batch's worst case a replica. 0 spends nothing; -1 is
+      # no cap, on a self-hosted install.
+      monthly_usd: -1
       # MaxPerLoad is how many cards one claim of a load sends at most; a
       # load owed again (made current, or new cards indexed) may send more.
       max_per_load: 200
@@ -781,10 +808,11 @@ foundry:
     max_wall_secs: 240
     # PerHour is how many messages one user may send in an hour;
     # MonthlyUSD a workspace's monthly budget, reserved as each turn is
-    # claimed; MaxRunning its turns at once.
-    per_hour: 30
-    monthly_usd: 30
-    max_running: 2
+    # claimed; MaxRunning its turns at once. PerHour and MonthlyUSD may be
+    # -1, no cap, on a self-hosted install.
+    per_hour: -1
+    monthly_usd: -1
+    max_running: 4
     # ContextTokens is about how much of the transcript a call sends: the
     # oldest turns past it are left out (the first message stays).
     context_tokens: 100000
@@ -824,15 +852,16 @@ foundry:
     # WatchBatch how many look in one tick.
     watch_every: 30s
     watch_batch: 200
-    # MaxPerWorkspace is how many automations a workspace keeps.
-    max_per_workspace: 50
+    # MaxPerWorkspace is how many automations a workspace keeps. It,
+    # RunsPerDay and MonthlyUSD may be -1, no cap, on a self-hosted install.
+    max_per_workspace: -1
     # RunsPerDay is how many runs a workspace's automations start in any 24
     # hours; past it a trigger's run is recorded skipped, and Run now refused.
-    runs_per_day: 200
+    runs_per_day: -1
     # MonthlyUSD is a workspace's monthly budget for its automations'
     # Assistant steps, reserved as each turn is claimed; MaxUSD caps one
     # step's turn; MaxRunning is how many of those turns run at once.
-    monthly_usd: 20
+    monthly_usd: -1
     max_usd: 0.5
     max_running: 2
     # PauseAfterFailures pauses an automation whose runs failed that many
@@ -1024,12 +1053,13 @@ foundry:
   onboarding:
     research:
       # PerUserPerHour is how many calls one person makes in an hour:
-      # research and goals together, or advice alone.
-      per_user_per_hour: 20
+      # research and goals together, or advice alone. Both limits may be -1,
+      # no cap, on a self-hosted install.
+      per_user_per_hour: -1
       # MonthlyUSD is a workspace's monthly budget for them, apart from every
       # other: a call is made only while what the month spent plus the
       # call's worst case fits it.
-      monthly_usd: 2
+      monthly_usd: -1
 
   audit:
     # Retention is how long an event is kept; 0 keeps every one. Otherwise
@@ -1047,7 +1077,6 @@ billing:
         - code: "free"
           display_name: "Free"
           autumn_plan_id: ""
-          kinds: ["stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "paypal", "mollie", "triple_whale", "sevdesk", "dealhub", "apollo", "ebay", "sharepoint_server"]
           sync:
             # Every is the interval a connector gets unless its owner picks a longer one.
             every: 24h0m0s
@@ -1062,7 +1091,6 @@ billing:
         - code: "pro"
           display_name: "Pro"
           autumn_plan_id: ""
-          kinds: ["stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "paypal", "mollie", "triple_whale", "sevdesk", "dealhub", "apollo", "ebay", "sharepoint_server", "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex", "rest"]
           sync:
             # Every is the interval a connector gets unless its owner picks a longer one.
             every: 1h0m0s
@@ -1077,7 +1105,6 @@ billing:
         - code: "max"
           display_name: "Max"
           autumn_plan_id: ""
-          kinds: ["stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "paypal", "mollie", "triple_whale", "sevdesk", "dealhub", "apollo", "ebay", "sharepoint_server", "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex", "rest"]
           sync:
             # Every is the interval a connector gets unless its owner picks a longer one.
             every: 15m0s

@@ -265,7 +265,7 @@ func newFixture() *fixture {
 	scope := []string{"set_general", "set_notes"}
 	return &fixture{
 		store: f,
-		deps:  Deps{Store: f, AI: fakeAI{}, MaxTables: 200},
+		deps:  Deps{Store: f, AI: fakeAI{}, MaxTables: 200, MaxDocumentSets: 20},
 		plan: &model.OntologyPlan{ID: "plan_1", WorkspaceID: "ws_1", OntologyID: "ont_1", DriverUserID: &driver, CreatedByUserID: "user_maker",
 			Plan: model.DraftPlan{Goal: "Know what each customer ordered.", Entries: []model.PlanEntry{
 				{Name: "sales", Description: "Orders.", Uses: []string{"core"}, Mode: model.PlanEntryRedraft, Sources: []model.PlanSourceRef{
@@ -760,7 +760,7 @@ func TestStepInputRefusals(t *testing.T) {
 		"more tables than a generation covers": {change: func(fx *fixture) { fx.deps.MaxTables = 3 },
 			says: "sales reads 4 tables and files with those it uses, and one generation covers at most 3"},
 		"more sets than a generation reads": {change: func(fx *fixture) {
-			for i := range MaxDocumentSets {
+			for i := range 20 {
 				setID := fmt.Sprintf("set_%02d", i)
 				fx.store.sets = append(fx.store.sets, &model.FoundryDocumentSet{ID: setID})
 				*fx.head.DocumentSetIDs = append(*fx.head.DocumentSetIDs, setID)
@@ -913,9 +913,15 @@ func TestSources(t *testing.T) {
 	if set, err := DraftSet(fx.store.sets, "set_notes"); err != nil || set.ID != "set_notes" {
 		t.Errorf("DraftSet = (%v, %v)", set, err)
 	}
-	if got, err := ReadSets(fx.store.sets, []string{"set_files", "set_general", "set_gone", "set_files"}); err != nil ||
+	if got, err := ReadSets(fx.store.sets, []string{"set_files", "set_general", "set_gone", "set_files"}, 2); err != nil ||
 		!reflect.DeepEqual(got, []string{"set_general", "set_files"}) {
 		t.Errorf("ReadSets = (%v, %v)", got, err)
+	}
+	if got, err := ReadSets(fx.store.sets, []string{"set_files", "set_general"}, 1); codeOf(err) != codes.InvalidArgument {
+		t.Errorf("ReadSets past the cap = (%v, %v)", got, err)
+	}
+	if got, err := ReadSets(fx.store.sets, []string{"set_files", "set_general"}, model.NoCap); err != nil || len(got) != 2 {
+		t.Errorf("ReadSets with no cap = (%v, %v)", got, err)
 	}
 	if _, err := EventSourceTable(context.Background(), fx.store, events); err != nil {
 		t.Errorf("EventSourceTable = %v", err)

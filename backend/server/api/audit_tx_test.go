@@ -124,6 +124,8 @@ func (auditTxWorkspaces) Deleting(ctx context.Context, q foundrystore.Executor, 
 	return deleting, err
 }
 
+func (auditTxWorkspaces) Stopped(string) string { return "FALSE" }
+
 // auditTxRefusal makes every write of an audit event fail, as a database
 // refusing the row would, until the returned func drops it.
 func auditTxRefusal(t *testing.T, db *sql.DB) (restore func()) {

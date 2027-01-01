@@ -159,6 +159,7 @@ func New(d Deps) (*Task, error) {
 	runner := &agent.Runner{
 		DB: d.DB, Sessions: d.Sessions, AI: resolver, Models: llm.New, Catalog: catalog, Keys: resolver.Keyring, Databases: d.Databases,
 		Cfg: cfg, WorkerID: t.workerID, Now: time.Now, ProposalTTL: d.Cfg.Foundry.Slack.Bot.ProposalTTL,
+		MaxWorkflows: d.Cfg.Host.Hold(model.FoundryWorkflowsMax),
 	}
 	if slackCfg := d.Cfg.Foundry.Slack; slackCfg.Enabled && slackCfg.UserSearch != config.SlackUserSearchOff {
 		api, err := slack.ParseSearchAPI(string(slackCfg.UserSearch))

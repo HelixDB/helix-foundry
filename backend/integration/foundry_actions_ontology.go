@@ -126,7 +126,7 @@ func (o NewDatabaseOntologyOperation) Execute(ctx context.Context, s *Service, i
 	if err != nil {
 		for _, detail := range status.Convert(err).Details() {
 			if info, ok := detail.(*errdetails.ErrorInfo); ok && info.GetReason() == "NO_WORKSPACE_SUBSCRIPTION" {
-				message := FoundryNoHelixSubscription(info.GetMetadata()["state"])
+				message := NoNewDatabase
 				if newProject != "" {
 					message += "; " + newProject + ", for database.project_id rather than making another"
 				}

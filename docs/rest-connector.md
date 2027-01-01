@@ -10,7 +10,6 @@ read; it is encrypted and not returned. Do not put credentials in the
 definition, query, or body. Changing the origin, authentication mode or OAuth
 token path or grant requires entering the credential again. The connector uses public HTTPS only, blocks
 private destinations even in local mode, and never follows redirects.
-REST connections need Foundry Pro or Max on Helix Cloud.
 
 ## Tickets and messages
 

@@ -11,12 +11,14 @@ import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
 import { useOntology } from "../ontology/scope";
+import { usePlanEnded } from "../workspace/plan-ended";
 import { useReviewSummary } from "./cards-api";
 
 /** Mounted with `key` set to the ontology's id, so Later reads per ontology. */
 export function ReviewNotice() {
   const { id, role } = useWorkspace(),
-    { id: o, ontology } = useOntology();
+    { id: o, ontology } = useOntology(),
+    ended = usePlanEnded();
   const loadId = ontology.currentLoad?.id ?? "";
   // The load Later was pressed on.
   const [later, setLater] = useStoredState(
@@ -27,6 +29,8 @@ export function ReviewNotice() {
   const counted = summary?.loadId === loadId ? summary : undefined;
   const open = counted?.open ?? 0;
   if (
+    // Settling starts work, which an ended plan refuses.
+    ended ||
     !canManage(role) ||
     !loadId ||
     later === loadId ||

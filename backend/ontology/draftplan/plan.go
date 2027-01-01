@@ -128,10 +128,11 @@ func (b *Base) dependents(name string) []BaseSubgraph {
 
 // Caps bound a plan: UnitCap is the most own sources one entry drafts in a
 // step (UnitCap), MaxTables the most tables and table files the run's
-// generations read together (foundry.ontology.max_tables; 0 for no cap).
+// generations read together (foundry.ontology.max_tables; model.NoCap for
+// none).
 type Caps struct {
 	UnitCap   int
-	MaxTables int
+	MaxTables model.Cap
 }
 
 // Expand is plan as it is stored and run: each entry's description
@@ -323,9 +324,6 @@ func validateEntry(plan model.DraftPlan, i int, base *Base, caps Caps, at map[st
 // validateTables checks the tables and table files the run reads together,
 // the plan's with those the base's subgraphs read, against caps.MaxTables.
 func validateTables(plan model.DraftPlan, base *Base, caps Caps) error {
-	if caps.MaxTables <= 0 {
-		return nil
-	}
 	tables := map[model.PlanSource]bool{}
 	count := func(sources []model.PlanSourceRef) {
 		for _, s := range sources {
@@ -347,7 +345,7 @@ func validateTables(plan model.DraftPlan, base *Base, caps Caps) error {
 			count(s.Sources)
 		}
 	}
-	if len(tables) > caps.MaxTables {
+	if !caps.MaxTables.Allows(int64(len(tables))) {
 		return fmt.Errorf("this plan reads %d tables and files, and one ontology is drafted from at most %d: leave some out", len(tables), caps.MaxTables)
 	}
 	return nil

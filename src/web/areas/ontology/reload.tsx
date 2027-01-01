@@ -405,7 +405,7 @@ export function ReloadChecklist({
       choices.rereads,
       // Until the sets are read, no name: never "a deleted set".
       sets.length ? scopeNames(plan.rereadSets, sets) : [],
-      LOAD_LIMITS.jobUsd,
+      LOAD_LIMITS?.jobUsd,
     );
   return (
     <div className="on-stack on-reload">
@@ -475,7 +475,7 @@ export function ReloadChecklist({
         ))}
       </fieldset>
       <p className="on-muted">
-        {reloadCostText(choices.rows, selected, LOAD_LIMITS.jobUsd)}
+        {reloadCostText(choices.rows, selected, LOAD_LIMITS?.jobUsd)}
       </p>
       {reread && (
         <p className="on-muted" role="note">

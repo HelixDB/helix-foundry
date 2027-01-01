@@ -16,7 +16,7 @@ import (
 
 // deepBudget is a month's deep reads: 20 pages at most a read, 1,000 micros
 // a page at worst, within cap.
-func deepBudget(capMicros int64) model.FoundryDeepReadBudget {
+func deepBudget(capMicros model.Cap) model.FoundryDeepReadBudget {
 	return model.FoundryDeepReadBudget{Since: time.Now().Add(-time.Hour), CapMicros: capMicros, WorstPageMicros: 1_000, MaxPages: 20}
 }
 
@@ -180,7 +180,7 @@ func TestFoundryDeepReads(t *testing.T) {
 		f.loaded(t, "w1")
 		readPDF(t, f, pdf, model.FoundryFileUnreadable{Pages: 1,
 			Error: model.FoundryFileReadError{Code: model.FoundryFileReadUnsupported, Message: model.FoundryScannedPDF}})
-		job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
+		job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute, 100)
 		require.NoError(t, err)
 		require.NotNil(t, job, "the scan's failure is sent to be recorded")
 		require.NoError(t, f.db.RecordFoundryDocumentExtraction(ctx, job.ID, "w1", &model.FoundryDocumentExtraction{

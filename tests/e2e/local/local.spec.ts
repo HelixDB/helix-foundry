@@ -5,6 +5,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { e2eLocalPorts } from "../../../mock/env";
+import type { PlanKnob } from "../../../mock/routes/billing";
 import {
   choose,
   createdOntology,
@@ -12,6 +13,7 @@ import {
   explorer,
   pickKind,
   file,
+  makeContractsCurrent,
   postToWfe,
   reviewOntology,
   uploadAndLoadContract,
@@ -94,6 +96,8 @@ const configure = (config: {
   // full (splitAndLoad); per subgraph, the tables synced since.
   reloadFixture?: boolean;
   tablesBehind?: Record<string, number>;
+  // A plan that ended: an install holds none, so it changes nothing.
+  foundryPlans?: Record<string, PlanKnob>;
 }) =>
   fetch(`${MOCK}/__mock/config`, {
     method: "POST",
@@ -418,6 +422,22 @@ test("keeps the workspaces and settings in the account menu", async ({
   }
 });
 
+test("has no plan to try or to end", async ({ page }) => {
+  await configure({ foundryPlans: { ws_acme: { ended: "trial" } } });
+  await page.goto("/data/connections/conn_acme_stripe");
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await expect(page.getByRole("button", { name: "Syncing…" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled({
+    timeout: 15_000,
+  });
+  await expect(page.locator(".wk-plan-line")).toHaveCount(0);
+  await page.goto("/ontology/new");
+  await expect(
+    page.getByRole("heading", { name: "Foundry has stopped" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Skip" })).toBeVisible();
+});
+
 test("offers every connector to a new workspace", async ({ page }) => {
   // Its onboarding's sources step adds data through the Data area's picker.
   await createGlobex(page);
@@ -431,7 +451,7 @@ test("offers every connector to a new workspace", async ({ page }) => {
   for (const name of ["PostgreSQL", "MySQL", "Amazon S3"])
     await expect(
       picker.getByRole("button", { name, exact: true }),
-    ).not.toHaveAccessibleDescription(/Foundry Pro/);
+    ).toBeVisible();
   // Local MCP supports connectors and documents; API sources remain hosted-only.
   await expect(picker.getByText(/From your/)).toHaveCount(0);
   await expect(
@@ -1392,7 +1412,7 @@ test("names no dollars for a question on a model counted at no cost", async ({
     .getByRole("alert")
     .filter({ hasText: "Stopped at its limit" });
   await expect(stopped).toContainText(
-    "It used what a question may (20 steps or 4 minutes, or the model’s context window) before it could answer. Ask something narrower.",
+    "It used what a question may (40 steps or 299 seconds, or the model’s context window) before it could answer. Ask something narrower.",
     { timeout: 15_000 },
   );
   await expect(
@@ -2449,4 +2469,73 @@ test("reloads a subgraph of the current load in place", async ({ page }) => {
     "Up to date",
     { timeout: 20_000 },
   );
+});
+
+test("sets no usage limit: hosted's counts go past, and nothing names a month's dollars", async ({
+  page,
+}) => {
+  await configure({ loadStepMs: 100, askStepMs: 10 });
+  await page.goto("/data/documents");
+  // Hosted holds 20 sets, and reads 200 questions an hour.
+  for (let i = 0; i < 20; i++)
+    await postToWfe(page, "/v1/workspaces/ws_acme/foundry/document-sets", {
+      name: `Set ${i}`,
+    });
+  await explorer(page).getByRole("button", { name: "New set" }).click();
+  const naming = page.getByRole("dialog", { name: "New document set" });
+  await naming.getByLabel("Name").fill("Twenty-second");
+  await naming.getByRole("button", { name: "Create set" }).click();
+  await expect(
+    explorer(page).getByRole("treeitem", { name: /^Twenty-second/ }),
+  ).toBeVisible();
+
+  // The Load dialog says one load's cap is the install's, and no dollars.
+  await makeContractsCurrent(page);
+  await page.goto("/ontology/ont_acme_contracts?new-load=1");
+  const load = page.getByRole("dialog", { name: /^Load/ });
+  await expect(load).toContainText(
+    "Foundry sets no monthly limit; one load stops at the cap in your install’s settings (FOUNDRY_LOAD_MAX_USD).",
+  );
+  await expect(load).toContainText("Any number of uploaded documents");
+  await expect(load).not.toContainText("$");
+  await load.getByRole("button", { name: /^Load/ }).click();
+  await expect(page).toHaveURL(/\/loads\/load_/);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Loaded" }).first(),
+  ).toBeVisible({ timeout: 20_000 });
+  for (let i = 0; i < 205; i++)
+    await postToWfe(
+      page,
+      "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_contracts/questions",
+      { question: "Which invoices are unpaid?", clientToken: `q${i}` },
+    );
+});
+
+test("drafts from any number of tables", async ({ page }) => {
+  await page.route(
+    /\/papi\/v1\/workspaces\/ws_acme\/foundry\/connectors$/,
+    async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const res = await route.fetch(),
+        json = await res.json();
+      json.connectors.push({
+        ...json.connectors.find(
+          (c: { id: string }) => c.id === "conn_acme_shop",
+        ),
+        id: "conn_e2e_warehouse",
+        name: "Warehouse",
+        tables: Array.from({ length: 210 }, (_, i) => ({
+          name: `public.t${i + 1}`,
+          rowCount: "10",
+        })),
+      });
+      await route.fulfill({ response: res, json });
+    },
+  );
+  await page.goto("/ontology/ont_acme_contracts/generate");
+  await expect(page.locator(".on-table-count")).toHaveText(/^2\d\d tables$/);
+  await expect(page.locator(".on-table-count")).not.toHaveClass(/is-over/);
+  await expect(
+    page.getByRole("button", { name: "Generate", exact: true }),
+  ).toBeEnabled();
 });

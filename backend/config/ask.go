@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // AskConfig drives questions over a load: the backend checks a
@@ -58,15 +60,17 @@ type AskConfig struct {
 	ReadScanEntities int `koanf:"read_scan_entities"`
 	// MonthlyUSD is a workspace's monthly budget for questions, separate
 	// from foundry.graph.monthly_usd; MaxRunning and PerHour bound its
-	// questions at once and asked in an hour.
-	MonthlyUSD float64 `koanf:"monthly_usd"`
-	MaxRunning int     `koanf:"max_running"`
-	PerHour    int     `koanf:"per_hour"`
+	// questions at once and asked in an hour. MonthlyUSD, PerHour and the
+	// grantee's two may be -1, no cap, on a self-hosted install; a
+	// MonthlyUSD of 0 spends nothing.
+	MonthlyUSD float64   `koanf:"monthly_usd"`
+	MaxRunning int       `koanf:"max_running"`
+	PerHour    model.Cap `koanf:"per_hour"`
 	// GranteeMonthlyUSD and GranteePerHour bound one grantee of a workspace's
 	// source grants (a member, or an agent's key) within those, so one of them
 	// can't spend the workspace's questions.
-	GranteeMonthlyUSD float64 `koanf:"grantee_monthly_usd"`
-	GranteePerHour    int     `koanf:"grantee_per_hour"`
+	GranteeMonthlyUSD float64   `koanf:"grantee_monthly_usd"`
+	GranteePerHour    model.Cap `koanf:"grantee_per_hour"`
 }
 
 // AskAgentConfig is the ontology agent sidecar of the ask worker.
@@ -102,11 +106,11 @@ func (a AskConfig) MaxMicros() int64 { return int64(math.Round(a.MaxUSD * 1e6)) 
 
 // MonthlyMicros is a workspace's monthly budget, MonthlyUSD, in millionths
 // of a US dollar.
-func (a AskConfig) MonthlyMicros() int64 { return int64(math.Round(a.MonthlyUSD * 1e6)) }
+func (a AskConfig) MonthlyMicros() model.Cap { return capMicros(a.MonthlyUSD) }
 
 // GranteeMonthlyMicros is one grantee's monthly budget, GranteeMonthlyUSD, in
 // millionths of a US dollar.
-func (a AskConfig) GranteeMonthlyMicros() int64 { return int64(math.Round(a.GranteeMonthlyUSD * 1e6)) }
+func (a AskConfig) GranteeMonthlyMicros() model.Cap { return capMicros(a.GranteeMonthlyUSD) }
 
 func (a AskConfig) validate() error {
 	switch {
@@ -119,13 +123,13 @@ func (a AskConfig) validate() error {
 	case a.ReadWallMS > a.MaxWallSecs*1000:
 		return fmt.Errorf("foundry.ask.read_wall_ms (%d) must be at most max_wall_secs (%ds) in milliseconds: the agent refuses a read that may outlast its question",
 			a.ReadWallMS, a.MaxWallSecs)
-	case a.MonthlyUSD < a.MaxUSD:
-		return fmt.Errorf("foundry.ask.monthly_usd must be at least max_usd")
-	case a.MaxRunning < 1 || a.PerHour < 1:
+	case a.MonthlyUSD > 0 && a.MonthlyUSD < a.MaxUSD:
+		return fmt.Errorf("foundry.ask.monthly_usd must be at least max_usd, or 0 to spend nothing")
+	case a.MaxRunning < 1 || a.PerHour == 0:
 		return fmt.Errorf("foundry.ask max_running and per_hour must be positive")
-	case a.GranteeMonthlyUSD < a.MaxUSD:
+	case a.GranteeMonthlyUSD != noCapUSD && a.GranteeMonthlyUSD < a.MaxUSD:
 		return fmt.Errorf("foundry.ask.grantee_monthly_usd must be at least max_usd")
-	case a.GranteePerHour < 1:
+	case a.GranteePerHour == 0:
 		return fmt.Errorf("foundry.ask.grantee_per_hour must be positive")
 	}
 	return nil

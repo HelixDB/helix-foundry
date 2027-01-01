@@ -35,7 +35,7 @@ func TestValidateRoles(t *testing.T) {
 		c := Defaults()
 		c.Foundry.AI.Default = helixClaude()
 		c.Foundry.Sync.DataBucket = "foundry-data"
-		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 		return c
 	}
 	if c := valid(); c.Validate(every) != nil {
@@ -83,13 +83,17 @@ func TestValidateRoles(t *testing.T) {
 			"foundry.onboarding.research.monthly_usd"},
 		"plan advice's hour": {func(c *Config) { c.Foundry.Ontology.PlanAdvice.PerUserPerHour = 0 }, Roles{API: true},
 			"foundry.ontology.plan_advice.per_user_per_hour"},
-		"plan advice's month": {func(c *Config) { c.Foundry.Ontology.PlanAdvice.MonthlyUSD = -1 }, Roles{API: true},
+		"plan advice's month": {func(c *Config) { c.Foundry.Ontology.PlanAdvice.MonthlyUSD = 0 }, Roles{API: true},
 			"foundry.ontology.plan_advice.monthly_usd"},
 		"the worker's answer wait": {func(c *Config) { c.Foundry.Ontology.AnswerDays = 0 }, Roles{OntologyWorker: true}, "foundry.ontology.answer_days"},
 		"the worker's question rounds": {func(c *Config) { c.Foundry.Ontology.MaxQuestionRounds = 0 }, Roles{OntologyWorker: true},
 			"foundry.ontology.max_question_rounds"},
 		"the worker's drafts at once": {func(c *Config) { c.Foundry.Ontology.Concurrency = 0 }, Roles{OntologyWorker: true},
-			"foundry.ontology.concurrency"},
+			"foundry.ontology concurrency"},
+		"a workspace's drafts at once": {func(c *Config) { c.Foundry.Ontology.MaxRunningPerWorkspace = 0 }, Roles{OntologyWorker: true},
+			"max_running_per_workspace"},
+		"a workspace's loads at once": {func(c *Config) { c.Foundry.Graph.MaxRunningPerWorkspace = -1 }, Roles{GraphWorker: true},
+			"max_running_per_workspace"},
 		"the hosted default's key":    {func(c *Config) { c.Foundry.AI.Default.APIKey = "" }, Roles{GraphWorker: true}, "api_key must be set"},
 		"the graph worker's rate":     {func(c *Config) { c.Foundry.Graph.LoadRateLimit.Burst = 5 }, Roles{GraphWorker: true}, "load_rate_limit"},
 		"the graph worker's slots":    {func(c *Config) { c.Foundry.Graph.Concurrency = 0 }, Roles{GraphWorker: true}, "concurrency"},
@@ -116,7 +120,6 @@ func TestValidateRoles(t *testing.T) {
 		"how long an automation waits for a sync": {func(c *Config) { c.Foundry.Automations.Enabled, c.Foundry.Sync.Timeout = true, 0 },
 			Roles{AutomationWorker: true}, "foundry.sync timeout"},
 		"the heal worker's every": {func(c *Config) { c.Foundry.Heal.Enabled, c.Foundry.Heal.Every = true, 0 }, Roles{HealWorker: true}, "foundry.heal"},
-		"review advice's month":   {func(c *Config) { c.Foundry.Reviews.Advise.MonthlyUSD = -1 }, Roles{GraphWorker: true}, "advise.monthly_usd"},
 		"review advice's cards a call": {func(c *Config) { c.Foundry.Reviews.Advise.CardsPerCall = 11 }, Roles{GraphWorker: true},
 			"cards_per_call must be 1 to 10"},
 		"review advice's no cards a call": {func(c *Config) { c.Foundry.Reviews.Advise.CardsPerCall = 0 }, Roles{API: true},
@@ -160,10 +163,10 @@ func TestValidateLocal(t *testing.T) {
 		c := Defaults()
 		c.Host.Local = true
 		c.Foundry.Sync.DataBucket = "foundry-data"
-		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "local", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "local", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 		c.Read.Address = "127.0.0.1:50068"
 		plans := DefaultPlans()
-		c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Kinds: plans[len(plans)-1].Kinds, Sync: plans[len(plans)-1].Sync}}
+		c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Sync: plans[len(plans)-1].Sync}}
 		return c
 	}
 	if c := local(); c.Validate(every) != nil {
@@ -178,10 +181,10 @@ func TestValidateLocal(t *testing.T) {
 		"no foundry-read":    {func(c *Config) { c.Read.Address = " " }, "local mode needs backend.foundry_read.address"},
 		"a plan sold":        {func(c *Config) { c.Billing.Plans[0].AutumnPlanID = "pro" }, "sells no plan"},
 		"two plans":          {func(c *Config) { c.Billing.Plans = DefaultPlans() }, "sells no plan"},
-		"a kind left out":    {func(c *Config) { c.Billing.Plans[0].Kinds = []string{"stripe"} }, "lacks"},
+		"a kind left out":    {func(c *Config) { c.Foundry.Connectors.Kinds = []string{"stripe"} }, "lacks"},
 		// Clay sends through the door alone, which an install hasn't.
 		"no Clay": {func(c *Config) {
-			c.Billing.Plans[0].Kinds = slices.DeleteFunc(slices.Clone(c.Billing.Plans[0].Kinds), func(k string) bool { return k == "clay" })
+			c.Foundry.Connectors.Kinds = slices.DeleteFunc(ConnectorKinds(), func(k string) bool { return k == "clay" })
 		}, ""},
 		"a load rate limit": {func(c *Config) { c.Foundry.Graph.LoadRateLimit = GraphLoadRateLimit{RequestsPerSecond: 1, Burst: 1} },
 			"no gateway to rate limit"},
@@ -290,8 +293,8 @@ func TestFoundryConnectorsValidate(t *testing.T) {
 	})
 	t.Run("accepts a current key and an optional previous key", func(t *testing.T) {
 		for _, c := range []ConnectorsConfig{
-			{CurrentKeyID: "k2", CurrentKey: key},
-			{CurrentKeyID: "k2", CurrentKey: key, PreviousKeyID: "k1", PreviousKey: key},
+			{CurrentKeyID: "k2", CurrentKey: key, Kinds: []string{"stripe"}},
+			{CurrentKeyID: "k2", CurrentKey: key, PreviousKeyID: "k1", PreviousKey: key, Kinds: ConnectorKinds()},
 		} {
 			if err := c.validate(); err != nil {
 				t.Fatalf("validate(%+v): %v", c, err)
@@ -308,8 +311,26 @@ func TestFoundryConnectorsValidate(t *testing.T) {
 		"only a previous key":           {PreviousKeyID: "k1", PreviousKey: key},
 	} {
 		t.Run("rejects "+name, func(t *testing.T) {
-			if err := c.validate(); err == nil {
-				t.Fatal("validate succeeded, want error")
+			c.Kinds = []string{"stripe"}
+			if err := c.validate(); err == nil || contains(err.Error(), "kinds") {
+				t.Fatalf("validate = %v, want the keys refused", err)
+			}
+		})
+	}
+	// The deployment names what it offers: nothing turns on by itself, and a
+	// misspelt kind would be missing from the site with no word of why.
+	for name, tc := range map[string]struct {
+		kinds []string
+		want  string
+	}{
+		"no kinds":        {nil, "must name the connector kinds"},
+		"an unknown kind": {[]string{"stripe", "zendesk"}, `unknown connector kind "zendesk"`},
+		"a kind twice":    {[]string{"stripe", "mysql", "stripe"}, `"stripe" twice`},
+	} {
+		t.Run("rejects "+name, func(t *testing.T) {
+			err := (ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: key, Kinds: tc.kinds}).validate()
+			if err == nil || !contains(err.Error(), tc.want) {
+				t.Fatalf("validate = %v, want %q", err, tc.want)
 			}
 		})
 	}
@@ -366,7 +387,12 @@ func ExampleGraphConfig_MonthBudget() {
 	g := GraphConfig{MaxJobUSD: 10, MonthlyUSD: 50}
 	b := g.MonthBudget(time.Date(2026, 10, 23, 1, 0, 0, 0, time.FixedZone("UTC+2", 2*60*60)))
 	fmt.Println(b.Since.Format(time.RFC3339), b.CapFor(new("user-1")), b.CapFor(nil))
-	// Output: 2026-10-01T00:00:00Z 50000000 40000000
+	// A month no larger than one job leaves half of it to refreshes.
+	small := GraphConfig{MaxJobUSD: 10, MonthlyUSD: 10}.MonthBudget(time.Now())
+	fmt.Println(small.CapFor(new("user-1")), small.CapFor(nil))
+	// Output:
+	// 2026-10-01T00:00:00Z 50000000 40000000
+	// 10000000 5000000
 }
 
 // A question runs under $0.50, 20 model calls, 12 reads and 240 s unless a deployment says
@@ -499,7 +525,7 @@ func TestFoundryAuditRetention(t *testing.T) {
 	}
 	valid := Defaults()
 	valid.Foundry.AI.Default = helixClaude()
-	valid.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+	valid.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 	for name, tc := range map[string]struct {
 		retention time.Duration
 		ok        bool
@@ -927,10 +953,10 @@ func TestSlackLocal(t *testing.T) {
 		c := Defaults()
 		c.Host.Local = true
 		c.Foundry.Sync.DataBucket = "foundry-data"
-		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "local", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "local", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 		c.Read.Address = "127.0.0.1:50068"
 		plans := DefaultPlans()
-		c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Kinds: plans[len(plans)-1].Kinds, Sync: plans[len(plans)-1].Sync}}
+		c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Sync: plans[len(plans)-1].Sync}}
 		c.Foundry.Slack.Enabled = true
 		return c
 	}
@@ -1129,7 +1155,7 @@ func TestSlackRelayValidate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := slackOn()
 			c.Foundry.Sync.DataBucket = "foundry-data"
-			c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+			c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 			c.Foundry.Slack.Relay.Enabled = true
 			tc.mutate(&c.Foundry.Slack.Relay)
 			for _, roles := range []Roles{{API: true}, {SlackWorker: true}} {
@@ -1280,7 +1306,7 @@ func TestSlackFeedDefaults(t *testing.T) {
 	// Both on, the defaults pass every role.
 	c := slackOn()
 	c.Foundry.Sync.DataBucket = "foundry-data"
-	c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+	c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 	c.Foundry.Slack.Feed.Enabled, c.Foundry.Slack.Follow.Enabled = true, true
 	if err := c.Validate(every); err != nil {
 		t.Fatalf("defaults with both on: %v", err)
@@ -1391,7 +1417,7 @@ func TestSlackFeedValidate(t *testing.T) {
 			for _, mode := range []on{feed, follow, both} {
 				c := slackOn()
 				c.Foundry.Sync.DataBucket = "foundry-data"
-				c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+				c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 				c.Foundry.Slack.Feed.Enabled, c.Foundry.Slack.Follow.Enabled = mode.feed, mode.follow
 				tc.mutate(&c.Foundry.Slack)
 				want := tc.want
@@ -1435,7 +1461,7 @@ func TestSlackFeedNeedsTheDataBucket(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := slackOn()
-			c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+			c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 			c.Foundry.Slack.Feed.Enabled, c.Foundry.Slack.Follow.Enabled = tc.feed, tc.follow
 			c.Foundry.Sync.DataBucket = ""
 			if err := c.Validate(tc.roles); tc.want == "" && err != nil || tc.want != "" && (err == nil || !contains(err.Error(), tc.want)) {
@@ -1495,10 +1521,133 @@ func TestCompanyResearchDefaults(t *testing.T) {
 	if r != (CompanyResearchConfig{PerUserPerHour: 20, MonthlyUSD: 2}) || r.MonthlyMicros() != 2_000_000 {
 		t.Fatalf("defaults = %+v", r)
 	}
-	for _, usd := range []float64{-1, math.NaN(), math.Inf(1)} {
-		r.MonthlyUSD = usd
-		if err := r.validate("foundry.onboarding.research"); err == nil {
-			t.Fatalf("monthly_usd %v passed", usd)
+}
+
+// Every setting that may be -1, no cap, is one only a self-hosted install
+// may set so: hosted refuses it by name, whatever the process runs. Any
+// other negative, NaN and an infinity are no cap's value on either, and 0 is
+// refused too, but where it means nothing is spent.
+func TestCaps(t *testing.T) {
+	type setting struct {
+		key string
+		set func(*Foundry, float64)
+		// run is what one run may cost, in dollars: a month under it is
+		// refused. 0 for a count, and for a month no run is checked against.
+		run float64
+		// spendsNothing is a month whose 0 turns the work off.
+		spendsNothing bool
+	}
+	settings := []setting{
+		{key: "foundry.ai.probe.per_hour", set: func(f *Foundry, v float64) { f.AI.Probe.PerHour = model.Cap(v) }},
+		{key: "foundry.agent.monthly_usd", set: func(f *Foundry, v float64) { f.Agent.MonthlyUSD = v }, run: 0.5, spendsNothing: true},
+		{key: "foundry.agent.per_hour", set: func(f *Foundry, v float64) { f.Agent.PerHour = model.Cap(v) }},
+		{key: "foundry.ask.monthly_usd", set: func(f *Foundry, v float64) { f.Ask.MonthlyUSD = v }, run: 0.5, spendsNothing: true},
+		{key: "foundry.ask.per_hour", set: func(f *Foundry, v float64) { f.Ask.PerHour = model.Cap(v) }},
+		{key: "foundry.ask.grantee_monthly_usd", set: func(f *Foundry, v float64) { f.Ask.GranteeMonthlyUSD = v }, run: 0.5},
+		{key: "foundry.ask.grantee_per_hour", set: func(f *Foundry, v float64) { f.Ask.GranteePerHour = model.Cap(v) }},
+		{key: "foundry.automations.max_per_workspace", set: func(f *Foundry, v float64) { f.Automations.MaxPerWorkspace = model.Cap(v) }},
+		{key: "foundry.automations.monthly_usd", set: func(f *Foundry, v float64) { f.Automations.MonthlyUSD = v }, run: 0.5, spendsNothing: true},
+		{key: "foundry.automations.runs_per_day", set: func(f *Foundry, v float64) { f.Automations.RunsPerDay = model.Cap(v) }},
+		{key: "foundry.documents.deep_read.monthly_usd", set: func(f *Foundry, v float64) { f.Documents.DeepRead.MonthlyUSD = v }, spendsNothing: true},
+		{key: "foundry.documents.max_per_workspace", set: func(f *Foundry, v float64) { f.Documents.MaxPerWorkspace = model.Cap(v) }},
+		{key: "foundry.graph.monthly_usd", set: func(f *Foundry, v float64) { f.Graph.MonthlyUSD = v }, run: 20, spendsNothing: true},
+		{key: "foundry.onboarding.research.monthly_usd", set: func(f *Foundry, v float64) { f.Onboarding.Research.MonthlyUSD = v }},
+		{key: "foundry.onboarding.research.per_user_per_hour", set: func(f *Foundry, v float64) { f.Onboarding.Research.PerUserPerHour = model.Cap(v) }},
+		{key: "foundry.ontology.max_document_sets", set: func(f *Foundry, v float64) { f.Ontology.MaxDocumentSets = model.Cap(v) }},
+		{key: "foundry.ontology.max_tables", set: func(f *Foundry, v float64) { f.Ontology.MaxTables = model.Cap(v) }},
+		{key: "foundry.ontology.per_hour", set: func(f *Foundry, v float64) { f.Ontology.PerHour = model.Cap(v) }},
+		{key: "foundry.ontology.plan_advice.monthly_usd", set: func(f *Foundry, v float64) { f.Ontology.PlanAdvice.MonthlyUSD = v }},
+		{key: "foundry.ontology.plan_advice.per_user_per_hour", set: func(f *Foundry, v float64) { f.Ontology.PlanAdvice.PerUserPerHour = model.Cap(v) }},
+		{key: "foundry.reviews.advise.monthly_usd", set: func(f *Foundry, v float64) { f.Reviews.Advise.MonthlyUSD = v }, spendsNothing: true},
+		{key: "foundry.workflows.assess.monthly_usd", set: func(f *Foundry, v float64) { f.Workflows.Assess.MonthlyUSD = v }, spendsNothing: true},
+	}
+	everywhere := every
+	everywhere.AutomationWorker = true
+	// with is what a host running every part says of the setting as v.
+	with := func(local bool, s setting, v float64) error {
+		c := Defaults()
+		c.Foundry.Agent.Enabled, c.Foundry.Automations.Enabled = true, true
+		c.Foundry.Sync.DataBucket = "foundry-data"
+		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
+		c.Foundry.AI.Default = helixClaude()
+		if local {
+			c.Host.Local = true
+			c.Read.Address = "127.0.0.1:50068"
+			plans := DefaultPlans()
+			c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Sync: plans[len(plans)-1].Sync}}
+		}
+		s.set(&c.Foundry, v)
+		return c.Validate(everywhere)
+	}
+	for _, s := range settings {
+		t.Run(s.key, func(t *testing.T) {
+			if err := with(true, s, -1); err != nil {
+				t.Fatalf("a self-hosted install may not lift the cap: %v", err)
+			}
+			if err, want := with(false, s, -1), s.key+" is -1 (no cap), which only a self-hosted install may set"; err == nil || err.Error() != want {
+				t.Fatalf("hosted took -1: %v, want %q", err, want)
+			}
+			dollars := strings.HasSuffix(s.key, "_usd")
+			for _, local := range []bool{false, true} {
+				if err := with(local, s, 1000); err != nil {
+					t.Fatalf("local %v, a cap of 1000: %v", local, err)
+				}
+				refused := []float64{-2}
+				if dollars {
+					refused = append(refused, -0.5, -1.000001, math.NaN(), math.Inf(1), math.Inf(-1))
+				}
+				if s.run > 0 {
+					refused = append(refused, s.run-0.01)
+					if err := with(local, s, s.run); err != nil {
+						t.Errorf("local %v, a month of one run: %v", local, err)
+					}
+				}
+				if !s.spendsNothing {
+					refused = append(refused, 0)
+				}
+				for _, v := range refused {
+					// A group's own check names its settings after the group.
+					if err := with(local, s, v); err == nil || !contains(err.Error(), s.key[strings.LastIndex(s.key, ".")+1:]) {
+						t.Errorf("local %v took %v: %v", local, v, err)
+					}
+				}
+				if s.spendsNothing {
+					if err := with(local, s, 0); err != nil {
+						t.Errorf("local %v, spending nothing: %v", local, err)
+					}
+				}
+			}
+		})
+	}
+
+	// The guard isn't a role's: a process that never reads the setting
+	// refuses it too, so none of a deployment starts uncapped.
+	c := Defaults()
+	c.Foundry.Ask.PerHour = model.NoCap
+	if err := c.Validate(Roles{}); err == nil || !contains(err.Error(), "foundry.ask.per_hour is -1") {
+		t.Fatalf("Validate with no roles = %v", err)
+	}
+}
+
+// A month in dollars is a cap in millionths of one, and -1 is no cap for a
+// person's work and for work no one started alike.
+func TestMonthlyMicros(t *testing.T) {
+	for name, month := range map[string]func(usd float64) model.Cap{
+		"ask":         func(usd float64) model.Cap { return AskConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"a grantee":   func(usd float64) model.Cap { return AskConfig{GranteeMonthlyUSD: usd}.GranteeMonthlyMicros() },
+		"Founder":     func(usd float64) model.Cap { return AssistantConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"automations": func(usd float64) model.Cap { return AutomationsConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"research":    func(usd float64) model.Cap { return CompanyResearchConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"deep reads":  func(usd float64) model.Cap { return DeepReadConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"advice":      func(usd float64) model.Cap { return ReviewAdviceConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"assessments": func(usd float64) model.Cap { return WorkflowAssessConfig{MonthlyUSD: usd}.MonthlyMicros() },
+		"loads":       func(usd float64) model.Cap { return GraphConfig{MonthlyUSD: usd}.MonthBudget(time.Now()).CapMicros },
+		"refreshes": func(usd float64) model.Cap {
+			return GraphConfig{MonthlyUSD: usd}.MonthBudget(time.Now()).CapFor(nil)
+		},
+	} {
+		if got := []model.Cap{month(-1), month(0), month(2.01)}; !slices.Equal(got, []model.Cap{model.NoCap, 0, 2_010_000}) {
+			t.Errorf("%s: %v", name, got)
 		}
 	}
 }
@@ -1513,6 +1662,11 @@ func TestSetAllowances(t *testing.T) {
 	if len(got) != 2 || got[model.ConnectorKindEvents] != want || got[model.ConnectorKindClay] != want || want.SetMicros == 0 {
 		t.Fatalf("SetAllowances = %+v", got)
 	}
+}
+
+func ExampleHost_Hold() {
+	fmt.Println(Host{}.Hold(20) == 20, Host{Local: true}.Hold(20) == model.NoCap)
+	// Output: true true
 }
 
 // gmailOn is a hosted config that offers Gmail to one workspace.
@@ -1577,10 +1731,10 @@ func TestGmail(t *testing.T) {
 	c := gmailOn()
 	c.Host.Local = true
 	c.Foundry.Sync.DataBucket = "foundry-data"
-	c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "local", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+	c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "local", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 	c.Read.Address = "127.0.0.1:50068"
 	plans := DefaultPlans()
-	c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Kinds: plans[len(plans)-1].Kinds, Sync: plans[len(plans)-1].Sync}}
+	c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Sync: plans[len(plans)-1].Sync}}
 	if err := c.Validate(Roles{}); err == nil || !contains(err.Error(), "local mode reads no one's Gmail") {
 		t.Fatalf("Gmail on an install: %v", err)
 	}

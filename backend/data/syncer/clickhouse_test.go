@@ -111,11 +111,3 @@ ENGINE = ReplacingMergeTree(version) ORDER BY id`)
 		t.Fatalf("events = %v", rows)
 	}
 }
-
-// ClickHouse is a Pro kind: a Free workspace's sync is refused.
-func TestClickHouseNeedsPro(t *testing.T) {
-	f, _ := clickhouseFixture(t, "free", nil)
-	if _, err := f.syncer.Run(t.Context(), f.sync); err == nil {
-		t.Fatal("a Free workspace synced ClickHouse")
-	}
-}

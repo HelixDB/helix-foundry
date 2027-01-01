@@ -51,8 +51,8 @@ func (s *mysqlDB) CreateFoundryQuestion(ctx context.Context, q *model.FoundryQue
 		return fmt.Errorf("foundry question is missing an id")
 	case strings.TrimSpace(q.Question) == "" || q.MaxUSDMicros <= 0:
 		return fmt.Errorf("foundry question %s has no question or cap", q.ID)
-	case limits.PerHour < 1 || limits.CapMicros <= 0 || q.Grantee != nil && (limits.GranteePerHour < 1 || limits.GranteeCapMicros <= 0):
-		return fmt.Errorf("foundry question limits must be positive")
+	case limits.PerHour == 0 || q.Grantee != nil && (limits.GranteePerHour == 0 || limits.GranteeCapMicros == 0):
+		return fmt.Errorf("foundry question limits must be set")
 	}
 	if _, err := model.ParseFoundryQuestionOrigin(q.Origin.String()); err != nil {
 		return fmt.Errorf("foundry question %s: %w", q.ID, err)
@@ -65,8 +65,7 @@ func (s *mysqlDB) CreateFoundryQuestion(ctx context.Context, q *model.FoundryQue
 		if err := tx.workspaces.Lock(ctx, tx.db, q.WorkspaceID); err != nil {
 			return err
 		}
-		var lastHour int
-		var settled int64
+		var lastHour, settled int64
 		if err := tx.db.QueryRowContext(ctx, `SELECT
   (SELECT COUNT(*) FROM foundry_questions WHERE workspace_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR),
   (SELECT COALESCE(SUM(usd_micros), 0) FROM foundry_questions WHERE workspace_id=? AND charged_at >= ?)`,
@@ -84,19 +83,18 @@ func (s *mysqlDB) CreateFoundryQuestion(ctx context.Context, q *model.FoundryQue
 		}
 		switch {
 		// What the workspace asks and spends isn't a grantee's to see.
-		case lastHour >= limits.PerHour && q.Grantee != nil:
+		case !limits.PerHour.Allows(lastHour+1) && q.Grantee != nil:
 			return model.FoundryQuestionRefusal{Reason: "too many questions have been asked here in the last hour; try again later"}
-		case lastHour >= limits.PerHour:
+		case !limits.PerHour.Allows(lastHour + 1):
 			return model.FoundryQuestionRefusal{Reason: fmt.Sprintf("the workspace has asked %d questions in the last hour; try again later", lastHour)}
-		case held(settled+q.MaxUSDMicros > limits.CapMicros) && q.Grantee != nil:
+		case held(!limits.CapMicros.Allows(settled+q.MaxUSDMicros)) && q.Grantee != nil:
 			return model.FoundryQuestionRefusal{Budget: true, Reason: "this workspace's questions are used up for the month"}
-		case held(settled+q.MaxUSDMicros > limits.CapMicros):
+		case held(!limits.CapMicros.Allows(settled + q.MaxUSDMicros)):
 			return model.FoundryQuestionRefusal{Budget: true,
 				Reason: fmt.Sprintf("the workspace has spent this month's $%.2f of questions", float64(limits.CapMicros)/1e6)}
 		}
 		if q.Grantee != nil {
-			var ownHour int
-			var ownSettled int64
+			var ownHour, ownSettled int64
 			// Its live questions count at their caps: its budget is checked only here.
 			if err := tx.db.QueryRowContext(ctx, `SELECT
   COUNT(CASE WHEN q.created_at >= NOW(6) - INTERVAL 1 HOUR THEN 1 END),
@@ -108,9 +106,9 @@ WHERE g.principal_kind=? AND g.principal_id=? AND q.workspace_id=?`,
 				return err
 			}
 			switch {
-			case ownHour >= limits.GranteePerHour:
+			case !limits.GranteePerHour.Allows(ownHour + 1):
 				return model.FoundryQuestionRefusal{Reason: fmt.Sprintf("you have asked %d questions in the last hour; try again later", ownHour)}
-			case held(ownSettled+q.MaxUSDMicros > limits.GranteeCapMicros):
+			case held(!limits.GranteeCapMicros.Allows(ownSettled + q.MaxUSDMicros)):
 				return model.FoundryQuestionRefusal{Budget: true,
 					Reason: fmt.Sprintf("you have spent this month's $%.2f of questions", float64(limits.GranteeCapMicros)/1e6)}
 			}
@@ -396,6 +394,10 @@ const dueFoundryQuestion = `((status='queued' AND next_attempt_at <= NOW(6)) OR 
 //     a deferral left (why the attempt before failed, or that it waited), as
 //     claimLease's rows do.
 //
+// A question of a workspace that may start no work (Workspaces.Stopped) fails
+// for good, charged nothing but what an attempt before spent: an answer
+// weeks later serves no one.
+//
 // A backlog asked before the month and claimed in it is held to the month's
 // budget like any other question.
 //
@@ -403,7 +405,7 @@ const dueFoundryQuestion = `((status='queued' AND next_attempt_at <= NOW(6)) OR 
 // no question is due, or none of the first few could run.
 func (s *mysqlDB) ClaimFoundryQuestion(ctx context.Context, workerID string, claim model.FoundryQuestionClaim) (*model.FoundryQuestion, error) {
 	l := claim.Limits
-	if workerID == "" || claim.Lease <= 0 || claim.Defer <= 0 || l.CapMicros <= 0 || l.Running < 1 {
+	if workerID == "" || claim.Lease <= 0 || claim.Defer <= 0 || l.Running < 1 {
 		return nil, fmt.Errorf("invalid foundry question claim")
 	}
 	for range claimFoundryQuestionTries {
@@ -433,6 +435,11 @@ FROM foundry_questions WHERE id=? AND `+dueFoundryQuestion+` FOR UPDATE`, candid
 			case gone != nil:
 				return tx.endFoundryQuestion(ctx, q.ID, model.FoundryQuestionFailed, "the workspace was deleted")
 			}
+			if stopped, err := tx.workStopped(ctx, q.WorkspaceID); err != nil {
+				return err
+			} else if stopped {
+				return tx.endFoundryQuestion(ctx, q.ID, model.FoundryQuestionFailed, planEnded)
+			}
 			var running int
 			var settled, reserved int64
 			if err := tx.db.QueryRowContext(ctx, `SELECT
@@ -444,9 +451,9 @@ FROM foundry_questions WHERE workspace_id=? AND id<>? AND (status='running' OR c
 				return err
 			}
 			own := q.Spend.USDMicros + q.ReservedMicros + q.MaxUSDMicros
-			money := l.HeldByMoney(ctx, q.WorkspaceID, settled+reserved+own > l.CapMicros)
+			money := l.HeldByMoney(ctx, q.WorkspaceID, !l.CapMicros.Allows(settled+reserved+own))
 			switch {
-			case money && settled+own > l.CapMicros:
+			case money && !l.CapMicros.Allows(settled+own):
 				return tx.endFoundryQuestion(ctx, q.ID, model.FoundryQuestionFailed,
 					fmt.Sprintf("the workspace has spent this month's $%.2f of questions", float64(l.CapMicros)/1e6))
 			case running >= l.Running || money:

@@ -34,6 +34,7 @@ import { sentence, errorText } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { SettingsLinked } from "../workspace/ai-gate";
+import { usePlanEnded } from "../workspace/plan-ended";
 import { DASHBOARD_URL } from "../workspace/members";
 import {
   isRetrying,
@@ -283,6 +284,8 @@ export function LiveGeneration() {
   const { id } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     qc = useQueryClient();
+  // A queued one waits for a card once the workspace's plan has ended.
+  const planEnded = usePlanEnded();
   const list = useQuery(ontologyQueries.generations(id, o));
   const running = list.data?.generations?.find(
       (g) => isUnderWay(g) && !g.planStep,
@@ -384,7 +387,9 @@ export function LiveGeneration() {
           ? "Drafting a new ontology"
           : isRetrying(live)
             ? "Retrying a new ontology"
-            : "A new ontology is queued"
+            : planEnded
+              ? "A new ontology is waiting. It starts when a card is added"
+              : "A new ontology is queued"
       }
       text={
         // The model call that failed last may say where an owner fixes it.
@@ -477,7 +482,7 @@ export function MakeCurrent({
       setConfirming(false);
     } catch (e) {
       // A stale pointer (someone moved it) says so; the reload shows why.
-      notify(errorText(e), true);
+      notify(errorText(e), e);
       setConfirming(false);
     } finally {
       setPending(false);

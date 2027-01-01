@@ -945,10 +945,11 @@ export const FAILURE_TEXT: Record<AskFailure, string> = {
 
 /**
  * What a question stopped at one of its caps says: the cap its result names
- * (contract 4.41.0), with that cap's value from the questions budget (the
- * WFE's defaults until it is read), and what to do; a result stored before
- * then names none, so it lists every cap. `brief` says the same without the
- * cap's value, for a view that has no budget (the MCP answer card).
+ * (contract 4.41.0), with that cap's value from the questions budget, and
+ * what to do; a result stored before then names none, so it lists every cap.
+ * Without a budget (it isn't read yet, or the view has none: the answer in
+ * Founder's turn, the MCP answer card) it names no value, since each
+ * deployment sets its own.
  *
  * The engine stops at spend once what is left can't pay for another step,
  * so a question may stop there having spent less than the cap. A question
@@ -956,22 +957,22 @@ export const FAILURE_TEXT: Record<AskFailure, string> = {
  * than asked too much, so that one says to ask again too.
  *
  * @example
- * budgetStop("steps", { maxSteps: 20 }).headline; // "Stopped at its step limit"
+ * budgetStop("steps", { maxSteps: 20 }).text; // "It took the 20 steps a question may before it could answer. Ask something narrower."
+ * budgetStop("steps").text; // "It stopped before it could answer. Ask something narrower."
  */
 export function budgetStop(
   limit: AskLimit | undefined,
   budget?: QuestionBudget | null,
-): { headline: string; text: string; brief: string } {
-  const usd = formatUsd(budget?.questionUsdMicros || 500_000),
-    steps = budget?.maxSteps ?? 20,
-    secs = budget?.maxWallSecs ?? 240,
+): { headline: string; text: string } {
+  const usd = formatUsd(budget?.questionUsdMicros),
+    steps = budget?.maxSteps ?? 0,
+    secs = budget?.maxWallSecs ?? 0,
     wall =
       secs % 60 === 0 ? plural(secs / 60, "minute") : plural(secs, "second"),
     narrower = "Ask something narrower.",
     stop = (headline: string, stopped: string, advice = narrower) => ({
       headline,
-      text: `${stopped} ${advice}`,
-      brief: `It stopped before it could answer. ${advice}`,
+      text: `${budget ? stopped : "It stopped before it could answer."} ${advice}`,
     });
   switch (limit) {
     case "spend":
@@ -997,7 +998,7 @@ export function budgetStop(
       );
     case undefined:
       // A result from before the engine named its cap: every cap that
-      // applies, no dollars on a model priced free.
+      // applies, no dollars when unmetered.
       return stop(
         "Stopped at its limit",
         `It used what a question may (${budget?.unmetered ? "" : `${usd}, `}${plural(steps, "step")} or ${wall}${budget?.unmetered ? ", or the model’s context window" : ""}) before it could answer.`,
@@ -2380,15 +2381,17 @@ const micros = (s?: string) => Number(s || 0) || 0;
 
 /**
  * Whether the month's questions budget can't hold another question's
- * reservation: a queued question then waits. Never on an unmetered budget,
- * whose questions are charged nothing.
+ * reservation: a queued question then waits. Never on an unmetered budget
+ * (no month's budget binds its questions), nor on a month of 0, whose spend
+ * says nothing: a grantee's with no budget of its own, or one that refuses
+ * every question as it is asked.
  *
  * @example
  * budgetFull({ monthlyUsdMicros: "1000000", spentUsdMicros: "900000", questionUsdMicros: "500000" }); // true
  * budgetFull({ unmetered: true, monthlyUsdMicros: "0", questionUsdMicros: "500000" }); // false
  */
 export function budgetFull(b?: QuestionBudget | null): boolean {
-  if (!b || b.unmetered) return false;
+  if (!b || b.unmetered || !micros(b.monthlyUsdMicros)) return false;
   return (
     micros(b.spentUsdMicros) +
       micros(b.reservedUsdMicros) +

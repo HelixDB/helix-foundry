@@ -75,8 +75,8 @@ type Directory interface {
 	// AuthorizeCreate refuses a create_ontology on a new database, at prepare, unless the caller
 	// ctx carries may make every call the website's wizard makes: CreateProject when projectID
 	// is empty, CreateTenant and CreateFoundryOntology. ValidateFoundryOperation has already
-	// refused every caller but a user. A host whose new databases need a subscription refuses
-	// one that lapsed here too (FoundryNoHelixSubscription), before a confirmation is spent.
+	// refused every caller but a user. A host that would make this Workspace no database refuses
+	// here too (NoNewDatabase), before a confirmation is spent.
 	AuthorizeCreate(ctx context.Context, workspaceID, projectID string) error
 	// TenantWorkspace reports a database that doesn't exist with codes.NotFound; any other error
 	// is a lookup that failed, which says nothing of the database.

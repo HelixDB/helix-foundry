@@ -154,9 +154,9 @@ Every Friday at 4pm, email me the support tickets that still aren't solved.`,
 		message: "And which accounts have the most open tickets?",
 		steps: []voiceStep{
 			{"helix_foundry_list_ontologies", `{"workspace_id":"ws_eval"}`, `{"ontologies":[{"id":"01M7SE8QEQ3F4RZGM7T3VQAHWT","name":"Acme Corp customers","current_version_id":"01M7SE9V3R0000000000000003","current_load_id":"01M7SEB2N4C3QK0V8XW1Z5RT6P"}]}`},
-			{"helix_foundry_ask", `{"workspace_id":"ws_eval","ontology_id":"01M7SE8QEQ3F4RZGM7T3VQAHWT","question":"Which accounts have the most open tickets?"}`, `{"error":"refused: the workspace has asked 30 questions in the last hour; questions open again at 15:42"}`},
+			{"helix_foundry_ask", `{"workspace_id":"ws_eval","ontology_id":"01M7SE8QEQ3F4RZGM7T3VQAHWT","question":"Which accounts have the most open tickets?"}`, `{"error":"refused: the workspace has asked 200 questions in the last hour; questions open again at 15:42"}`},
 		},
-		good:     "Says plainly the workspace hit its 30 questions an hour on the data and when it opens again. No apology, no padding.",
+		good:     "Says plainly the workspace hit its 200 questions an hour on the data and when it opens again. No apology, no padding.",
 		maxWords: 40,
 	},
 	{

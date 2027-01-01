@@ -24,9 +24,9 @@ import (
 // local install's slots all run its one workspace's) never spend past the
 // month together, and none stops short for money another holds and doesn't
 // spend. A grant still counts what its Extract has recorded of it, so the
-// wait is conservative. It is per process: hosted replicas of one workspace
-// can still each spend up to what the month leaves. Its zero value holds
-// none.
+// wait is conservative. It is per process: a workspace whose loads run on
+// several workers at once can pass its month, by what each but one of them was
+// granted. Its zero value holds none.
 type monthGrants struct {
 	mu   sync.Mutex
 	held map[string]int64
@@ -398,7 +398,7 @@ func (r *runner) budget(ctx context.Context, job *model.FoundryGraphJob, a *atte
 		}
 		monthCap := month.CapFor(job.RequestedByUserID)
 		jobLeft := int64(g.MaxJobUSD*1e6) - job.Spend.USDMicros - a.spent
-		monthLeft := monthCap - monthSpent
+		monthLeft := monthCap.Left(monthSpent)
 		switch {
 		case jobLeft <= 0:
 			return 0, &failure{Budget: true, Message: fmt.Sprintf("the load spent its $%.2f cap", g.MaxJobUSD)}, nil

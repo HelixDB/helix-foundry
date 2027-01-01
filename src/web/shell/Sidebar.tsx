@@ -15,6 +15,7 @@ import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { PanelRight, SquarePen, X } from "lucide-react";
 import { FOUNDER } from "../../shared/deployment";
+import { PlanLine, usePlanEnded } from "../areas/workspace/plan-ended";
 import {
   SkeletonText,
   Splitter,
@@ -293,6 +294,7 @@ export function SidebarCards() {
           </Suspense>
         </ChromeBoundary>
       )}
+      <PlanLine />
     </>
   );
 }
@@ -543,8 +545,14 @@ export function Sidebar({
           ),
     hovers = useMedia("(hover: hover) and (pointer: fine)"),
     [previewsOn] = usePreviewsSetting(),
+    ended = usePlanEnded(),
     sections = onboarding
-      ? onboardingNav
+      ? [
+          ...onboardingNav,
+          // What the wizard connected, once the plan has ended and the
+          // wizard is no way to it.
+          ...primaryNav.filter((n) => ended && n.id === "data" && shows(n.id)),
+        ]
       : (grantee ? granteeNav : primaryNav).filter((n) => shows(n.id)),
     settings = secondaryNav.map((n) => ({ ...n, to: settingsTo })),
     previews = usePagePreviews(

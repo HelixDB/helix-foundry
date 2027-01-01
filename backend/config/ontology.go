@@ -2,6 +2,8 @@ package config
 
 import (
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // AgentAttemptMargin is what an agent generation's attempt needs beyond the
@@ -23,11 +25,16 @@ type OntologyConfig struct {
 	// the agent's internal error (INTERNAL) gets at most
 	// engine.InternalAttempts.
 	MaxAttempts int `koanf:"max_attempts"`
-	// MaxTables caps the tables, synced and table files, one generation reads.
-	MaxTables int `koanf:"max_tables"`
+	// MaxTables caps the tables, synced and table files, one generation
+	// reads. It, MaxDocumentSets and PerHour may be -1, no cap, on a
+	// self-hosted install.
+	MaxTables model.Cap `koanf:"max_tables"`
+	// MaxDocumentSets caps the document sets one generation, and so its
+	// version's loads, read.
+	MaxDocumentSets model.Cap `koanf:"max_document_sets"`
 	// PerHour caps the generations a workspace may start in an hour; the
 	// backend checks it when one is requested.
-	PerHour int `koanf:"per_hour"`
+	PerHour model.Cap `koanf:"per_hour"`
 	// AnswerDays is how long a generation waits for answers to the agent's
 	// questions: after it, the worker answers each with the agent's default
 	// and carries on, so an ontology is never held by questions no one
@@ -47,10 +54,16 @@ type OntologyConfig struct {
 	// RevisionLane runs revisions (an edit's preview or save) in a lane of
 	// their own, one at a time beside the drafts, so an edit never waits
 	// behind a draft; the agent then needs a turn for it. Off, drafts and
-	// revisions share the Concurrency slots, the one due longest first, as a
-	// hosted replica sized for one attempt at a time runs them.
-	RevisionLane bool        `koanf:"revision_lane"`
-	Agent        AgentConfig `koanf:"agent"`
+	// revisions share the Concurrency slots, as a hosted replica sized for one
+	// attempt at a time runs them.
+	RevisionLane bool `koanf:"revision_lane"`
+	// MaxRunningPerWorkspace is how many generations of one workspace run at
+	// once across the workers, in each lane, so one workspace can't hold
+	// every worker: a deployment of many keeps it below its workers' slots
+	// (replicas times Concurrency), and one that runs a single workspace sets
+	// it to Concurrency.
+	MaxRunningPerWorkspace int         `koanf:"max_running_per_workspace"`
+	Agent                  AgentConfig `koanf:"agent"`
 	// SplitSubgraphs lets :revise take a partition, which splits a version
 	// into subgraphs (HELIX_FOUNDRY__ONTOLOGY__SPLIT_SUBGRAPHS), a question
 	// pick the subgraphs it reads (its scope's pick; auto and all are taken

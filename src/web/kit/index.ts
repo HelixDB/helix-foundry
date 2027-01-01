@@ -5,7 +5,7 @@ export { Page, PageHeader, Breadcrumbs } from "./PageHeader";
 export type { Crumb, PageWidth, HeaderLoading } from "./PageHeader";
 export { Tabs, TabPanel, useTabParam } from "./Tabs";
 export type { TabItem } from "./Tabs";
-export { StatusBadge, StatusDot, Tag } from "./StatusBadge";
+export { QueuedWhy, StatusBadge, StatusDot, Tag } from "./StatusBadge";
 export type { Status, Tone } from "./StatusBadge";
 export {
   EmptyState,

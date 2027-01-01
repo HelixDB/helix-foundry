@@ -67,6 +67,7 @@ import {
   membership,
   onReset,
   type Membership,
+  hostedLimit,
 } from "../state";
 import { connectorAudiences, workspaceConnectors } from "./data";
 import { gatewayItem } from "./gateway";
@@ -2029,7 +2030,7 @@ export function parseTarget(
 
 const MAX_GRANTS = 1000,
   MAX_LIMIT_ONTOLOGIES = 200,
-  MAX_TEAMS = 100,
+  MAX_TEAMS = hostedLimit(100),
   MAX_TEAM_MEMBERS = 1000,
   MAX_TEAM_NAME = 120;
 

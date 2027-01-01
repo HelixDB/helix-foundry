@@ -29,7 +29,7 @@ func backdate(t *testing.T, column, jobID string, ago time.Duration) {
 // f's ontology.
 func (f foundryFixture) claimedBy(t *testing.T, worker string, kind model.FoundryGraphJobKind) *model.FoundryGraphJob {
 	t.Helper()
-	job, err := f.db.ClaimFoundryGraphJob(context.Background(), worker, time.Minute)
+	job, err := f.db.ClaimFoundryGraphJob(context.Background(), worker, time.Minute, 100)
 	require.NoError(t, err)
 	require.NotNil(t, job, "a job is due")
 	require.Equal(t, f.ontology.ID, job.OntologyID)
@@ -96,7 +96,7 @@ func TestFoundryRefreshAging(t *testing.T) {
 
 			backdate(t, "created_at", job.ID, old)
 			doc := b.uploaded(t, "d3")
-			claimed, err := b.db.ClaimFoundryGraphJob(context.Background(), "w", time.Minute)
+			claimed, err := b.db.ClaimFoundryGraphJob(context.Background(), "w", time.Minute, 100)
 			require.NoError(t, err)
 			require.NotNil(t, claimed)
 			assert.Equal(t, job.ID, claimed.ID, "the old refresh goes before the user's newer extract")
@@ -247,7 +247,7 @@ func TestFoundryRefreshAging(t *testing.T) {
 		require.NoError(t, err)
 		_, err = testDB.Exec(`ANALYZE TABLE foundry_load_jobs`)
 		require.NoError(t, err)
-		assert.Equal(t, "foundry_load_jobs_claim_idx", explainedKey(t, store.FoundryGraphJobClaim, store.FoundryRefreshAging.Microseconds()))
+		assert.Equal(t, "foundry_load_jobs_claim_idx", explainedKey(t, store.FoundryGraphJobTurn(hostWorkspaces{}), 3))
 	})
 }
 
@@ -260,7 +260,7 @@ func TestFoundryGraphJobWaiting(t *testing.T) {
 	const wait = 30 * time.Second
 	waiting := func(t *testing.T, db store.Store) bool {
 		t.Helper()
-		w, err := db.FoundryGraphJobWaiting(ctx, wait)
+		w, err := db.FoundryGraphJobWaiting(ctx, wait, 1)
 		require.NoError(t, err)
 		return w
 	}
@@ -285,6 +285,20 @@ func TestFoundryGraphJobWaiting(t *testing.T) {
 		require.NoError(t, err)
 		backdate(t, "next_attempt_at", job, time.Minute)
 		assert.False(t, waiting(t, f.db))
+	})
+
+	// A running delete that gave its slot to a job its own workspace's limit
+	// holds back would be claimed again at once, and give it up again.
+	t.Run("a job its workspace's limit holds back waits for no slot", func(t *testing.T) {
+		f := newFoundryFixture(t, "WL")
+		running := f.load(t, "WL1")
+		f.claimed(t, "w", running)
+		o := foundryFixture{db: f.db, ontology: sampleOntology(t, f.db, f.ontology.WorkspaceID, "WL2")}
+		backdate(t, "next_attempt_at", o.load(t, "WL2"), time.Minute)
+		assert.False(t, waiting(t, f.db), "its workspace runs as many as it may")
+		_, err := testDB.Exec(`UPDATE foundry_load_jobs SET lease_until=NOW(6) - INTERVAL 1 SECOND WHERE id=?`, running)
+		require.NoError(t, err)
+		assert.True(t, waiting(t, f.db), "a lapsed lease leaves room")
 	})
 
 	t.Run("a refresh waits only once it has aged", func(t *testing.T) {

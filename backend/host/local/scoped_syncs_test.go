@@ -51,6 +51,7 @@ func TestScopedCredentialSyncs(t *testing.T) {
 	cfg.Host.Local = true
 	cfg.Foundry.Connectors.CurrentKeyID = "k1"
 	cfg.Foundry.Connectors.CurrentKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	cfg.Foundry.Connectors.Kinds = []string{"stripe"}
 	svc, err := api.New(api.Deps{Cfg: &cfg, DB: st, Logger: logger, People: People{Directory: dir}, Databases: Databases{Directory: dir}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, svc.Close()) })

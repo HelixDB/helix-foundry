@@ -25,7 +25,7 @@ var generous = model.FoundryEnrichmentCaps{Workspace: 1 << 40, Global: 1 << 40, 
 func (f foundryFixture) claimedLoad(t *testing.T, tag string) *model.FoundryGraphJob {
 	t.Helper()
 	f.load(t, tag)
-	job, err := f.db.ClaimFoundryGraphJob(context.Background(), "graph", time.Minute)
+	job, err := f.db.ClaimFoundryGraphJob(context.Background(), "graph", time.Minute, 100)
 	require.NoError(t, err)
 	require.NotNil(t, job)
 	require.Equal(t, id26("FJ-"+tag), job.ID)
@@ -737,7 +737,7 @@ func TestParkFoundryGraphJob(t *testing.T) {
 			RetryAt: &retryAt, Error: "the ontology agent is unavailable; Helix will retry",
 		})
 		require.NoError(t, err)
-		job, err = f.db.ClaimFoundryGraphJob(ctx, "graph", time.Minute)
+		job, err = f.db.ClaimFoundryGraphJob(ctx, "graph", time.Minute, 100)
 		require.NoError(t, err)
 		require.NotNil(t, job)
 		require.Equal(t, 2, job.Attempts)
@@ -1240,7 +1240,7 @@ func TestAdvanceFoundryEnrichmentPurge(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, model.FoundryEnrichmentPurgeWaiting, step, "a live job goes first")
 
-		live, err := f.db.ClaimFoundryGraphJob(ctx, "graph", time.Minute)
+		live, err := f.db.ClaimFoundryGraphJob(ctx, "graph", time.Minute, 100)
 		require.NoError(t, err)
 		_, err = f.db.FinishFoundryGraphJob(ctx, live.ID, "graph", model.FoundryGraphJobOutcome{
 			Status: model.FoundryGraphJobFailed, Error: "boom", Next: next("PU1-live"),
@@ -1256,7 +1256,7 @@ func TestAdvanceFoundryEnrichmentPurge(t *testing.T) {
 		assert.Nil(t, clean.RequestedByUserID)
 
 		// The clean load applies nothing and becomes current.
-		job, err := f.db.ClaimFoundryGraphJob(ctx, "graph", time.Minute)
+		job, err := f.db.ClaimFoundryGraphJob(ctx, "graph", time.Minute, 100)
 		require.NoError(t, err)
 		_, err = f.db.StartFoundryLoadEnrichment(ctx, "graph", job)
 		require.NoError(t, err)
@@ -1359,7 +1359,7 @@ func TestAdvanceFoundryEnrichmentPurge(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, model.FoundryEnrichmentPurgeQueued, step)
 
-		job, err := f.db.ClaimFoundryGraphJob(ctx, "graph", time.Minute)
+		job, err := f.db.ClaimFoundryGraphJob(ctx, "graph", time.Minute, 100)
 		require.NoError(t, err)
 		_, err = f.db.StartFoundryLoadEnrichment(ctx, "graph", job)
 		require.NoError(t, err)
@@ -1423,7 +1423,7 @@ func TestAdvanceFoundryEnrichmentPurge(t *testing.T) {
 			step, err := f.db.AdvanceFoundryEnrichmentPurge(ctx, f.ontology.ID, purgeLoad(tag), id26("FN-PU2"), 24*time.Hour, 3)
 			require.NoError(t, err)
 			require.Equal(t, model.FoundryEnrichmentPurgeQueued, step, "attempt %d", attempt)
-			job, err := f.db.ClaimFoundryGraphJob(ctx, "graph", time.Minute)
+			job, err := f.db.ClaimFoundryGraphJob(ctx, "graph", time.Minute, 100)
 			require.NoError(t, err)
 			_, err = f.db.FinishFoundryGraphJob(ctx, job.ID, "graph", model.FoundryGraphJobOutcome{
 				Status: model.FoundryGraphJobFailed, Error: "boom", Next: next(tag),
@@ -1524,7 +1524,7 @@ func TestRecordFoundryLoadEnrichmentIngest(t *testing.T) {
 		running(t, f.db, "w1", job.LoadID)
 		_, err := testDB.Exec(`UPDATE foundry_load_jobs SET next_attempt_at=NOW(6) WHERE id=?`, job.ID)
 		require.NoError(t, err)
-		again, err := f.db.ClaimFoundryGraphJob(ctx, "graph", time.Minute)
+		again, err := f.db.ClaimFoundryGraphJob(ctx, "graph", time.Minute, 100)
 		require.NoError(t, err)
 		require.Equal(t, job.ID, again.ID)
 		_, err = f.db.ApplyFoundryLoadEnrichment(ctx, job.LoadID, "graph", model.FoundryEnrichmentApplied{Key: "carried-RI2", SHA256: "cc"})
@@ -1655,7 +1655,7 @@ func TestParkedJobOnAnOldBinary(t *testing.T) {
 		job := f.queuedStep(t, "OB1", time.Now().Add(time.Hour))
 		_, err := testDB.Exec(`UPDATE foundry_load_jobs SET next_attempt_at=NOW(6) WHERE id=?`, job.ID)
 		require.NoError(t, err)
-		old, err := f.db.ClaimFoundryGraphJob(ctx, "old", time.Minute)
+		old, err := f.db.ClaimFoundryGraphJob(ctx, "old", time.Minute, 100)
 		require.NoError(t, err)
 		require.Equal(t, model.FoundryGraphJobProvisioning, old.Phase, "an old binary sees a load that has yet to ingest")
 		_, err = f.db.FinishFoundryGraphJob(ctx, old.ID, "old", model.FoundryGraphJobOutcome{

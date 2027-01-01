@@ -156,6 +156,9 @@ type Task struct {
 	// assess is whether a run's end queues its workflow runs' assessments
 	// (foundry.workflows.assess.enabled).
 	assess bool
+	// maxWorkflows is how many use cases an ontology holds, its automations'
+	// among them.
+	maxWorkflows model.Cap
 	// syncWait bounds how long an action step waits for the sync it started to
 	// start, then to end: every attempt the sync gets
 	// (foundry.sync.max_attempts), each running out its foundry.sync.timeout.
@@ -170,7 +173,7 @@ type Task struct {
 func New(d Deps) (*Task, error) {
 	cfg := d.Cfg.Foundry.Automations
 	t := &Task{deps: d, cfg: cfg, sessions: d.Sessions, assistant: d.Cfg.Foundry.Agent.Enabled, email: d.Cfg.Host.SendsMail(),
-		assess:   d.Cfg.Foundry.Workflows.Assess.Enabled,
+		assess: d.Cfg.Foundry.Workflows.Assess.Enabled, maxWorkflows: d.Cfg.Host.Hold(model.FoundryWorkflowsMax),
 		syncWait: time.Duration(d.Cfg.Foundry.Sync.MaxAttempts) * d.Cfg.Foundry.Sync.Timeout, workerID: id.NewWorkerID(), now: time.Now}
 	if !cfg.Enabled {
 		return t, nil
@@ -620,7 +623,7 @@ func (t *Task) open(ctx context.Context, run *model.FoundryAutomationRun) (*runS
 	}
 	st := &runState{run: run, spec: spec, states: map[string]automation.NodeState{}, turns: map[string]string{}, jobs: map[string]string{},
 		session: session, name: a.Name,
-		uses: agent.NewAutomationUses(t.db, run, a.Name, spec)}
+		uses: agent.NewAutomationUses(t.db, run, a.Name, spec, t.maxWorkflows)}
 	for _, n := range nodes {
 		state := automation.NodeState{Status: automation.NodeStatus(n.Status)}
 		if n.Status == model.FoundryAutomationNodeExecuting {

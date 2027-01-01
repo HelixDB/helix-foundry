@@ -82,13 +82,26 @@ func TestFoundryDeepReadQuote(t *testing.T) {
 		if !q.GetAvailable() || q.GetPages() != 4 || q.GetModel() != "claude-haiku-5-5" {
 			t.Fatalf("quote = %v", q)
 		}
-		if q.GetEstimateUsdMicros() <= 0 || q.GetMaxUsdMicros() <= q.GetEstimateUsdMicros() || q.GetMonthLeftUsdMicros() != 10_000_000 {
+		if q.GetEstimateUsdMicros() <= 0 || q.GetMaxUsdMicros() <= q.GetEstimateUsdMicros() || q.GetMonthLeftUsdMicros() != 10_000_000 || q.GetUnmetered() {
 			t.Fatalf("quote = %v", q)
 		}
 	})
 	t.Run("says the month has too little left", func(t *testing.T) {
 		q := quote(deepReadService(t, &deepReadStore{doc: scannedDoc(), spend: foundrymodel.FoundryDeepReadSpend{SpentMicros: 9_995_000}}))
 		if q.GetAvailable() || q.GetUnavailable() != foundryv1.FoundryDeepReadUnavailable_FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET || q.GetMonthLeftUsdMicros() != 5_000 {
+			t.Fatalf("quote = %v", q)
+		}
+	})
+	t.Run("says nothing is left, not that no budget binds, once the month is spent", func(t *testing.T) {
+		q := quote(deepReadService(t, &deepReadStore{doc: scannedDoc(), spend: foundrymodel.FoundryDeepReadSpend{SpentMicros: 11_000_000}}))
+		if q.GetUnavailable() != foundryv1.FoundryDeepReadUnavailable_FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET || q.GetMonthLeftUsdMicros() != 0 || q.GetUnmetered() {
+			t.Fatalf("quote = %v", q)
+		}
+	})
+	t.Run("has no month's end with no cap", func(t *testing.T) {
+		s := deepReadService(t, &deepReadStore{doc: scannedDoc(), spend: foundrymodel.FoundryDeepReadSpend{SpentMicros: 1_000_000_000_000}})
+		s.deps.Cfg.Foundry.Documents.DeepRead.MonthlyUSD = -1
+		if q := quote(s); !q.GetAvailable() || !q.GetUnmetered() || q.GetMonthLeftUsdMicros() != 0 {
 			t.Fatalf("quote = %v", q)
 		}
 	})
