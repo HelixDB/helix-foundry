@@ -2,7 +2,9 @@ package syncer
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -19,6 +21,14 @@ import (
 // host:port/service; its profile is oracle), as that schema's user, whose
 // password is the fixture's sealed secret; exec runs SQL in it as the user.
 func oracleFixture(t *testing.T, code, cursors string) (fixture, func(string)) {
+	t.Helper()
+	f, _, exec := oracleReader(t, code, cursors, "$S")
+	return f, exec
+}
+
+// oracleReader is oracleFixture's syncer reading schema as the fresh user $S,
+// whom it also returns.
+func oracleReader(t *testing.T, code, cursors, schema string) (fixture, string, func(string)) {
 	t.Helper()
 	addr := os.Getenv("HELIX_TEST_ORACLE")
 	if addr == "" {
@@ -52,8 +62,8 @@ func oracleFixture(t *testing.T, code, cursors string) (fixture, func(string)) {
 		}
 	}
 	settings := fmt.Sprintf(`{"host":%q,"port":%d,"service_name":%q,"user":%q,"disable_tls":true,"schemas":[%q],"cursor_columns":%s}`,
-		host, port, service, name, name, strings.ReplaceAll(cursors, "$S", name))
-	return newFixture(t, "http://unused", "oracle", settings, plan{code: code}), exec
+		host, port, service, name, schema, cursors)
+	return newFixture(t, "http://unused", "oracle", strings.ReplaceAll(settings, "$S", name), plan{code: code}), name, exec
 }
 
 // TestOracleSyncs runs Oracle through the syncer: Pro reads every table in
@@ -110,4 +120,61 @@ func TestOracleSyncs(t *testing.T) {
 	if rows := customers(); !slices.Contains(rows, `{"ID":1,"NAME":"Ada L"}`) {
 		t.Fatalf("customers = %v", rows)
 	}
+}
+
+// TestOracleLostGrant runs syncs past a revoked grant, which hides another
+// schema's table from the user as a DROP does, and Oracle doesn't say which
+// it was: both tables keep their rows and are named, a table dropped while
+// the user may read any of the schema's goes, and losing every table is
+// refused.
+func TestOracleLostGrant(t *testing.T) {
+	_, owner, exec := oracleReader(t, "pro", "{}", "$S")
+	f, user, _ := oracleReader(t, "pro", "{}", owner)
+	for _, table := range []string{"a", "b", "c"} {
+		exec("CREATE TABLE " + table + " (id NUMBER(10) PRIMARY KEY)")
+		exec("INSERT INTO " + table + " VALUES (1)")
+		exec("GRANT SELECT ON " + table + " TO " + user)
+	}
+	stored := func(want ...string) {
+		t.Helper()
+		for i := range want {
+			want[i] = owner + "." + want[i]
+		}
+		if got := slices.Sorted(maps.Keys(f.store.tables)); !slices.Equal(got, want) {
+			t.Fatalf("stored tables = %v, want %v", got, want)
+		}
+		for _, table := range want {
+			if rows := f.snapshotRows(t, table); !slices.Equal(rows, []string{`{"ID":1}`}) {
+				t.Fatalf("%s = %v, want its row kept", table, rows)
+			}
+		}
+	}
+	f.run(t, "sync-1")
+	stored("A", "B", "C")
+
+	exec("REVOKE SELECT ON a FROM " + user)
+	exec("DROP TABLE b PURGE")
+	var failure *Failure
+	_, err := f.syncer.Run(t.Context(), newSync("sync-2"))
+	if !errors.As(err, &failure) || !failure.TablesFailed {
+		t.Fatalf("Run error = %v, want tables a and b failed alone", err)
+	}
+	for _, want := range []string{owner + ".A", owner + ".B", "doesn't say whether it was dropped or the user's SELECT on it revoked"} {
+		if !strings.Contains(failure.Message, want) {
+			t.Fatalf("Run error = %q, want %q in it", failure.Message, want)
+		}
+	}
+	stored("A", "B", "C")
+
+	// A privilege on the whole schema shows every table it has.
+	exec("GRANT SELECT ANY TABLE ON SCHEMA " + owner + " TO " + user)
+	f.run(t, "sync-3")
+	stored("A", "C")
+
+	exec("REVOKE SELECT ANY TABLE ON SCHEMA " + owner + " FROM " + user)
+	exec("REVOKE SELECT ON c FROM " + user)
+	if _, err := f.syncer.Run(t.Context(), newSync("sync-4")); !errors.As(err, &failure) || failure.TablesFailed {
+		t.Fatalf("Run error = %v, want the sync refused", err)
+	}
+	stored("A", "C")
 }
