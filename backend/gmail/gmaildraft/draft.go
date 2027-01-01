@@ -257,14 +257,14 @@ func Answering(thread gmail.Thread, own string) (Draft, error) {
 // Gmail holds under the body: nothing, the very text below it, or Gmail's
 // quote of the message below it, under a line that names someone in the
 // thread. The quote has that message's pictures and links too, which its text
-// below doesn't, but no word it hasn't; of a message with no text the card
-// shows nothing at all.
+// below may not, but the same words; of a message with no text the card shows
+// nothing at all. Its plain text, when the draft has one, is the text below.
 func (d Draft) Shows(added gmail.Added) bool {
 	if text := Clean(added.Text); strings.TrimSpace(text) == "" || gmail.SameText(text, d.Below) {
 		return true
 	}
 	q := added.Quote
-	return q != nil && d.Below != "" && gmail.SameText(Clean(q.Text), d.Below) && gmail.HasWords(d.Below, Clean(q.Formatted)) &&
+	return q != nil && d.Below != "" && (q.Text == "" || gmail.SameText(Clean(q.Text), d.Below)) && (q.Formatted == "" && q.Text != "" || gmail.SameWords(d.Below, Clean(q.Formatted))) &&
 		slices.ContainsFunc(d.People, func(p Person) bool { return strings.EqualFold(p.Address, q.From) })
 }
 

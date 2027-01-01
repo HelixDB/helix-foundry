@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -50,8 +51,10 @@ type Added struct {
 
 // Quote is the message Gmail quotes under a reply: From is the address its
 // line, "On … <address> wrote:", names, and Text what follows that line in
-// the plain part. Formatted is every word of the quote in the HTML part, ""
-// without one: not its pictures, nor where its links go.
+// the plain part, "" without one: Google makes a reply's draft of HTML alone,
+// and writes its plain text as it sends it. Formatted is every word of the
+// quote in the HTML part, "" without one: not its pictures, but for an
+// emoji's, nor where its links go.
 type Quote struct{ From, Text, Formatted string }
 
 // Both print as what they are, never what they say.
@@ -118,9 +121,9 @@ var quoteLine = regexp.MustCompile(`^(On [A-Z][a-z]{2}, (?:[A-Z][a-z]{2} \d{1,2}
 // body: in the plain part its line, then the message; in the HTML part, when
 // there is one, the same line, then the message in one quote, last. Nil for
 // anything else: another language's line, another order, a word between, or
-// HTML alone, whose quote nothing would say the words of.
+// nothing in the plain part's quote.
 func quoteUnder(body string, parts []part) *Quote {
-	if len(parts) > 2 || len(parts) == 2 && parts[0].html == parts[1].html {
+	if len(parts) == 0 || len(parts) > 2 || len(parts) == 2 && parts[0].html == parts[1].html {
 		return nil
 	}
 	var quote Quote
@@ -134,17 +137,14 @@ func quoteUnder(body string, parts []part) *Quote {
 		head, text, _ := strings.Cut(rest, "wrote:")
 		found := quoteLine.FindStringSubmatch(spaced(head))
 		switch {
-		case found == nil, line != nil && !slices.Equal(found[1:], line), p.html && spaced(text) != "":
+		case found == nil, line != nil && !slices.Equal(found[1:], line), p.html != (spaced(unquoted(text)) == ""):
 			return nil
 		case p.html:
 			quote.Formatted = p.quoted
 		default:
-			quote.From, quote.Text = found[2], text
+			quote.Text = text
 		}
-		line = found[1:]
-	}
-	if quote.From == "" {
-		return nil
+		quote.From, line = found[2], found[1:]
 	}
 	return &quote
 }
@@ -153,20 +153,39 @@ func quoteUnder(body string, parts []part) *Quote {
 // a quoted line aside.
 func SameText(a, b string) bool { return spaced(unquoted(a)) == spaced(unquoted(b)) }
 
-// HasWords reports whether text holds every one of words, in their order:
-// letters and digits alone, case aside. It may hold others between them, as a
-// plain text has the address of each link.
-func HasWords(text, words string) bool {
-	split := func(s string) []string {
-		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+// aside finds what a plain text may say that the same message's HTML shows no
+// words for: the address a link goes to, a picture's name, a listed line's
+// number.
+var aside = regexp.MustCompile(`(?i)\b(?:https?://|mailto:|tel:)[^\s<>]*|\[(?:image|cid):[^\]]*\]|(?m:^[ \t>]*\d{1,3}[.)][ \t])`)
+
+// SameWords reports whether a plain text and the words of its HTML say the
+// same: every word of each, in order, case and punctuation aside. Only what
+// aside finds in the text may be missing from the HTML, each of them whole.
+func SameWords(text, formatted string) bool {
+	words := func(s string) []string {
+		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+			// Every symbol but these is a word: a circled letter reads as one.
+			return unicode.IsSpace(r) || unicode.IsPunct(r) || strings.ContainsRune("<>|", r) || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Variation_Selector)
+		})
 	}
-	left := split(words)
-	for _, word := range split(text) {
-		if len(left) > 0 && left[0] == word {
-			left = left[1:]
+	left := words(formatted)
+	take := func(s string) bool {
+		next := words(s)
+		if len(next) > len(left) || !slices.Equal(left[:len(next)], next) {
+			return false
 		}
+		left = left[len(next):]
+		return true
 	}
-	return len(left) == 0
+	at := 0
+	for _, found := range aside.FindAllStringIndex(text, -1) {
+		if !take(text[at:found[0]]) {
+			return false
+		}
+		take(text[found[0]:found[1]])
+		at = found[1]
+	}
+	return take(text[at:]) && len(left) == 0
 }
 
 // spaced is s with every run of space as one.
@@ -326,9 +345,24 @@ var (
 )
 
 // misplaces finds, in an element's own style in lower case, what may draw it
-// outside its place in the page: a position, a transform, a margin below zero
-// or worked out. In escapes, or around a comment, it can't be told.
-var misplaces = regexp.MustCompile(`\\|/\*|(?:^|[^a-z-]|-(?:webkit|moz|ms|o)-)(?:position|transform|translate|rotate|scale)\b|margin[^:;]*:[^;]*[-(]`)
+// outside its place in the page (a position, a transform, a margin below zero
+// or worked out), turn its letters round or number it with a counter of its
+// own. In escapes, or around a comment, it can't be told.
+var misplaces = regexp.MustCompile(`\\|/\*|(?:^|[^a-z-]|-(?:webkit|moz|ms|o)-)(?:position|transform|translate|rotate|scale)\b|margin[^:;]*:[^;]*[-(]|bidi-override|isolate-override|counter-`)
+
+// hides finds the styles that hide an element's words, which the message's
+// text then has and its reader doesn't see. Not all can be told: a color can
+// be its background's.
+var hides = regexp.MustCompile(`display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|(?:opacity|font-size)\s*:\s*0*\.?0*(?:[a-z]+|%)?\s*(?:[;!]|$)`)
+
+// maxListed is the highest number a list may give a line of its own: a letter
+// list writes a word with a high enough one.
+const maxListed = 100
+
+// named finds the parts of an element's own style, in lower case, whose
+// strings are names. A string anywhere else may show as text: a list's mark,
+// the marks of a quotation.
+var named = regexp.MustCompile(`(?:^|;)\s*(?:font|font-family|mso-[a-z-]*|background|background-image)\s*:[^;]*`)
 
 // htmlPart is an HTML part as a reader could see it. Its text is all it could
 // show anyone: its text, whether or not its styles hide it, "[picture]" for a
@@ -345,7 +379,7 @@ func htmlPart(source string) part {
 	// Gmail's quotes, the outermost alone: how many, whether the walk is in
 	// one, and where the last starts and ends in b. reaches is that something
 	// may show outside its place, or hide what is: a style sheet, whose rules
-	// are the whole page's, a style that misplaces, a comment some programs
+	// are the whole page's, a style that misplaces or says words, a comment some programs
 	// read as HTML, or an element that isn't text.
 	var quotes, start, end int
 	var quoted, reaches bool
@@ -353,6 +387,10 @@ func htmlPart(source string) part {
 	walk = func(n *html.Node) {
 		switch n.Type {
 		case html.TextNode:
+			if strings.ContainsRune(n.Data, '\u202e') {
+				b.WriteString(" [reversed] ")
+				reaches = true
+			}
 			b.WriteString(n.Data)
 			if quoted {
 				words.WriteString(n.Data)
@@ -389,9 +427,23 @@ func htmlPart(source string) part {
 			if attr("background") != "" || strings.Contains(style, "url(") {
 				b.WriteString(" [picture] ")
 			}
-			if misplaces.MatchString(style) {
+			if misplaces.MatchString(style) || strings.ContainsAny(named.ReplaceAllString(style, ""), `"'`) {
 				b.WriteString(" [" + attr("style") + "] ")
 				reaches = true
+			} else if hidden := slices.ContainsFunc(n.Attr, func(a html.Attribute) bool { return a.Key == "hidden" }); hidden || hides.MatchString(style) {
+				for c := range n.Descendants() {
+					if c.Type == html.TextNode && strings.TrimSpace(c.Data) != "" {
+						b.WriteString(" [hidden] ")
+						reaches = true
+						break
+					}
+				}
+			}
+			for _, number := range []string{attr("start"), attr("value")} {
+				if listed, err := strconv.Atoi(number); block && number != "" && (err != nil || listed < 0 || listed > maxListed) {
+					b.WriteString(" [" + number + "] ")
+					reaches = true
+				}
 			}
 		}
 		switch {
@@ -407,7 +459,11 @@ func htmlPart(source string) part {
 			return
 		case n.DataAtom == atom.Img:
 			b.WriteString(" [picture] " + attr("alt") + " ")
-			words.WriteString(" ")
+			if alt := attr("alt"); alt != "" && !strings.ContainsFunc(alt, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsSpace(r) }) {
+				words.WriteString(alt) // An emoji, as Gmail draws some.
+			} else {
+				words.WriteString(" ")
+			}
 			return
 		case n.Data == "o:p": // Outlook's mark at the end of a paragraph.
 		case !block && !slices.Contains(inlineTags, n.DataAtom) || n.Namespace != "":

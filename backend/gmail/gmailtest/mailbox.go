@@ -28,8 +28,8 @@ type Mailbox struct {
 
 	// Address is the account's, and From, when set, what its emails are from.
 	Address, From string
-	// Adds is text put after the message quoted under a reply, in both parts,
-	// as no Gmail does today.
+	// Adds is text put after the message quoted under a reply, as no Gmail
+	// does today.
 	Adds string
 	// PlainRaw gives a RAW draft as it is, not in base64.
 	PlainRaw bool
@@ -54,6 +54,9 @@ type Draft struct {
 	Subject           string
 	Plain, HTML       string
 	ReplyTo, ThreadID string
+	// HTMLAlone is a reply's draft as Google makes it: without its plain
+	// text, which Google writes as the draft changes or goes.
+	HTMLAlone bool
 	// Quote is the end of Plain that quotes the message a reply answers.
 	Quote string
 	File  bool
@@ -102,11 +105,12 @@ func (m *Mailbox) Drafts() map[string]Draft {
 	return maps.Clone(m.drafts)
 }
 
-// Edit is the person changing a draft in Gmail.
+// Edit is the person changing a draft in Gmail, which then writes both parts.
 func (m *Mailbox) Edit(id string, change func(*Draft)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	d := m.drafts[id]
+	d.HTMLAlone = false
 	change(&d)
 	m.drafts[id] = d
 }
@@ -126,6 +130,7 @@ func (m *Mailbox) Deliver(id string) bool {
 	d, ok := m.drafts[id]
 	if ok {
 		delete(m.drafts, id)
+		d.HTMLAlone = false
 		m.sent = append(m.sent, d)
 	}
 	return ok
@@ -219,15 +224,15 @@ func (m *Mailbox) create(args map[string]any) any {
 	return Structured(map[string]any{"id": d.ID, "threadId": d.ThreadID, "viewUrl": "https://mail.example.com/" + d.ID})
 }
 
-// quote puts the message a under d's text, then adds, in both parts, as
-// Google writes it.
+// quote puts the message a under d's text, then adds, as Google writes it.
 func (d *Draft) quote(a Answered, adds string) {
 	line, body := "On "+a.Date.Format("Mon, Jan 02, 2006 3:04 PM")+", "+a.Name+" ", a.HTML
 	if body == "" {
 		body = `<div dir="ltr">` + asHTML(a.Body) + `</div>`
 	}
-	d.HTML = `<div dir="auto">` + asHTML(d.Plain) + `<br></div><br><div class="gmail_extra"><div>` + asHTML(line) +
-		`&lt;<a href="mailto:` + a.From + `">` + a.From + `</a>&gt; wrote:<br><blockquote class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px #ccc solid;padding-left:1ex">` +
+	d.HTMLAlone = true
+	d.HTML = `<html><body><div dir="auto">` + asHTML(d.Plain) + `</div></body></html><br><div class="gmail_extra"><div>` + asHTML(line) +
+		`&lt;` + a.From + `&gt; wrote:<br><blockquote class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px #ccc solid;padding-left:1ex">` +
 		body + `</blockquote></div></div>` + asHTML(adds)
 	d.Quote = "\n\n" + line + "<\n" + a.From + "> wrote:\n\n> " + strings.ReplaceAll(a.Body, "\n", "\n> ") + "\n>"
 	if adds != "" {
@@ -273,6 +278,7 @@ func (m *Mailbox) send(args map[string]any) any {
 		return Failed(NoDraft)
 	}
 	delete(m.drafts, id)
+	d.HTMLAlone = false
 	m.sent = append(m.sent, d)
 	thread := d.ThreadID
 	if thread == "" {
@@ -281,7 +287,7 @@ func (m *Mailbox) send(args map[string]any) any {
 	return Structured(map[string]any{"id": fmt.Sprintf("e%x", len(m.sent)), "threadId": thread, "labelIds": []string{"SENT"}, "viewUrl": "https://mail.example.com/sent"})
 }
 
-// MIME is the draft as the message that would go.
+// MIME is the draft as Google gives it, whole.
 func (d Draft) MIME() string {
 	var b strings.Builder
 	header := func(name, value string) {
@@ -306,7 +312,13 @@ func (d Draft) MIME() string {
 		_ = w.Close()
 		b.WriteString("\r\n")
 	}
-	if d.HTML == "" {
+	switch {
+	case d.HTMLAlone:
+		b.WriteString("Content-Type: multipart/mixed; boundary=\"b0\"\r\n\r\n--b0\r\n")
+		part("text/html", d.HTML)
+		b.WriteString("--b0--\r\n")
+		return b.String()
+	case d.HTML == "":
 		part("text/plain", d.Plain)
 		return b.String()
 	}

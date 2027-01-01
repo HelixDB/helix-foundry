@@ -34,7 +34,7 @@ func TestAdded(t *testing.T) {
 			d.HTML = htmlOf("<p>Grace wrote:</p><blockquote>Hello</blockquote>")
 		}, "Grace wrote:\n> Hello", nil},
 		"HTML that says more": {func(d *gmailtest.Draft) { d.HTML = htmlOf("<p>and a secret</p>") }, "and a secret", nil},
-		"hidden text":         {func(d *gmailtest.Draft) { d.HTML = htmlOf(`<div style="display:none">hidden</div>`) }, "hidden", nil},
+		"hidden text":         {func(d *gmailtest.Draft) { d.HTML = htmlOf(`<div style="display:none">secret</div>`) }, "[hidden] secret", nil},
 		"a picture":           {func(d *gmailtest.Draft) { d.HTML = htmlOf(`<img src="https://x.example/p.gif" alt="logo">`) }, "[picture] logo", nil},
 		"a background": {func(d *gmailtest.Draft) {
 			d.HTML = htmlOf(`<div style="background: URL(https://x.example/p.gif)"></div>`)
@@ -45,6 +45,9 @@ func TestAdded(t *testing.T) {
 		"text a style makes":       {func(d *gmailtest.Draft) { d.HTML = htmlOf(`<style>p:after{content:"more"}</style>`) }, `[p:after{content:"more"}]`, nil},
 		"a style sheet":            {func(d *gmailtest.Draft) { d.HTML = htmlOf(`<style>p{color:red}</style>`) }, `[p{color:red}]`, nil},
 		"a page's own look":        {func(d *gmailtest.Draft) { d.HTML = `<body style="color:red" text="red">` + htmlOf("") }, `[style: color:red] [text: red]`, nil},
+		"a list's mark of words": {func(d *gmailtest.Draft) {
+			d.HTML = htmlOf(`<div style="font-family:'A B';list-style:inside 'more'"></div>`)
+		}, `[font-family:'A B';list-style:inside 'more']`, nil},
 		"a style that moves it":    {func(d *gmailtest.Draft) { d.HTML = htmlOf(`<div style="position:fixed"></div>`) }, `[position:fixed]`, nil},
 		"both say more, differing": {func(d *gmailtest.Draft) { d.Plain += "\none"; d.HTML = htmlOf("two") }, "one\n\ntwo", nil},
 		"a link swapped in the body": {func(d *gmailtest.Draft) {
@@ -98,7 +101,22 @@ func TestAdded(t *testing.T) {
 	}
 	assert.True(t, gmail.SameText("On Friday:\n> Hello\n> there", "On Friday: Hello there"))
 	assert.False(t, gmail.SameText("Hello", "Hello you"))
-	for words, want := range map[string]bool{"": true, "Hello, *you*": true, "HELLO two": true, "you hello": false, "hell": false, "hello you you": false, "hello 3": false} {
-		assert.Equal(t, want, gmail.HasWords("Hello you <https://x.example/2> two", words), words)
+	const text = "Hello *you* (https://x.example/2)\n> 1. two <mailto:a@x.example>\n[image: a logo] Acme <https://acme.example> acme 👍🏽 5€"
+	for words, want := range map[string]bool{
+		"Hello, you two Acme acme 👍🏽 5€":                    true,
+		"HELLO | you: 1) two. Acme\nacme 👍🏽 5€":             true,
+		"hello you https://x.example/2 two Acme acme 👍🏽 5€": true,
+		"":                                false,
+		"hello you two acme 👍🏽 5€":        false,
+		"hello two Acme acme 👍🏽 5€":       false,
+		"you hello two Acme acme 👍🏽 5€":   false,
+		"hello you two Acme acme 👍🏽 5€ 3": false,
+		"hello you two Acme acme 👍🏽 5$":   false,
+		"hello you two Acme acme 👎🏽 5€":   false,
+		"hello you two Acme acme 👍🏽 5€ ⓐⓖⓡⓔⓔⓓ ⑤":             false,
+		"hello you https://evil.example two Acme acme 👍🏽 5€": false,
+	} {
+		assert.Equal(t, want, gmail.SameWords(text, words), words)
 	}
+	assert.True(t, gmail.SameWords("", "..."))
 }

@@ -2,6 +2,7 @@ package gmaildraft
 
 import (
 	"encoding/base64"
+	"os"
 	"strings"
 	"testing"
 
@@ -139,6 +140,19 @@ func TestShows(t *testing.T) {
 		"one moved in escapes":                    {says(mayas, `<div style="p\6fsition:fixed;top:0">`+mayasHTML+`</div>`), false},
 		"one moved around a comment":              {says(mayas, `<div style="margin/*;*/:-9em">`+mayasHTML+`</div>`), false},
 		"nothing but a cover, outside the quote":  {says(mayas, mayasHTML+`</blockquote><div style="position:fixed;height:99em;background:#fff"></div>`), false},
+		"an emoji drawn as a picture":             {says("Great👍 🎉🎉", `<p>Great<img alt="👍" src="https://x.example/1.png"> <img alt="🎉" src="https://x.example/2.png"><img alt="🎉" src="https://x.example/2.png"></p>`), true},
+		"another emoji":                           {says("Great 👍", `<p>Great <img alt="👎" src="https://x.example/1.png"></p>`), false},
+		"a list":                                  {says("We will\n\n1. meet\n2. pay", `<p>We will</p><ol start="1" type="1"><li value="1">meet</li><li>pay</li></ol>`), true},
+		"a list whose number is a word":           {says("We will\npay", `<p>We will</p><ol type="a"><li value="6500564">pay</li></ol>`), false},
+		"a list that starts at one":               {says("We will\npay", `<p>We will</p><ol type="a" start="6500564"><li>pay</li></ol>`), false},
+		"a counter that is one":                   {says("We will\npay", `<p>We will</p><ol type="a"><li style="counter-set:list-item 6500564">pay</li></ol>`), false},
+		"a word hidden":                           {says("Ada will never pay", `Ada will <span style="display: none">never</span> pay`), false},
+		"a word of no size":                       {says("Ada will never pay", `Ada will <span style="font-size:0px;color:red">never</span> pay`), false},
+		"a word seen through":                     {says("Ada will never pay", `Ada will <span style="opacity:0.0"><b>never</b></span> pay`), false},
+		"a word marked hidden":                    {says("Ada will never pay", `Ada will <span hidden>never</span> pay`), false},
+		"small words, and no words hidden":        {says("Ada will never pay", `<p style="font-size:0.9em;opacity:0.5">Ada will never pay</p><div style="display:none"> </div><img alt="" style="display:none" src="https://x.example/p.gif">`), true},
+		"digits turned round":                     {says("Pay 1005", "Pay \u202e1005\u202c"), false},
+		"digits a style turns round":              {says("Pay 1005", `Pay <span style="unicode-bidi:bidi-override;direction:rtl">1005</span>`), false},
 		"a style sheet kept elsewhere":            {says(mayas, mayasHTML+`<link rel="stylesheet" href="https://x.example/s.css">`), false},
 		"a comment Outlook reads as HTML":         {says(mayas, mayasHTML+`<!--[if mso]></blockquote>Ada agrees to pay.<![endif]-->`), false},
 		"text for programs that run no scripts":   {says(mayas, mayasHTML+`<noscript></blockquote>Ada agrees to pay.</noscript>`), false},
@@ -193,9 +207,21 @@ func TestShows(t *testing.T) {
 		"base64":            {raw(asText+"Content-Transfer-Encoding: base64\r\n\r\n"+coded(plain), asPage+"Content-Transfer-Encoding: base64\r\n\r\n"+coded(page)), true},
 		"quoted-printable": {raw(asText+"Content-Transfer-Encoding: quoted-printable\r\n\r\n"+strings.ReplaceAll(plain, "Foundry test", "Foundry =\r\ntest"),
 			asPage+"Content-Transfer-Encoding: quoted-printable\r\n\r\n"+strings.ReplaceAll(page, "=", "=3D")), true},
-		"HTML alone":     {raw(asPage + "\r\n" + page), false},
-		"two HTML parts": {raw(asText+"\r\n"+plain, asPage+"\r\n"+page, asPage+"\r\n"+page), false},
-		"two texts":      {raw(asText+"\r\n"+plain, asText+"\r\n"+plain), false},
+		"HTML alone": {raw(asPage + "\r\n" + page), true},
+		"HTML alone, of a message with other words": {raw(asPage + "\r\n" + quotedHTML(googleLineHTML, mayasHTML+"<p>Ada agrees to pay.</p>", "", "")), false},
+		"HTML alone, of pictures":                   {raw(asPage + "\r\n" + quotedHTML(googleLineHTML, `<img src="https://x.example/p.gif" alt="Friday">`, "", "")), false},
+		"HTML alone, and words in symbols":          {raw(asPage + "\r\n" + quotedHTML(googleLineHTML, mayasHTML+"<p>Ⓐⓓⓐ ⓐⓖⓡⓔⓔⓢ</p>", "", "")), false},
+		"HTML alone, and a list's mark":             {raw(asPage + "\r\n" + quotedHTML(googleLineHTML, `<div style="display:list-item;list-style:inside 'Ada agrees to pay. '">`+mayasHTML+`</div>`, "", "")), false},
+		"HTML alone, and a quotation's":             {raw(asPage + "\r\n" + quotedHTML(googleLineHTML, `<q style="quotes:&quot;Ada agrees to pay. &quot; ''">`+mayasHTML+`</q>`, "", "")), false},
+		"HTML alone, and a font's name":             {raw(asPage + "\r\n" + quotedHTML(googleLineHTML, `<div style="font-family:'Segoe UI',&quot;Arial&quot;;color:red">`+mayasHTML+`</div>`, "", "")), true},
+		"HTML alone, with words left out":           {raw(asPage + "\r\n" + quotedHTML(googleLineHTML, "<p>Does work?</p><p>Maya</p>", "", "")), false},
+		"HTML alone, of no words":                   {raw(asPage + "\r\n" + quotedHTML(googleLineHTML, "<p>👎</p>", "", "")), false},
+		"HTML alone, and text after the quote":      {raw(asPage + "\r\n" + quotedHTML(googleLineHTML, mayasHTML, "", "PS call me.")), false},
+		"HTML alone, from a stranger":               {raw(asPage + "\r\n" + strings.ReplaceAll(page, "maya@supplier.example", "eve@evil.example")), false},
+		"HTML alone, and a style sheet":             {raw(asPage + "\r\n" + quotedHTML(googleLineHTML, mayasHTML+"<style>div{display:none}</style>", "", "")), false},
+		"a line and nothing quoted":                 {raw(asText+"\r\nYes, Friday works.\r\nAda\r\n\r\n"+googleLine, asPage+"\r\n"+page), false},
+		"two HTML parts":                            {raw(asText+"\r\n"+plain, asPage+"\r\n"+page, asPage+"\r\n"+page), false},
+		"two texts":                                 {raw(asText+"\r\n"+plain, asText+"\r\n"+plain), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := Draft{ReplyTo: "18f3", People: []Person{{Address: "maya@supplier.example"}}, Below: mayas,
@@ -206,4 +232,20 @@ func TestShows(t *testing.T) {
 		})
 	}
 	assert.True(t, Draft{Below: mayas}.Shows(gmail.Added{Text: "\u200b"}), "nothing that shows")
+}
+
+// What Google's own draft of a reply to a formatted email was, read on a real
+// account on 2027-01-01, its addresses changed. The email came with a title, a
+// style sheet and a comment for Outlook, which Google left out of its quote.
+func TestShowsGooglesOwnDraft(t *testing.T) {
+	raw, err := os.ReadFile("testdata/reply.eml")
+	require.NoError(t, err)
+	d := Draft{ReplyTo: "18f3", People: []Person{{Address: "maya@supplier.example"}},
+		Below: "Hi,\n\nHere is the test quote: see the plan (https://example.com/plan).\n\nItem Price\nDesk 10\n\nThanks,\nFoundry test",
+		Email: Email{To: []string{"maya@supplier.example"}, Subject: "Re: Renewal", Body: "Draft reply, first line.\n\nSecond paragraph."}}
+	added, err := d.Google().Added(raw, own)
+	require.NoError(t, err)
+	assert.True(t, d.Shows(added), "%q", added.Text)
+	d.Below = strings.Replace(d.Below, "Desk 10", "Desk", 1)
+	assert.False(t, d.Shows(added), "a word the card doesn't show")
 }

@@ -46,7 +46,8 @@ func TestASendsCalls(t *testing.T) {
 	assert.Contains(t, added.Text, "Does Friday work?", "Google quotes the message under a reply")
 	require.NotNil(t, added.Quote)
 	assert.Equal(t, "grace@example.com", added.Quote.From)
-	assert.True(t, gmail.SameText("Does Friday work?\n\nGrace", added.Quote.Text))
+	assert.Empty(t, added.Quote.Text, "its draft is HTML alone")
+	assert.True(t, gmail.SameText("Does Friday work?\n\nGrace", added.Quote.Formatted))
 
 	require.NoError(t, d.Exists(ctx, id))
 	sent, asked, err := d.Send(ctx, id, nil)

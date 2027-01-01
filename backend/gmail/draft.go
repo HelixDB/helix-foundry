@@ -101,7 +101,8 @@ func (d *Drafts) Create(ctx context.Context, e Email, answer *Answer) (string, *
 	return made.ID, nil, nil
 }
 
-// Raw is the draft id whole, as the MIME message that would go.
+// Raw is the draft id whole, as the MIME message Gmail holds: a reply's, as it
+// was made, is HTML alone, whose plain text Gmail writes as it sends it.
 func (d *Drafts) Raw(ctx context.Context, id string) ([]byte, error) {
 	var got wireDraft
 	if err := d.get(ctx, id, formatRaw, &got); err != nil {
