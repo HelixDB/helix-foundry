@@ -117,6 +117,8 @@ func TestValidateRoles(t *testing.T) {
 		"an automation run's lease": {func(c *Config) {
 			c.Foundry.Automations.Enabled, c.Foundry.Automations.Lease = true, MinAutomationLease-time.Second
 		}, Roles{AutomationWorker: true}, "lease at least 4m0s"},
+		"how long an automation waits for a sync": {func(c *Config) { c.Foundry.Automations.Enabled, c.Foundry.Sync.Timeout = true, 0 },
+			Roles{AutomationWorker: true}, "foundry.sync timeout"},
 		"the heal worker's every": {func(c *Config) { c.Foundry.Heal.Enabled, c.Foundry.Heal.Every = true, 0 }, Roles{HealWorker: true}, "foundry.heal"},
 		"review advice's cards a call": {func(c *Config) { c.Foundry.Reviews.Advise.CardsPerCall = 11 }, Roles{GraphWorker: true},
 			"cards_per_call must be 1 to 10"},

@@ -172,6 +172,14 @@ func TestSampleCSV(t *testing.T) {
 		whole := sample(t, []byte("id,name\n1,a\n2,bb"), "x.csv", false, DefaultSampleLimits)
 		require.Len(t, whole.Rows, 2)
 	})
+	t.Run("cut inside a TSV's quoted value", func(t *testing.T) {
+		text := "id\tbody\tn\n" + lines(3, "%d\t\"Hi\nsecond %d\tcol\tx\ty\nbye\"\t5\n")
+		for end := strings.LastIndex(text, "Hi"); end < strings.LastIndex(text, "\""); end++ {
+			s := sample(t, []byte(text[:end]), "x.tsv", true, DefaultSampleLimits)
+			require.Equal(t, []Column{{Name: "id", Type: TypeInteger}, {Name: "body", Type: TypeString}, {Name: "n", Type: TypeInteger}}, s.Columns)
+			require.Len(t, s.Rows, 2)
+		}
+	})
 	t.Run("record cap", func(t *testing.T) {
 		lim := DefaultSampleLimits
 		lim.MaxRecords = 3
