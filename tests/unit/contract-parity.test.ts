@@ -25,6 +25,7 @@ const COPIED: ReadonlyArray<readonly [site: string, backend: string]> = [
     "contract/plan-work.json",
     "backend/workspace/access/testdata/plan-work.json",
   ],
+  ["contract/free-mail.json", "backend/data/enrichment/free_mail.json"],
   ...[
     "read_request.json",
     "read_result.json",

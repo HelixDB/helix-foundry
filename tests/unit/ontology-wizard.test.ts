@@ -988,8 +988,13 @@ describe("companyDomain", () => {
       "jo@eu.gmail.com",
       "jo@live.com.au",
       "jo@hotmail.co.jp",
+      "jo@bigpond.com",
+      // Mail relays, on hosts whose owners are companies all the same.
+      "jo@privaterelay.appleid.com",
+      "jo@Users.noreply.GitHub.com.",
     ])
       expect(companyDomain(email), email).toBe("");
+    expect(companyDomain("jo@github.com")).toBe("github.com");
   });
 
   it("names none for an address without a dotted domain", () => {

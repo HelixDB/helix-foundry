@@ -36,6 +36,9 @@
 # - contract/plan-work.json: the methods a workspace whose plan has ended is
 #   refused (backend/workspace/access's golden file), which the mock refuses
 #   too, from backend/;
+# - contract/free-mail.json: consumer mail providers and mail relays, whose
+#   addresses say nothing of a person's company
+#   (backend/data/enrichment/free_mail.json), from backend/;
 # - contract/wfe.swagger.json: the hosted Helix WFE's, trimmed by
 #   scripts/trim-wfe-contract.mjs to the Helix routes the hosted site calls
 #   besides (whoami, workspaces, members, projects, tenants, billing), from
@@ -53,6 +56,7 @@ done
 cp backend/workspace/audit/testdata/actions.json contract/audit-actions.json
 cp backend/workspace/access/testdata/role-uses.json contract/role-uses.json
 cp backend/workspace/access/testdata/plan-work.json contract/plan-work.json
+cp backend/data/enrichment/free_mail.json contract/free-mail.json
 if [ -n "${ONTOLOGY_REPO:-}" ]; then
   cp "$ONTOLOGY_REPO/crates/agent/tests/fixtures/subgraph_cases.json" backend/ontology/engine/testdata/subgraph_cases.json
   echo "backend/ontology/engine/testdata/subgraph_cases.json copied from $ONTOLOGY_REPO"

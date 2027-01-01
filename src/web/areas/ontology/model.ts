@@ -1,4 +1,5 @@
 import { parse } from "smol-toml";
+import freeMail from "../../../../contract/free-mail.json" with { type: "json" };
 import type {
   AgentBundleDefinition,
   AgentDraftItem,
@@ -3237,73 +3238,6 @@ export type WizardDraft = DraftChoices & {
   database: DatabasePick | null;
 };
 
-/**
- * Consumer mail providers, as the backend's enrichment gate lists them
- * (backend/data/enrichment/gate.go freeMailDomains): an address there says
- * nothing of its owner's company.
- */
-const FREE_MAIL = new Set([
-  "gmail.com",
-  "googlemail.com",
-  "ymail.com",
-  "rocketmail.com",
-  "icloud.com",
-  "me.com",
-  "mac.com",
-  "proton.me",
-  "protonmail.com",
-  "protonmail.ch",
-  "pm.me",
-  "web.de",
-  "mail.com",
-  "email.com",
-  "mail.ru",
-  "bk.ru",
-  "inbox.ru",
-  "list.ru",
-  "qq.com",
-  "163.com",
-  "126.com",
-  "sina.com",
-  "zoho.com",
-  "fastmail.com",
-  "hey.com",
-  "tutanota.com",
-  "tuta.io",
-  "comcast.net",
-  "verizon.net",
-  "att.net",
-  "sbcglobal.net",
-  "btinternet.com",
-  "orange.fr",
-  "free.fr",
-  "laposte.net",
-  "libero.it",
-  "seznam.cz",
-  "naver.com",
-  "daum.net",
-  "rediffmail.com",
-  "t-online.de",
-  "freenet.de",
-  "wp.pl",
-  "o2.pl",
-  "interia.pl",
-  "abv.bg",
-  "rambler.ru",
-]);
-// Providers under many country domains (yahoo.co.uk, gmx.de), by the
-// domain's first label (gate.go freeMailBrands).
-const FREE_MAIL_BRANDS = new Set([
-  "yahoo",
-  "hotmail",
-  "outlook",
-  "live",
-  "msn",
-  "aol",
-  "gmx",
-  "yandex",
-]);
-
 // Second-level labels a country code registers names under (co.uk, com.au,
 // ac.uk, co.jp, ne.jp): with one, the suffix is two labels. The site has no
 // public suffix list, so this stands in for the backend's.
@@ -3346,25 +3280,30 @@ export function registrableDomain(host: string): string {
 /**
  * The company domain an email address names, for the company step to start
  * from: its registrable domain (registrableDomain), or "" for a consumer
- * provider's (FREE_MAIL, or a FREE_MAIL_BRANDS first label, as gate.go's
- * FreeMail) or an address without a dotted domain (a local install's
- * owner@localhost).
+ * provider's or a mail relay's (contract/free-mail.json, as the backend's
+ * enrichment.FreeMail reads it) or an address without a dotted domain (a
+ * local install's owner@localhost).
  *
  * @example
  * companyDomain("grace@eu.Globex-Industries.com"); // "globex-industries.com"
  * companyDomain("jo@live.ucl.ac.uk"); // "ucl.ac.uk"
  * companyDomain("grace@gmail.com"); // ""
  * companyDomain("grace@mail.yahoo.co.uk"); // ""
+ * companyDomain("grace@users.noreply.github.com"); // ""
  * companyDomain("owner@localhost"); // ""
  */
 export function companyDomain(email: string): string {
-  const at = email.lastIndexOf("@"),
-    domain = at < 0 ? "" : registrableDomain(email.slice(at + 1));
-  return domain &&
-    !FREE_MAIL.has(domain) &&
-    !FREE_MAIL_BRANDS.has(domain.split(".")[0]!)
-    ? domain
-    : "";
+  const host = email
+      .slice(email.lastIndexOf("@") + 1)
+      .trim()
+      .toLowerCase()
+      .replace(/\.$/, ""),
+    domain = email.includes("@") ? registrableDomain(host) : "";
+  return freeMail.domains.includes(domain) ||
+    freeMail.domains.includes(host) ||
+    freeMail.brands.includes(domain.split(".")[0]!)
+    ? ""
+    : domain;
 }
 
 /** Where the company step's research stands: the domain asked for while it runs, or why it failed. */
