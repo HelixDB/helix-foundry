@@ -1029,26 +1029,39 @@ type amazonReport struct {
 	CreatedTime      time.Time `json:"createdTime"`
 }
 
+// amazonListMarketplaces is the most marketplaces getReports takes in a call;
+// createReport takes 25, more than any region has.
+const amazonListMarketplaces = 10
+
 // listReports lists the reports of type done since since, for the
-// marketplaces, newest first. Every page after the first sends its token
-// alone, as Amazon requires.
+// marketplaces, newest first, each once: a report of marketplaces two calls
+// name is in both answers. Every page after the first sends its token alone,
+// as Amazon requires.
 func (c *amazonClient) listReports(ctx context.Context, reportType string, marketplaces []string, since time.Time) ([]amazonReport, error) {
-	query := url.Values{"reportTypes": {reportType}, "processingStatuses": {"DONE"}, "pageSize": {"100"},
-		"createdSince": {amazonTime(since)}, "marketplaceIds": {strings.Join(marketplaces, ",")}}
 	var out []amazonReport
-	for {
-		var page struct {
-			Reports   []amazonReport `json:"reports"`
-			NextToken string         `json:"nextToken"`
+	seen := map[string]bool{}
+	for some := range slices.Chunk(marketplaces, amazonListMarketplaces) {
+		query := url.Values{"reportTypes": {reportType}, "processingStatuses": {"DONE"}, "pageSize": {"100"},
+			"createdSince": {amazonTime(since)}, "marketplaceIds": {strings.Join(some, ",")}}
+		for {
+			var page struct {
+				Reports   []amazonReport `json:"reports"`
+				NextToken string         `json:"nextToken"`
+			}
+			if err := c.call(ctx, "getReports", http.MethodGet, "/reports/2021-06-30/reports", query, nil, amazonReportRoles[reportType], &page); err != nil {
+				return nil, err
+			}
+			for _, report := range page.Reports {
+				if !seen[report.ReportID] {
+					seen[report.ReportID] = true
+					out = append(out, report)
+				}
+			}
+			if page.NextToken == "" {
+				break
+			}
+			query = url.Values{"nextToken": {page.NextToken}}
 		}
-		if err := c.call(ctx, "getReports", http.MethodGet, "/reports/2021-06-30/reports", query, nil, amazonReportRoles[reportType], &page); err != nil {
-			return nil, err
-		}
-		out = append(out, page.Reports...)
-		if page.NextToken == "" {
-			break
-		}
-		query = url.Values{"nextToken": {page.NextToken}}
 	}
 	slices.SortStableFunc(out, func(a, b amazonReport) int { return b.CreatedTime.Compare(a.CreatedTime) })
 	return out, nil

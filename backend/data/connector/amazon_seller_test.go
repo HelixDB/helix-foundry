@@ -114,7 +114,11 @@ type amazonFake struct {
 	// range, hours after UTC's midnight, not every day the range touches.
 	ledgerCloses bool
 
+	// sells are the region's other marketplaces the seller sells in.
+	sells []string
+
 	reports  map[string]*amazonFakeReport
+	listed   [][]string // the marketplaces of each getReports
 	queries  []string
 	calls    []string
 	accessed int
@@ -270,12 +274,16 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case op == "getMarketplaceParticipations":
-		f.json(w, http.StatusOK, map[string]any{"payload": []any{
+		markets := []any{
 			amazonFakeParticipation(amazonDE, "Amazon.de", "DE", "EUR", "www.amazon.de", true),
 			amazonFakeParticipation(amazonUK, "Amazon.co.uk", "GB", "GBP", "www.amazon.co.uk", true),
 			amazonFakeParticipation(amazonFR, "Amazon.fr", "FR", "EUR", "www.amazon.fr", false),
 			amazonFakeParticipation("ATVPDKIKX0DER", "Amazon.com", "US", "USD", "www.amazon.com", true),
-		}})
+		}
+		for _, id := range f.sells {
+			markets = append(markets, amazonFakeParticipation(id, "Amazon "+id, amazonMarketplaces[amazonEU][id], "EUR", "www.amazon."+id, true))
+		}
+		f.json(w, http.StatusOK, map[string]any{"payload": markets})
 	case op == "getReports":
 		f.listReports(w, r.URL.Query())
 	case op == "createReport":
@@ -423,6 +431,12 @@ func amazonFakeParticipation(id, name, country, currency, domain string, partici
 }
 
 func (f *amazonFake) listReports(w http.ResponseWriter, q url.Values) {
+	if ids := strings.Split(q.Get("marketplaceIds"), ","); len(ids) > 10 {
+		f.json(w, http.StatusBadRequest, amazonFakeError("InvalidInput", "marketplaceIds holds more than 10 items.", ""))
+		return
+	} else if q.Get("nextToken") == "" {
+		f.listed = append(f.listed, ids)
+	}
 	if q.Get("nextToken") == "" && q.Get("reportTypes") == amazonSettlements {
 		since, _ := time.Parse(time.RFC3339, q.Get("createdSince"))
 		f.settledSince = since
@@ -1186,6 +1200,27 @@ func TestAmazonSellerSync(t *testing.T) {
 		delete(f.txs[0], "transactionId")
 		if _, err := amazonSync(t, f, "", "transactions"); err == nil || !strings.Contains(err.Error(), "without a transactionId") {
 			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("settlements of more marketplaces than one call takes, each once", func(t *testing.T) {
+		f := newAmazonFake(t)
+		for id := range amazonMarketplaces[amazonEU] {
+			if id != amazonDE && id != amazonUK && id != amazonFR && len(f.sells) < 9 {
+				f.sells = append(f.sells, id)
+			}
+		}
+		rows, err := amazonSync(t, f, "", "settlement_lines")
+		if err != nil || len(f.listed) != 2 || len(f.listed[0]) != 10 || len(f.listed[1]) != 1 {
+			t.Fatalf("listed %v, %v", f.listed, err)
+		}
+		// Both calls give every report: none is read twice.
+		if got := slices.DeleteFunc(f.took(), func(op string) bool { return op != "getReportDocument" }); len(got) != len(f.settled) {
+			t.Fatalf("read %d documents of %d reports", len(got), len(f.settled))
+		}
+		one := newAmazonFake(t)
+		want, err := amazonSync(t, one, "", "settlement_lines")
+		if err != nil || len(rows) != len(want) || !slices.Equal(amazonColumnOf(rows, "report_id"), amazonColumnOf(want, "report_id")) {
+			t.Fatalf("read %v, want %v, %v", amazonColumnOf(rows, "report_id"), amazonColumnOf(want, "report_id"), err)
 		}
 	})
 	t.Run("payouts, inventory and catalog items", func(t *testing.T) {
