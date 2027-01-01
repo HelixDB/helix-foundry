@@ -7354,7 +7354,9 @@ function prepareS3(
   ];
   if (!raw.role === !raw.keys)
     return invalid("choose IAM role or access key access");
-  const base = { bucket, prefix, region, tables };
+  // Unset is a new connection's: an update's keeps the stored choice first.
+  const wholeRecords = raw.wholeRecords !== false,
+    base = { bucket, prefix, region, tables, wholeRecords };
   if (raw.role) {
     if (!s3Setup(workspaceId))
       return invalid(
