@@ -103,6 +103,9 @@ type amazonClient struct {
 	chosen   []string
 	region   amazonRegion
 	acct     *amazonAccount
+	// restricted, when set, is the Restricted Data Token its calls carry in
+	// place of the account's access token (reportDocument).
+	restricted string
 }
 
 func (k *amazonSellerKind) client(s AmazonSellerSettings, secret amazonSellerSecret) *amazonClient {
@@ -138,6 +141,9 @@ func (c *amazonClient) limiter(op string) *rate.Limiter {
 // accessToken is the account's access token, exchanged for the refresh
 // token when the last one is within five minutes of expiring.
 func (c *amazonClient) accessToken(ctx context.Context) (string, error) {
+	if c.restricted != "" {
+		return c.restricted, nil
+	}
 	current := func() string {
 		c.acct.mu.Lock()
 		defer c.acct.mu.Unlock()
@@ -230,10 +236,6 @@ func amazonMessage(body []byte) string {
 // it calls expired is refused as a rejected credential. Every other answer
 // comes back as it is.
 func (c *amazonClient) do(ctx context.Context, op, method, path string, query url.Values, body any) (int, []byte, error) {
-	return c.doWithToken(ctx, op, method, path, query, body, "")
-}
-
-func (c *amazonClient) doWithToken(ctx context.Context, op, method, path string, query url.Values, body any, fixedToken string) (int, []byte, error) {
 	target := c.base + path
 	if len(query) > 0 {
 		target += "?" + query.Encode()
@@ -250,13 +252,9 @@ func (c *amazonClient) doWithToken(ctx context.Context, op, method, path string,
 		if err := limiter.Wait(ctx); err != nil {
 			return 0, nil, err
 		}
-		token := fixedToken
-		if token == "" {
-			var err error
-			token, err = c.accessToken(ctx)
-			if err != nil {
-				return 0, nil, err
-			}
+		token, err := c.accessToken(ctx)
+		if err != nil {
+			return 0, nil, err
 		}
 		req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(payload))
 		if err != nil {
@@ -289,13 +287,13 @@ func (c *amazonClient) doWithToken(ctx context.Context, op, method, path string,
 		switch {
 		case res.StatusCode == http.StatusForbidden && strings.Contains(message, "secret token you provided has expired"):
 			return 0, nil, amazonRejectedSecret()
-		case res.StatusCode == http.StatusForbidden && strings.Contains(message, "access token") && strings.Contains(message, "expired") && fixedToken == "" && !renewed:
+		case res.StatusCode == http.StatusForbidden && strings.Contains(message, "access token") && strings.Contains(message, "expired") && !renewed:
 			c.acct.mu.Lock()
 			c.acct.token = ""
 			c.acct.mu.Unlock()
 			renewed = true
 			continue
-		case res.StatusCode == http.StatusUnauthorized:
+		case res.StatusCode == http.StatusUnauthorized && c.restricted == "":
 			return 0, nil, amazonRejectedToken()
 		case res.StatusCode == http.StatusTooManyRequests:
 			wait := max(time.Duration(float64(time.Second)/float64(max(limiter.Limit(), 1e-6))), retryBackoff(attempt, ""))
@@ -791,7 +789,9 @@ func (c *amazonClient) awaitReport(ctx context.Context, spec amazonReportSpec, i
 		case "FATAL":
 			why := ""
 			if r.ReportDocumentID != "" {
-				why = c.errorDocument(ctx, "getReportDocument", "/reports/2021-06-30/documents/"+url.PathEscape(r.ReportDocumentID))
+				if reader, path, err := c.reportDocument(ctx, spec.Type, r.ReportDocumentID); err == nil {
+					why = reader.errorDocument(ctx, "getReportDocument", path)
+				}
 			}
 			return "", r.ProcessingStatus, refused(nil, "Amazon could not build the report %s%s; Helix will retry", spec, amazonBecause(why))
 		case "IN_QUEUE", "IN_PROGRESS":
@@ -854,25 +854,27 @@ func (c *amazonClient) documentURL(u *url.URL) bool {
 	return err == nil && u.Scheme == base.Scheme && u.Host == base.Host
 }
 
-// restrictedDataToken exchanges the app's access token for a Restricted Data
-// Token scoped to GET path (needed by restricted report documents such as
-// GET_VAT_TRANSACTION_DATA).
-func (c *amazonClient) restrictedDataToken(ctx context.Context, path string, roles []string) (string, error) {
-	body := map[string]any{
-		"restrictedResources": []map[string]any{
-			{"method": http.MethodGet, "path": path},
-		},
+// reportDocument is where a report's document, or its error document, is,
+// and the client that may read it: a VAT report's takes a Restricted Data
+// Token for that one document, as the report names buyers.
+func (c *amazonClient) reportDocument(ctx context.Context, reportType, doc string) (*amazonClient, string, error) {
+	path := "/reports/2021-06-30/documents/" + url.PathEscape(doc)
+	if reportType != amazonVATTransactions {
+		return c, path, nil
 	}
+	body := map[string]any{"restrictedResources": []any{map[string]any{"method": http.MethodGet, "path": path}}}
 	var answer struct {
-		RestrictedDataToken string `json:"restrictedDataToken"`
+		Token string `json:"restrictedDataToken"`
 	}
-	if err := c.call(ctx, "createRestrictedDataToken", http.MethodPost, "/tokens/2021-03-01/restrictedDataToken", nil, body, roles, &answer); err != nil {
-		return "", err
+	if err := c.call(ctx, "createRestrictedDataToken", http.MethodPost, "/tokens/2021-03-01/restrictedDataToken", nil, body, amazonReportRoles[reportType], &answer); err != nil {
+		return nil, "", err
 	}
-	if answer.RestrictedDataToken == "" {
-		return "", fmt.Errorf("amazon createRestrictedDataToken: the answer has no token")
+	if answer.Token == "" {
+		return nil, "", fmt.Errorf("amazon createRestrictedDataToken: the answer has no token")
 	}
-	return answer.RestrictedDataToken, nil
+	reader := *c
+	reader.restricted = answer.Token
+	return &reader, path, nil
 }
 
 // document fetches a report's or query's document (op at path gives its
@@ -880,30 +882,13 @@ func (c *amazonClient) restrictedDataToken(ctx context.Context, path string, rol
 // connection dropped before the answer is asked again (resend); one dropped
 // later isn't, as read has taken rows by then.
 func (c *amazonClient) document(ctx context.Context, op, path string, read func(io.Reader) error) error {
-	return c.documentWithToken(ctx, op, path, "", nil, read)
-}
-
-func (c *amazonClient) documentWithToken(ctx context.Context, op, path, token string, roles []string, read func(io.Reader) error) error {
 	var d struct {
 		URL                  string `json:"url"`
 		DocumentURL          string `json:"documentUrl"`
 		CompressionAlgorithm string `json:"compressionAlgorithm"`
 	}
-	if token == "" {
-		if err := c.call(ctx, op, http.MethodGet, path, nil, nil, roles, &d); err != nil {
-			return err
-		}
-	} else {
-		status, raw, err := c.doWithToken(ctx, op, http.MethodGet, path, nil, nil, token)
-		if err != nil {
-			return err
-		}
-		if err := amazonRefusal(op, status, raw, roles); err != nil {
-			return err
-		}
-		if err := json.Unmarshal(raw, &d); err != nil {
-			return fmt.Errorf("decode amazon %s: %w", op, err)
-		}
+	if err := c.call(ctx, op, http.MethodGet, path, nil, nil, nil, &d); err != nil {
+		return err
 	}
 	u, err := url.Parse(cmp.Or(d.URL, d.DocumentURL))
 	if err != nil || !c.documentURL(u) {
@@ -961,30 +946,24 @@ var errAmazonSkip = errors.New("amazon: skip the rest of the document")
 
 // reportRows writes every row of a report's document.
 func (c *amazonClient) reportRows(ctx context.Context, reportType, doc string, each func(map[string]any) error) error {
-	docPath := "/reports/2021-06-30/documents/" + url.PathEscape(doc)
-	parse := func(r io.Reader) error {
+	c, path, err := c.reportDocument(ctx, reportType, doc)
+	if err != nil {
+		return err
+	}
+	return c.document(ctx, "getReportDocument", path, func(r io.Reader) error {
 		switch reportType {
 		case amazonSellerPerformance:
 			return amazonPerformanceRows(r, each) // the one JSON report
 		case amazonVATTransactions:
 			return amazonVATRows(r, each)
-		default:
-			return amazonTSV(r, reportType, each)
 		}
-	}
-	if reportType == amazonVATTransactions {
-		roles := amazonReportRoles[reportType]
-		rdt, err := c.restrictedDataToken(ctx, docPath, roles)
-		if err != nil {
-			return err
-		}
-		return c.documentWithToken(ctx, "getReportDocument", docPath, rdt, roles, parse)
-	}
-	return c.document(ctx, "getReportDocument", docPath, parse)
+		return amazonTSV(r, reportType, each)
+	})
 }
 
-// amazonAmount is a settlement report's amount as a number: Amazon writes
-// some currencies with a decimal comma. Text it can't read stays as it is.
+// amazonAmount is a settlement or VAT report's amount as a number: Amazon
+// writes some currencies with a decimal comma. Text it can't read stays as
+// it is.
 func amazonAmount(v any) any {
 	s, ok := v.(string)
 	if !ok {

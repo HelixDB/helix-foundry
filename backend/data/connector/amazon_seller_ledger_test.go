@@ -41,7 +41,7 @@ func TestAmazonSellerLedger(t *testing.T) {
 			t.Fatal(err)
 		}
 		var rows []string
-		err = r.stream(context.Background(), table, r.streamFloor(now), now, func(row map[string]any) error {
+		err = r.stream(context.Background(), table, r.streamFloor(table, now), now, func(row map[string]any) error {
 			rows = append(rows, fmt.Sprint(row["month"], " ", row["date"], " ", row["location"], " ", row["msku"], " ", row["ending_warehouse_balance"]))
 			return nil
 		})
@@ -88,7 +88,7 @@ func TestAmazonSellerLedger(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if specs := r.streamSpecs(table, r.streamFloor(now), now); len(specs) != 0 {
+		if specs := r.streamSpecs(table, r.streamFloor(table, now), now); len(specs) != 0 {
 			t.Fatalf("reports = %v", specs)
 		}
 	})

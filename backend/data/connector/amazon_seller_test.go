@@ -115,7 +115,8 @@ type amazonFake struct {
 	ledgerCloses bool
 
 	reports  map[string]*amazonFakeReport
-	rdts     map[string]string
+	rdts     map[string]string // each Restricted Data Token's document
+	lapsed   bool              // a Restricted Data Token answers 401
 	queries  []string
 	calls    []string
 	accessed int
@@ -239,6 +240,9 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case f.lapsed && f.rdts[r.Header.Get("X-Amz-Access-Token")] != "":
+		f.json(w, http.StatusUnauthorized, amazonFakeError("Unauthorized", "The access token you provided has expired.", ""))
+		return
 	case !tokenOK || !strings.Contains(r.Header.Get("User-Agent"), "Language=Go"):
 		f.json(w, http.StatusForbidden, amazonFakeError("Unauthorized", "Access to requested resource is denied.", ""))
 		return
