@@ -64,14 +64,18 @@ var mollieTables = []mollieTable{
 var mollieProfiles = mollieTable{name: "profiles", path: "/profiles", embedded: "profiles", query: "limit=100"}
 
 const molliePaymentColumns = "mode status description method profile_id customer_id settlement_id subscription_id mandate_id payment_link_id created_at paid_at canceled_at " +
-	"amount settlement_amount amount_refunded amount_remaining amount_captured amount_charged_back"
+	"amount amount_refunded amount_remaining amount_captured amount_charged_back"
 const molliePaymentExtras = "authorized_at capture_before expired_at expires_at failed_at country_code due_date locale order_id " +
 	"status_reason_code details_due_date details_failure_reason details_transfer_reference"
 const mollieCaptureExtras = "shipment_id"
 const mollieRefundExtras = "external_reference_id external_reference_type"
 const mollieSettlementColumns = "status reference balance_id invoice_id created_at settled_at amount periods"
-const mollieMoveColumns = "mode status description payment_id settlement_id created_at amount settlement_amount"
-const mollieChargebackColumns = "payment_id settlement_id created_at reversed_at reason_code reason_description amount settlement_amount"
+const mollieMoveColumns = "mode status description payment_id settlement_id created_at amount"
+const mollieChargebackColumns = "payment_id settlement_id created_at reversed_at reason_code reason_description amount"
+
+// What reached the account, in its currency. Only a settlement's own lists say
+// so: Mollie takes the field off the others on 1 February 2027.
+const mollieSettledColumns = " settlement_amount"
 
 // Columns read from a nested path. Every row is offered all of them; the
 // table's column list decides which it keeps.
@@ -99,13 +103,13 @@ var mollieColumnNames = map[string]string{
 	"settlements":            mollieSettlementColumns,
 	"current_settlements":    mollieSettlementColumns + " observation",
 	"payments":               molliePaymentColumns + " " + molliePaymentExtras,
-	"settlement_payments":    molliePaymentColumns + " " + molliePaymentExtras + " payment_id",
+	"settlement_payments":    molliePaymentColumns + " " + molliePaymentExtras + mollieSettledColumns + " payment_id",
 	"captures":               mollieMoveColumns + " " + mollieCaptureExtras,
-	"settlement_captures":    mollieMoveColumns + " " + mollieCaptureExtras + " method",
+	"settlement_captures":    mollieMoveColumns + " " + mollieCaptureExtras + mollieSettledColumns + " method",
 	"refunds":                mollieMoveColumns + " " + mollieRefundExtras + " profile_id",
-	"settlement_refunds":     mollieMoveColumns + " " + mollieRefundExtras,
+	"settlement_refunds":     mollieMoveColumns + " " + mollieRefundExtras + mollieSettledColumns,
 	"chargebacks":            mollieChargebackColumns + " profile_id",
-	"settlement_chargebacks": mollieChargebackColumns,
+	"settlement_chargebacks": mollieChargebackColumns + mollieSettledColumns,
 	"balances":               "mode status description currency created_at available_amount pending_amount transfer_destination_type transfer_frequency transfer_reference transfer_threshold_value transfer_threshold_currency",
 	"balance_transactions":   "type created_at balance_id payment_id capture_id refund_id chargeback_id settlement_id invoice_id transfer_id initial_amount result_amount deductions_amount deduction_details context_fee_type",
 	"invoices":               "reference status issued_at due_at paid_at net_amount vat_amount gross_amount",

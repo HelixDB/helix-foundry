@@ -732,6 +732,8 @@ test("refreshes an expired session once for parallel calls", async ({
   await expect(
     page.getByRole("heading", { level: 1, name: HELLO }),
   ).toBeVisible();
+  // The app's own polls would refresh a one-second token again.
+  await page.route(/\/papi\/(?!v1\/whoami)/, (route) => route.abort());
   // Let the access token expire, then call the BFF six times at once.
   await page.waitForTimeout(2500);
   const before = (await mock.stats()).refreshes;
