@@ -3008,9 +3008,9 @@ test("connects an Amazon seller with a private app's credentials, keeping the pa
     SYNCED,
   );
   // Amazon cancelled a report: the sync succeeds and says for which days.
-  await page.getByText("Some periods not read").click();
+  await page.getByText("Some data not read").click();
   const details = page.getByRole("dialog", { name: "Sync details" });
-  await expect(details).toContainText("Periods not read");
+  await expect(details).toContainText("Not read");
   await expect(details).toContainText(
     "fba_returns: Amazon cancelled the report, as it does when it has no data (2026-11-02 to 2026-12-01)",
   );

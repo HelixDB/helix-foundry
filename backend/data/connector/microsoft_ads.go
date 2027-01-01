@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,8 @@ const (
 	microsoftAdsMinInterval = 24 * time.Hour
 	// microsoftAdsTestTime bounds a test, inside the 60s the site waits for one.
 	microsoftAdsTestTime = 40 * time.Second
+	// microsoftAdsSubmits are the times a sync asks for one report.
+	microsoftAdsSubmits = 3
 )
 
 // Microsoft Ads reads one account in monthly chunks without report segments.
@@ -296,6 +299,59 @@ func microsoftAdsLimited(header http.Header) error {
 	return refused(limit, "Microsoft Ads is limiting this user's calls; Helix will retry once it lifts")
 }
 
+// microsoftAdsError is an error of a fault Microsoft Advertising answers
+// with: Code is its number, ErrorCode its name, and Details (Detail in some
+// faults) what Message leaves out.
+type microsoftAdsError struct {
+	Code                                int
+	ErrorCode, Message, Details, Detail string
+}
+
+// microsoftAdsErrors are the errors of a fault's body, those of the request,
+// of what it names, and of sign-in; none of a body that is no fault.
+func microsoftAdsErrors(body []byte) []microsoftAdsError {
+	var fault struct{ OperationErrors, BatchErrors, Errors []microsoftAdsError }
+	_ = json.Unmarshal(body, &fault) // a body that is no fault is judged by its status
+	return slices.Concat(fault.OperationErrors, fault.BatchErrors, fault.Errors)
+}
+
+// refusal words an answer to action that isn't a report's, by the errors in
+// its body, else by its status. Only a refusal of the sign-in or the
+// developer token is the credential's, which pauses the connector.
+func (c *microsoftAdsClient) refusal(action string, status int, header http.Header, errs []microsoftAdsError) error {
+	has := func(codes ...int) bool {
+		return slices.ContainsFunc(errs, func(e microsoftAdsError) bool { return slices.Contains(codes, e.Code) })
+	}
+	switch {
+	case status == http.StatusTooManyRequests, has(117, 207): // calls a minute, reports at once
+		return microsoftAdsLimited(header)
+	case has(105):
+		return rejectedCredential(c.kind.DisplayName(), nil, "Microsoft Ads doesn't accept this sign-in or developer token (error 105); "+
+			"check that the developer token is approved for production and that the user is still active in Microsoft Advertising, then enter all three secrets again")
+	case has(109, 120, 122, 123, 124): // a token it says expired though just issued, and sign-ins of a kind it doesn't take
+		return rejectedCredential(c.kind.DisplayName(), nil, "Microsoft Ads doesn't accept this user's sign-in: %s", errs[0].words())
+	case has(106):
+		return refused(nil, "the user who signed in can't read Microsoft Ads account %s of customer %s (error 106); check that the two IDs "+
+			"aren't swapped, and give the user access to the account in Microsoft Advertising", c.settings.AccountID, c.settings.CustomerID)
+	case has(2004):
+		return refused(nil, "Microsoft Ads hasn't finished counting the days asked for yet (error 2004); Helix will retry")
+	case len(errs) > 0:
+		return refused(nil, "Microsoft Ads refused report %s: %s", action, errs[0].words())
+	case status == http.StatusUnauthorized, status == http.StatusForbidden:
+		return rejectedCredential(c.kind.DisplayName(), nil, "Microsoft Ads refused report %s (HTTP %d); check account access and developer token", action, status)
+	}
+	return refused(nil, "Microsoft Ads report %s failed (HTTP %d)", action, status)
+}
+
+// words are what Microsoft says of e, cut to a line, with its code.
+func (e microsoftAdsError) words() string {
+	said := []rune(strings.Join(strings.Fields(e.Message+" "+cmp.Or(e.Details, e.Detail)), " "))
+	if len(said) > 300 {
+		said = append(said[:300], '…')
+	}
+	return fmt.Sprintf("%s (error %s)", string(said), strings.TrimSpace(fmt.Sprint(e.Code, " ", e.ErrorCode)))
+}
+
 func (c *microsoftAdsClient) call(ctx context.Context, action string, payload, out any) error {
 	poll := action == "Poll"
 	body, err := json.Marshal(payload)
@@ -329,23 +385,21 @@ func (c *microsoftAdsClient) call(ctx context.Context, action string, payload, o
 			}
 			return refused(nil, "Microsoft Ads report %s could not be reached", action)
 		}
-		if poll && status == http.StatusUnauthorized && attempt == 0 {
-			c.token = ""
-			continue
-		}
-		switch status {
-		case http.StatusUnauthorized, http.StatusForbidden:
-			return rejectedCredential(c.kind.DisplayName(), nil, "Microsoft Ads refused report %s (HTTP %d); check account access and developer token", action, status)
-		case http.StatusTooManyRequests:
-			return microsoftAdsLimited(header)
-		case http.StatusOK:
+		if status == http.StatusOK {
 			if json.Unmarshal(data, out) != nil {
 				return refused(nil, "Microsoft Ads returned invalid report %s JSON", action)
 			}
 			return nil
-		default:
-			return refused(nil, "Microsoft Ads report %s failed (HTTP %d)", action, status)
 		}
+		errs := microsoftAdsErrors(data)
+		// A refused call started nothing, so one refused for a token Microsoft
+		// says ran out is sent again, once, whatever it asked for.
+		expired := slices.ContainsFunc(errs, func(e microsoftAdsError) bool { return e.Code == 109 })
+		if attempt == 0 && (expired || poll && status == http.StatusUnauthorized) {
+			c.token = ""
+			continue
+		}
+		return c.refusal(action, status, header, errs)
 	}
 }
 
@@ -380,6 +434,9 @@ func (c *microsoftAdsClient) submit(ctx context.Context, start, end time.Time) (
 	return job.ReportRequestId, nil
 }
 
+// read gives write each row of the report of start to end. One Microsoft
+// fails to build is asked for again, microsoftAdsSubmits times in all, as it
+// says to: its rows are written only once a report succeeds.
 func (c *microsoftAdsClient) read(ctx context.Context, start, end time.Time, write func(map[string]any) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -389,7 +446,7 @@ func (c *microsoftAdsClient) read(ctx context.Context, start, end time.Time, wri
 	}
 	waited := reportWait(ctx)
 	defer waited()
-	for {
+	for submits := 1; ; {
 		var out struct {
 			ReportRequestStatus struct {
 				Status            string
@@ -413,8 +470,17 @@ func (c *microsoftAdsClient) read(ctx context.Context, start, end time.Time, wri
 				return ctx.Err()
 			case <-time.After(c.kind.pollEvery):
 			}
+		case "Error":
+			if submits == microsoftAdsSubmits {
+				return refused(nil, "Microsoft Ads could not build the campaign report of %s to %s, asked for %d times; Helix will retry",
+					start.Format(time.DateOnly), end.Format(time.DateOnly), submits)
+			}
+			submits++
+			if id, err = c.submit(ctx, start, end); err != nil {
+				return err
+			}
 		default:
-			return refused(nil, "Microsoft Ads could not generate the campaign report")
+			return refused(nil, "Microsoft Ads answered a report status Helix doesn't know (%q)", status.Status)
 		}
 	}
 }

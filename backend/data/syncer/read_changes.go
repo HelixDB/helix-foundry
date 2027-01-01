@@ -149,6 +149,7 @@ func (r *run) readWindow(ctx context.Context, tables []connector.Table, plan *fo
 		} else if err := r.mergeTable(ctx, table, set, w.columns[table.Name], w.coverage(r, table.Name)); err != nil {
 			return r.result(res), err
 		}
+		r.setGaps(table.Name, w.gaps[table.Name])
 	}
 	res = r.result(res)
 	res.Mode = model.ConnectorSyncChanges
@@ -183,6 +184,13 @@ type changeSets struct {
 }
 
 var _ connector.FullReadTeller = (*changeSets)(nil)
+
+// A change read of Google Ads goes on without an account it may not read
+// only with a writer that is both, by type assertions.
+var (
+	_ connector.SparingWriter   = (*changeSets)(nil)
+	_ connector.ChangeGapWriter = (*changeSets)(nil)
+)
 
 // The events kind declares its columns through it, by a type assertion: a
 // change read of an event source refuses a writer that is not one.
@@ -226,6 +234,10 @@ func (c *changeSets) DeleteVersion(table string, key map[string]any, version any
 
 func (c *changeSets) DeleteWhere(table, column string, value any) error {
 	return c.record(table, func(s *snapshot.ChangeSet) error { return s.DeleteWhere(column, value) })
+}
+
+func (c *changeSets) Spare(table, column string, value any) error {
+	return c.record(table, func(s *snapshot.ChangeSet) error { return s.Spare(column, value) })
 }
 
 func (c *changeSets) Reset(table, _ string) { c.resets[table] = true }

@@ -356,15 +356,6 @@ func (s *Syncer) Run(ctx context.Context, sync *model.ConnectorSync) (res Result
 func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.Connector, kind connector.Kind,
 	plan *foundryplan.Plan, src *connector.Source, res Result, again bool) (Result, error) {
 	src.Limits = connector.Limits{MaxRows: s.MaxRows, MaxBytes: s.MaxBytes, TempDir: s.TempDir}
-	discovery, err := kind.Discover(ctx, *src)
-	if err != nil {
-		return res, classify(err)
-	}
-	// Discovery may correct a setting, such as a bucket's region, for this
-	// sync only: the next test or edit stores it.
-	if discovery.Settings != nil {
-		src.Settings = discovery.Settings
-	}
 	stored, err := s.DB.ListConnectorTables(ctx, c.WorkspaceID, c.ID)
 	if err != nil {
 		return res, retryable(fmt.Errorf("list connector tables: %w", err))
@@ -373,6 +364,16 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	for _, t := range stored {
 		previous[t.TableName] = t
 		res.StoredRows += t.RowCount
+	}
+	src.Stored = slices.Sorted(maps.Keys(previous))
+	discovery, err := kind.Discover(ctx, *src)
+	if err != nil {
+		return res, classify(err)
+	}
+	// Discovery may correct a setting, such as a bucket's region, for this
+	// sync only: the next test or edit stores it.
+	if discovery.Settings != nil {
+		src.Settings = discovery.Settings
 	}
 	choice := tableChoice(c.Config)
 	tables := slices.DeleteFunc(slices.Clone(selected(discovery, choice)), func(t connector.Table) bool { return slices.Contains(c.ExcludedTables, t.Name) })

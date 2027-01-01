@@ -30,6 +30,11 @@ type Source struct {
 	// ForSync is set by the syncer only: Discover lists what a sync reads and
 	// skips the previews a test shows.
 	ForSync bool
+	// Stored are the tables the connector's syncs hold, set by the syncer
+	// only. A database whose catalog hides a table the user may no longer
+	// read is asked about each one it doesn't list, so that a lost grant is
+	// told from a dropped table, whose rows go.
+	Stored []string
 	// ConnectorID is the stored connector's id; empty for a test of new settings.
 	ConnectorID string
 	// Captures are the capture methods the workspace's plan allows. A kind
@@ -66,6 +71,9 @@ type Source struct {
 	// convex is the read a Convex Start made, which the full read after it
 	// writes (convexKind.Sync); nil for every other source.
 	convex *convexRead
+	// github is the repositories a GitHub Start resolved, which every table
+	// of the full read after it reads; nil for every other source.
+	github []githubRepo
 }
 
 // Limits are what a sync stores of one table (MaxRows rows, MaxBytes bytes

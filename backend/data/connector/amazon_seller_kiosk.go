@@ -11,7 +11,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 )
 
 // amazonKioskDataset is the Data Kiosk dataset sales and traffic come from.
@@ -57,14 +60,23 @@ func maxTime(a, b time.Time) time.Time {
 	return b
 }
 
+// errAmazonQuery is a Data Kiosk query Amazon took but never answered, as
+// errAmazonInvalid is one it didn't take: its marketplace's alone, such as a store the dataset doesn't
+// serve.
+var errAmazonQuery = errors.New("amazon: a data kiosk query without an answer")
+
 // kiosk writes table t's daily sales and traffic from from to now, a query
-// a marketplace, in that marketplace's currency.
+// a marketplace, in that marketplace's currency. A marketplace whose query
+// Amazon doesn't answer joins unread and the others are read on, as reports
+// does with a report; when it answers none, the table fails alone.
 func (r *amazonRead) kiosk(ctx context.Context, t amazonTable, from, now time.Time, write func(map[string]any) error) error {
 	first, last, ok := amazonKioskRange(from, now)
 	if !ok {
 		return nil
 	}
 	byASIN := t.name == "sales_traffic_asin_daily"
+	var failure error
+	read := false
 	for _, m := range r.marketplaces {
 		query := amazonKioskQuery(m.ID, cmp.Or(m.Currency, "USD"), first, last, byASIN)
 		err := r.client.kioskLines(ctx, query, func(line map[string]any) error {
@@ -79,9 +91,24 @@ func (r *amazonRead) kiosk(ctx context.Context, t amazonTable, from, now time.Ti
 			}
 			return nil
 		})
-		if err != nil {
+		if err == nil {
+			read = true
+			continue
+		}
+		var refusal *RefusedError
+		if !errors.Is(err, errAmazonQuery) && !errors.Is(err, errAmazonInvalid) || !errors.As(err, &refusal) {
 			return err
 		}
+		log.From(ctx).Warn("amazon: no sales and traffic of a marketplace, so its period stays unread", "table", t.name, "marketplace", m.ID, "err", err)
+		failure = err
+		spec := amazonReportSpec{Type: amazonKioskDataset, Marketplaces: []string{m.ID}, Start: first, End: last.AddDate(0, 0, 1)}
+		r.unread = append(r.unread, spec)
+		if r.gap != nil {
+			r.gap(ReadGap{Reason: cmp.Or(m.Name, m.ID) + ": " + strings.TrimSuffix(refusal.Message, "; Helix will retry"), Start: spec.Start, End: spec.End})
+		}
+	}
+	if !read {
+		return tableAlone(ctx, t.name, failure)
 	}
 	return nil
 }
@@ -126,7 +153,7 @@ func (c *amazonClient) kioskLines(ctx context.Context, query string, each func(m
 				break
 			}
 			if time.Now().After(deadline) {
-				return refused(nil, "Amazon took over %s to answer a sales and traffic query; Helix will retry", amazonReportWait)
+				return refused(errAmazonQuery, "Amazon took over %s to answer a sales and traffic query; Helix will retry", amazonReportWait)
 			}
 			if err := amazonSleep(ctx, amazonPoll); err != nil {
 				return err
@@ -135,13 +162,13 @@ func (c *amazonClient) kioskLines(ctx context.Context, query string, each func(m
 		waited()
 		switch {
 		case q.ProcessingStatus == "CANCELLED":
-			return refused(nil, "Amazon cancelled a sales and traffic query; Helix will retry")
+			return refused(errAmazonQuery, "Amazon cancelled a sales and traffic query; Helix will retry")
 		case q.ErrorDocumentID != "" || q.ProcessingStatus == "FATAL":
 			why := ""
 			if q.ErrorDocumentID != "" {
 				why = c.errorDocument(ctx, "getDocument", "/dataKiosk/2023-11-15/documents/"+url.PathEscape(q.ErrorDocumentID))
 			}
-			return refused(nil, "Amazon could not answer a sales and traffic query%s; Helix will retry", amazonBecause(why))
+			return refused(errAmazonQuery, "Amazon could not answer a sales and traffic query%s; Helix will retry", amazonBecause(why))
 		case q.ProcessingStatus != "DONE":
 			return fmt.Errorf("amazon query %s has status %q", created.QueryID, q.ProcessingStatus)
 		case q.DataDocumentID != "":

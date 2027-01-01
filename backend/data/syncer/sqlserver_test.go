@@ -1,8 +1,12 @@
 package syncer
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"regexp"
@@ -96,5 +100,40 @@ UPDATE customers SET name = N'Ada L' WHERE id = 1`)
 	}
 	if rows := f.snapshotRows(t, "customers"); !slices.Contains(rows, `{"id":1,"name":"Ada L"}`) {
 		t.Fatalf("customers = %v", rows)
+	}
+}
+
+// TestSQLServerLostGrant runs syncs past a revoked grant, which hides the
+// table from the login's catalog views as a DROP does: the table whose grant
+// is gone keeps its rows and is named, the dropped one goes, and losing every
+// table is refused.
+func TestSQLServerLostGrant(t *testing.T) {
+	ctx := context.Background()
+	f, exec := sqlserverFixture(t, "free", "{}")
+	var settings struct{ User string }
+	if err := json.Unmarshal(f.store.connectors["conn-1"].Config, &settings); err != nil {
+		t.Fatal(err)
+	}
+	user := settings.User
+	exec("ALTER ROLE db_datareader DROP MEMBER " + user)
+	exec("CREATE TABLE a (id INT PRIMARY KEY); CREATE TABLE b (id INT PRIMARY KEY); CREATE TABLE c (id INT PRIMARY KEY)")
+	exec("INSERT INTO a VALUES (1); INSERT INTO b VALUES (1); INSERT INTO c VALUES (1)")
+	exec("GRANT SELECT ON a TO " + user + "; GRANT SELECT ON b TO " + user + "; GRANT SELECT ON c TO " + user)
+	f.run(t, "sync-1")
+	exec("REVOKE SELECT ON a FROM " + user + "; DROP TABLE b")
+	var failure *Failure
+	if _, err := f.syncer.Run(ctx, newSync("sync-2")); !errors.As(err, &failure) || !failure.TablesFailed ||
+		failure.Message != "table a can't be synced: the user may no longer SELECT from it; the other tables synced" {
+		t.Fatalf("Run error = %v, want table a failed alone", err)
+	}
+	if got := slices.Sorted(maps.Keys(f.store.tables)); !slices.Equal(got, []string{"a", "c"}) || len(f.snapshotRows(t, "a")) != 1 {
+		t.Fatalf("stored tables = %v, want b gone and a's row kept", got)
+	}
+	exec("REVOKE SELECT ON c FROM " + user)
+	if _, err := f.syncer.Run(ctx, newSync("sync-3")); !errors.As(err, &failure) || failure.TablesFailed || failure.Permanent {
+		t.Fatalf("Run error = %v, want the sync refused", err)
+	}
+	if got := slices.Sorted(maps.Keys(f.store.tables)); !slices.Equal(got, []string{"a", "c"}) {
+		t.Fatalf("stored tables = %v, want both kept", got)
 	}
 }

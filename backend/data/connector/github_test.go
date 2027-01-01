@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -22,6 +24,77 @@ func githubSource(t *testing.T, settings string) Source {
 		t.Fatal(err)
 	}
 	return Source{Secret: githubTestToken, Settings: prepared}
+}
+
+// githubPages serves a list as GitHub does: 100 a page, the next one named by
+// a cursor in the Link header, no page number taken past lastNumbered (0:
+// every one), and the rows under field where the list is an object's.
+func githubPages(t *testing.T, w http.ResponseWriter, r *http.Request, rows []string, lastNumbered int, field string) {
+	t.Helper()
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
+	if after := q.Get("after"); lastNumbered > 0 && page > lastNumbered && after != fmt.Sprintf("c%d", page) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		return
+	}
+	if start := (page - 1) * 100; start+100 < len(rows) {
+		q.Set("page", strconv.Itoa(page+1))
+		q.Set("after", fmt.Sprintf("c%d", page+1))
+		w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?%s>; rel="next", <http://%s%s?page=1>; rel="first"`, r.Host, r.URL.Path, q.Encode(), r.Host, r.URL.Path))
+	}
+	body := "[" + strings.Join(rows[min((page-1)*100, len(rows)):min(page*100, len(rows))], ",") + "]"
+	if field != "" {
+		body = fmt.Sprintf(`{"total_count":%d,%q:%s}`, len(rows), field, body)
+	}
+	_, _ = w.Write([]byte(body))
+}
+
+// manyRepos is GitHub with repositories acme/r001 on, listed at a path, each
+// pushed to later than the one before; pushed moves one to the front, and
+// read counts the requests of each repository.
+type manyRepos struct {
+	url    string
+	mu     sync.Mutex
+	pushed map[int]string
+	read   map[string]int
+	lists  int
+}
+
+func manyGitHubRepos(t *testing.T, count int, listedAt, field string) *manyRepos {
+	t.Helper()
+	m := &manyRepos{pushed: map[int]string{}, read: map[string]int{}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		switch {
+		case r.URL.Path == "/user":
+			_, _ = w.Write([]byte(`{"login":"ada-l","id":583231}`))
+		case r.URL.Path == "/user/installations":
+			_, _ = w.Write([]byte(`{"total_count":1,"installations":[{"id":7}]}`))
+		case r.URL.Path == listedAt:
+			if r.URL.Query().Get("page") == "1" {
+				m.lists++
+			}
+			var rows []string
+			for i := 1; i <= count; i++ {
+				at := m.pushed[i]
+				if at == "" {
+					at = time.Date(2026, 1, 1, 0, i, 0, 0, time.UTC).Format(time.RFC3339)
+				}
+				rows = append(rows, fmt.Sprintf(`{"id":%d,"full_name":"acme/r%03d","pushed_at":%q}`, i, i, at))
+			}
+			githubPages(t, w, r, rows, 0, field)
+		case strings.HasPrefix(r.URL.Path, "/repos/acme/r"):
+			m.read[strings.Split(r.URL.Path, "/")[3]]++
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	m.url = server.URL
+	return m
 }
 
 func TestGitHubConnector(t *testing.T) {
@@ -96,22 +169,30 @@ func TestGitHubConnector(t *testing.T) {
 			t.Fatalf("Discover error = %v, want InvalidError naming the repository", err)
 		}
 	})
-	// Without a list, every repository the token reads is synced, so a token that reads too many must name them.
-	t.Run("asks for a list when the token reads too many repositories", func(t *testing.T) {
-		url := routeServer(t, map[string]func(*http.Request) (int, string){
-			"/user": func(*http.Request) (int, string) { return http.StatusOK, `{}` },
-			"/user/repos": func(r *http.Request) (int, string) {
-				var rows []string
-				for i := 0; i < 100; i++ {
-					rows = append(rows, fmt.Sprintf(`{"id":%s%d,"full_name":"acme/r%d"}`, r.URL.Query().Get("page"), i, i))
-				}
-				return http.StatusOK, "[" + strings.Join(rows, ",") + "]"
-			},
-		})
-		_, err := kindOf(t, catalogFor(url), "github").Discover(context.Background(), githubSource(t, `{}`))
-		var invalidErr *InvalidError
-		if !errors.As(err, &invalidErr) {
-			t.Fatalf("Discover error = %v, want InvalidError", err)
+	// Without a list, a token that reads more repositories than one connector
+	// syncs reads the ones pushed to last, on whichever page they list, and
+	// says what it leaves out.
+	t.Run("reads the repositories pushed to last when the token reads too many", func(t *testing.T) {
+		api := manyGitHubRepos(t, 250, "/user/repos", "")
+		k := kindOf(t, catalogFor(api.url), "github").(*githubKind)
+		src := githubSource(t, `{}`)
+		d, err := k.Discover(context.Background(), src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Tables) != 8 || len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "can read 250 repositories") ||
+			!strings.Contains(d.Warnings[0], "the 100 pushed to last") {
+			t.Fatalf("tables = %v, warnings = %q", tableNames(d), d.Warnings)
+		}
+		_, repos, err := k.resolve(context.Background(), src)
+		if err != nil || len(repos) != 100 || repos[0].FullName != "acme/r151" || repos[99].FullName != "acme/r250" {
+			t.Fatalf("read %d repositories from %v, %v", len(repos), repos[:1], err)
+		}
+	})
+	t.Run("says nothing of repositories when the token reads them all", func(t *testing.T) {
+		d, err := kindOf(t, catalogFor(manyGitHubRepos(t, 100, "/user/repos", "").url), "github").Discover(context.Background(), githubSource(t, `{}`))
+		if err != nil || len(d.Warnings) != 0 {
+			t.Fatalf("warnings = %q, %v", d.Warnings, err)
 		}
 	})
 	// A spent rate limit answers 403; it must read as a wait, not as a missing permission.
@@ -167,36 +248,38 @@ func TestGitHubConnector(t *testing.T) {
 func TestGitHubSync(t *testing.T) {
 	repo := func(*http.Request) (int, string) { return http.StatusOK, `{"id":1,"full_name":"acme/api"}` }
 
-	// Pages are numbered and the last is short; a pull request also lists as an issue.
-	t.Run("pages issues and keys them by repository and number", func(t *testing.T) {
-		url := routeServer(t, map[string]func(*http.Request) (int, string){
-			"/repos/acme/api": repo,
-			"/repos/acme/api/issues": func(r *http.Request) (int, string) {
-				if r.URL.Query().Get("state") != "all" {
-					t.Errorf("query = %s", r.URL.RawQuery)
-				}
-				if r.URL.Query().Get("page") == "1" {
-					var rows []string
-					for i := 1; i <= 100; i++ {
-						rows = append(rows, fmt.Sprintf(`{"id":%d,"number":%d,"title":"t"}`, 1000+i, i))
-					}
-					return http.StatusOK, "[" + strings.Join(rows, ",") + "]"
-				}
-				return http.StatusOK, `[{"id":2000,"number":101,"title":"Fix login","comments_url":"x","html_url":"h",
-					"user":{"id":7,"login":"ada"},"labels":[{"id":3,"name":"bug"}],"milestone":{"id":9},
-					"assignees":[{"login":"bob"}],"pull_request":{"url":"x"},"parent_issue_url":"https://api.github.com/repos/acme/api/issues/7"}]`
-			},
-		})
+	// A repository's issues take no page number past 10,000 of them, only the
+	// cursor in the Link header; a pull request also lists as an issue.
+	t.Run("pages issues past GitHub's last page number and keys them by repository and number", func(t *testing.T) {
+		rows := make([]string, 0, 300)
+		for i := 1; i < 300; i++ {
+			rows = append(rows, fmt.Sprintf(`{"id":%d,"number":%d,"title":"t"}`, 1000+i, i))
+		}
+		rows = append(rows, `{"id":2000,"number":300,"title":"Fix login","comments_url":"x","html_url":"h",
+			"user":{"id":7,"login":"ada"},"labels":[{"id":3,"name":"bug"}],"milestone":{"id":9},
+			"assignees":[{"login":"bob"}],"pull_request":{"url":"x"},"parent_issue_url":"https://api.github.com/repos/acme/api/issues/7"}`)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/repos/acme/api" {
+				_, _ = w.Write([]byte(`{"id":1,"full_name":"acme/api"}`))
+				return
+			}
+			if r.URL.Path != "/repos/acme/api/issues" || r.URL.Query().Get("state") != "all" {
+				t.Errorf("request = %s", r.URL)
+			}
+			githubPages(t, w, r, rows, 1, "")
+		}))
+		t.Cleanup(server.Close)
+		url := server.URL
 		sink := &rowSink{}
 		if _, err := kindOf(t, catalogFor(url), "github").Sync(context.Background(), githubSource(t, `{"repos":["acme/api"]}`), Table{Name: "issues"}, sink); err != nil {
 			t.Fatal(err)
 		}
-		if len(sink.rows) != 101 {
+		if len(sink.rows) != 300 {
 			t.Fatalf("rows = %d", len(sink.rows))
 		}
-		last := sink.rows[100]
+		last := sink.rows[299]
 		want := map[string]any{
-			"issue_key": "1#101", "issue_id": 2000.0, "repository_id": 1.0, "number": 101.0, "title": "Fix login",
+			"issue_key": "1#300", "issue_id": 2000.0, "repository_id": 1.0, "number": 300.0, "title": "Fix login",
 			"html_url": "h", "user_id": 7.0, "user_login": "ada", "label_ids": []any{3.0}, "label_names": []any{"bug"},
 			"milestone_id": 9.0, "assignee_logins": []any{"bob"}, "is_pull_request": true, "parent_issue_key": "1#7",
 		}
@@ -217,6 +300,57 @@ func TestGitHubSync(t *testing.T) {
 		}
 		if len(sink.rows) != 1 || sink.rows[0]["issue_key"] != "1#42" || sink.rows[0]["comment_id"] != 5.0 {
 			t.Fatalf("rows = %v", sink.rows)
+		}
+	})
+	t.Run("never follows a next page off GitHub", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/repos/acme/api" {
+				_, _ = w.Write([]byte(`{"id":1,"full_name":"acme/api"}`))
+				return
+			}
+			w.Header().Set("Link", `<https://elsewhere.example/issues?page=2>; rel="next"`)
+			_, _ = w.Write([]byte(`[{"id":1,"number":1}]`))
+		}))
+		t.Cleanup(server.Close)
+		_, err := kindOf(t, catalogFor(server.URL), "github").Sync(context.Background(), githubSource(t, `{"repos":["acme/api"]}`), Table{Name: "issues"}, &rowSink{})
+		if err == nil || !strings.Contains(err.Error(), "another host") {
+			t.Fatalf("Sync error = %v, want a link off GitHub refused", err)
+		}
+	})
+	// GitHub refuses comments past page 300 whatever the cursor, so a full read
+	// lists them by update time, and holds each once though two pages meet on it.
+	t.Run("reads every comment once without turning past a page", func(t *testing.T) {
+		start := time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)
+		url := routeServer(t, map[string]func(*http.Request) (int, string){
+			"/repos/acme/api": repo,
+			"/repos/acme/api/issues/comments": func(r *http.Request) (int, string) {
+				q := r.URL.Query()
+				since, err := time.Parse(time.RFC3339, q.Get("since"))
+				if err != nil || q.Get("sort") != "updated" || q.Get("direction") != "asc" {
+					t.Errorf("query = %s", r.URL.RawQuery)
+				}
+				if q.Get("page") != "1" {
+					return http.StatusUnprocessableEntity, `{"message":"pagination is limited for this resource"}`
+				}
+				var rows []string
+				for i := 0; i < 450 && len(rows) < 100; i++ {
+					if at := start.Add(time.Duration(i) * time.Second); !at.Before(since) {
+						rows = append(rows, fmt.Sprintf(`{"id":%d,"updated_at":%q,"issue_url":"https://api.github.com/repos/acme/api/issues/1"}`, i+1, at.Format(time.RFC3339)))
+					}
+				}
+				return http.StatusOK, "[" + strings.Join(rows, ",") + "]"
+			},
+		})
+		sink := &rowSink{}
+		if _, err := kindOf(t, catalogFor(url), "github").Sync(context.Background(), githubSource(t, `{"repos":["acme/api"]}`), Table{Name: "issue_comments"}, sink); err != nil {
+			t.Fatal(err)
+		}
+		ids := map[any]bool{}
+		for _, row := range sink.rows {
+			ids[row["comment_id"]] = true
+		}
+		if len(sink.rows) != 450 || len(ids) != 450 {
+			t.Fatalf("wrote %d rows of %d comments, want 450 of 450", len(sink.rows), len(ids))
 		}
 	})
 	// Reviews are listed per pull request, so only recently updated ones are read.

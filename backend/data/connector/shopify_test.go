@@ -1253,6 +1253,35 @@ func TestShopifyChanges(t *testing.T) {
 			t.Fatalf("the cursor is %s old", age)
 		}
 	})
+	// An attempt may take up a bulk read an earlier one started, whose rows
+	// are as old as it: the next change read begins before it.
+	t.Run("a bulk read still underway holds the cursor back", func(t *testing.T) {
+		began := time.Now().Add(-3 * time.Hour).UTC().Truncate(time.Second)
+		op, _ := shopifyOpOf("customers")
+		s := shopifyChangedStore(t)
+		s.running = []shopifyFakeOp{{id: "gid://shopify/BulkOperation/78", name: "products", query: "{ products }"},
+			{id: "gid://shopify/BulkOperation/77", name: "customers", query: op.query("", 0, func(string) bool { return true }), created: began}}
+		k, src := shopifyTestKind(t, s), shopifySource(s)
+		start, err := k.Start(ctx, src, shopifyTablesOf("customers"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := shopifySync(t, k, src, "customers")
+		if err != nil || len(got["customers"]) != 2 || slices.ContainsFunc(s.queries, func(q string) bool { return strings.HasPrefix(q, "mutation Run") }) {
+			t.Fatalf("customers = %v, %v: the read underway wasn't taken up", got["customers"], err)
+		}
+		// A change read's cursor covers the tables it resets, read in full after it.
+		next, err := k.Changes(ctx, src, shopifyTablesOf("customers"), cursorOf("gid://shopify/Shop/1", at, "customers"), &shopifyChanges{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, raw := range []json.RawMessage{start.Cursor, next} {
+			var c shopifyCursor
+			if err := json.Unmarshal(raw, &c); err != nil || !c.Tables["customers"].Equal(began.Add(-shopifyOverlap)) {
+				t.Errorf("cursor = %s, %v, want customers at %s", raw, err, began.Add(-shopifyOverlap))
+			}
+		}
+	})
 	// Sales join the cursor before a full read has stored them, and only
 	// where the settings ask for them.
 	t.Run("sales in the cursor", func(t *testing.T) {

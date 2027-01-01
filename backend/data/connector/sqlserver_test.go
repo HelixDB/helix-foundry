@@ -799,6 +799,7 @@ INSERT INTO events (id, name, amount, version, updated_at, updated_dt, changed_a
 	}
 	t.Run("rejects a cursor column of a table the schema lacks", func(t *testing.T) {
 		addr, database := sqlserverFixture(t)
+		seedSQLServer(t, addr, database, eventsTable)
 		src := sqlserverSource(t, kind, addr, map[string]any{"database": database, "cursor_columns": map[string]string{"nope": "id"}})
 		var invalidErr *InvalidError
 		if _, err := kind.Discover(ctx, src); !errors.As(err, &invalidErr) || !strings.Contains(invalidErr.Message, "not in this schema") {

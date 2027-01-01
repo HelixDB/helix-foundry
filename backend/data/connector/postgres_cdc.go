@@ -218,7 +218,7 @@ FROM pg_replication_slots WHERE slot_name = $1 AND plugin = 'pgoutput' AND datab
 		return connectFailure(err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }() // a no-op after Commit
-	if err := pgLongReads(ctx, tx); err != nil {
+	if err := pgWholeReads(ctx, tx); err != nil {
 		return err
 	}
 	if err := log.fetch(ctx, conn); err != nil {
@@ -519,6 +519,9 @@ func (l *postgresLog) fetch(ctx context.Context, conn *pgx.Conn) error {
 		c := l.tables[name]
 		if c.reset || len(c.keys) == 0 {
 			continue
+		}
+		if err := pgWholeRead(ctx, conn, l.schema, name); err != nil {
+			return err
 		}
 		query, err := fetchQuery(ctx, conn, l.schema, c.table)
 		if err != nil {

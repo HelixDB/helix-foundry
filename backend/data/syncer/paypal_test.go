@@ -216,3 +216,51 @@ func TestPayPalKeepsDisputesPastPayPalsWindow(t *testing.T) {
 		t.Fatalf("a history start past the aged dispute kept it: %v", got)
 	}
 }
+
+// A rate limit part way through a long history of balances doesn't send the
+// retry back to the first day: what the attempt read is kept for it.
+func TestPayPalBalancesGoOnAcrossAttempts(t *testing.T) {
+	start := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -20)
+	limited := start.AddDate(0, 0, 12).Format(time.RFC3339)
+	var asked []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		at := r.URL.Query().Get("as_of_time")
+		switch {
+		case r.URL.Path == "/v1/oauth2/token":
+			fmt.Fprint(w, `{"access_token":"fixture-token"}`)
+		case r.URL.Path != "/v1/reporting/balances":
+			w.WriteHeader(http.StatusForbidden)
+		case at == limited:
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			asked = append(asked, at)
+			fmt.Fprintf(w, `{"as_of_time":%q,"balances":[{"currency":"USD","total_balance":{"currency_code":"USD","value":"1"}}]}`, at)
+		}
+	}))
+	defer server.Close()
+	f := newFixture(t, "http://unused", "paypal", fmt.Sprintf(`{"clientId":"fixture","startDate":%q,"endDate":%q}`,
+		start.Format(time.RFC3339), start.AddDate(0, 0, 19).Format(time.RFC3339)), plan{code: "free"})
+	endpoints := connector.DefaultEndpoints()
+	endpoints.PayPal = server.URL
+	f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+	sync := newSync("paypal-balances")
+	if _, err := f.syncer.Run(context.Background(), sync); err == nil || !strings.Contains(err.Error(), "rate limited") {
+		t.Fatalf("the first attempt = %v", err)
+	}
+	limited, asked = "", nil
+	sync.Attempts++
+	if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+		t.Fatal(err)
+	}
+	// The connection's probe of the last day, then the days left.
+	if len(asked) != 9 || asked[1] != start.AddDate(0, 0, 12).Format(time.RFC3339) {
+		t.Fatalf("the retry asked for %v", asked)
+	}
+	if n := len(f.snapshotRows(t, "balances")); n != 20 {
+		t.Fatalf("balances hold %d days", n)
+	}
+	if left := connector.FullReadPartOf(f.store.connectors["conn-1"].ChangeCursor); left != nil {
+		t.Fatalf("the finished sync left %+v", left)
+	}
+}

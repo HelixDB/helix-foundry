@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -91,7 +92,9 @@ func TestAmazonSellerChanges(t *testing.T) {
 		return w, next, err
 	}
 
-	t.Run("start takes a cursor for every table it is given", func(t *testing.T) {
+	// late are the tables a cursor holds before they are followed.
+	late := []string{"catalog_items", "fba_returns", "listings", "merchant_returns", "sales_traffic_asin_daily", "sales_traffic_daily", "transactions"}
+	t.Run("start takes a cursor for every table it is given, and for each that is followed once stored", func(t *testing.T) {
 		f := newAmazonFake(t)
 		k := f.kind()
 		src := amazonTestSource(k, t, "")
@@ -100,7 +103,7 @@ func TestAmazonSellerChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		var c amazonCursor
-		if err := json.Unmarshal(start.Cursor, &c); err != nil || len(c.Tables) != 2 || c.Target != "eu|"+amazonTestClientID ||
+		if err := json.Unmarshal(start.Cursor, &c); err != nil || !slices.Equal(slices.Sorted(maps.Keys(c.Tables)), slices.Sorted(slices.Values(append([]string{"order_items"}, late...)))) || c.Target != "eu|"+amazonTestClientID ||
 			!slices.Equal(c.Marketplaces, []string{amazonUK, amazonDE}) || c.Tables["order_items"].At.After(now) {
 			t.Fatalf("cursor = %+v, %v", c, err)
 		}
@@ -131,7 +134,7 @@ func TestAmazonSellerChanges(t *testing.T) {
 		f := newAmazonFake(t)
 		src := amazonTestSource(f.kind(), t, "")
 		w, next, err := changes(t, f, src, amazonCursorOf(t, src, map[string]amazonTableCursor{}), "marketplaces", "order_items")
-		if err != nil || !slices.Equal(w.resets, []string{"marketplaces", "order_items"}) || len(next.Tables) != 1 || next.Tables["order_items"].Read.IsZero() {
+		if err != nil || !slices.Equal(w.resets, []string{"marketplaces", "order_items"}) || len(next.Tables) != 1+len(late) || next.Tables["order_items"].Read.IsZero() {
 			t.Fatalf("resets = %v, next = %+v, %v", w.resets, next, err)
 		}
 	})

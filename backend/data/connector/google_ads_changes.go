@@ -63,7 +63,8 @@ func (k *googleAdsKind) Start(_ context.Context, src Source, tables []Table) (St
 // the day it was last read through (no earlier than the table's first day,
 // since, or Google's floor) to tomorrow, for every account: it deletes those days
 // first, so a row whose metrics restated to zero (which Google leaves out)
-// leaves, then upserts every row read. A table the cursor has no day for,
+// leaves, then upserts every row read; an account Google refuses to read at
+// all keeps its stored rows, and the sync says so (eachAccount). A table the cursor has no day for,
 // or one last read more than googleAdsFollowedDays ago, is reset and read
 // in full, as is one whose query Google refuses for its fields (Sync then
 // fails it alone); a cursor of other accounts, login customer or history start is
@@ -108,9 +109,7 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 			since := slices.MinFunc([]time.Time{read, today}, time.Time.Compare).AddDate(0, 0, -t.restatedDays())
 			first := slices.MaxFunc([]time.Time{t.since(start, today, s.recentDays()), t.floor(today)}, time.Time.Compare)
 			from, to := slices.MaxFunc([]time.Time{since, first}, time.Time.Compare), today.AddDate(0, 0, 1)
-			if err = c.replace(ctx, t, s, from, to, w); err == nil {
-				coversChanges(w, table.Name, from, to)
-			}
+			err = c.replace(ctx, t, s, from, to, w)
 		}
 		var e *GoogleAdsError
 		switch {
@@ -130,27 +129,45 @@ func (c googleAdsCursor) of(s GoogleAdsSettings) bool {
 		cmp.Or(c.RecentDays, googleAdsRecentDays) == s.recentDays()
 }
 
+// googleAdsSpared keeps the stored rows of table of an account a change read
+// leaves out (eachAccount) from its deletes by date, and tells w of it; nil
+// when w can't.
+func googleAdsSpared(w ChangeWriter, table string) func(customer, why string) error {
+	gaps, tells := w.(ChangeGapWriter)
+	sparing, spares := w.(SparingWriter)
+	if !tells || !spares {
+		return nil
+	}
+	return func(customer, why string) error {
+		gaps.ChangeGap(table, ReadGap{Reason: why})
+		return sparing.Spare(table, "customer_id", customer)
+	}
+}
+
 // replace deletes t's rows of the days from to to, then upserts every row
-// Google returns of them for each account.
+// Google returns of them for each account, and tells w those days are read
+// (coversChanges) unless an account was left out (eachAccount), whose rows
+// stay.
 func (c *googleAdsClient) replace(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, from, to time.Time, w ChangeWriter) error {
 	for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
 		if err := w.DeleteWhere(t.name, "date", day.Format(time.DateOnly)); err != nil {
 			return err
 		}
 	}
-	for _, customer := range s.CustomerIDs {
-		err := c.days(ctx, t, customer, from, to, func(r map[string]any) error {
+	upsert := func(row map[string]any) error { return w.Upsert(t.name, row) }
+	whole, err := eachAccount(s.CustomerIDs, upsert, googleAdsSpared(w, t.name), func(customer string, write func(map[string]any) error) error {
+		return c.days(ctx, t, customer, from, to, func(r map[string]any) error {
 			row, err := t.row(customer, r)
 			if err != nil {
 				return err
 			}
-			return w.Upsert(t.name, row)
+			return write(row)
 		})
-		if err != nil {
-			return err
-		}
+	})
+	if whole {
+		coversChanges(w, t.name, from, to)
 	}
-	return nil
+	return err
 }
 
 // Windows are the daily reports; an observed table holds each day as it was
@@ -199,7 +216,6 @@ func (k *googleAdsKind) Window(ctx context.Context, src Source, tables []Table, 
 		if err := c.replace(ctx, t, s, first, last, w); err != nil {
 			return err
 		}
-		coversChanges(w, table.Name, first, last)
 		read = true
 	}
 	if !read {
@@ -214,17 +230,15 @@ func (c *googleAdsClient) observeChanges(ctx context.Context, t googleAdsTable, 
 	if err := w.DeleteWhere(t.name, "date", today.Format(time.DateOnly)); err != nil {
 		return err
 	}
-	for _, customer := range s.CustomerIDs {
-		err := c.search(ctx, customer, t.query(time.Time{}, time.Time{}, 0), func(r map[string]any) error {
+	upsert := func(row map[string]any) error { return w.Upsert(t.name, row) }
+	_, err := eachAccount(s.CustomerIDs, upsert, googleAdsSpared(w, t.name), func(customer string, write func(map[string]any) error) error {
+		return c.search(ctx, customer, t.query(time.Time{}, time.Time{}, 0), func(r map[string]any) error {
 			row, err := t.row(customer, r)
 			if err != nil {
 				return err
 			}
-			return w.Upsert(t.name, row)
+			return write(row)
 		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	})
+	return err
 }
