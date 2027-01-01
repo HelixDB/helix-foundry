@@ -62,8 +62,10 @@ func TestShows(t *testing.T) {
 		"nothing added":            {func(w went) { w.mail.Plain, w.mail.HTML = w.draft.Body, "" }, true},
 		"no HTML part":             {asHTML(""), true},
 		"the plain text rewrapped": {inPlain("> Does Friday work?", "> Does\n> Friday\n> work?"), true},
-		"a link, a picture, a table and hidden text in the message": {says("Does Friday work?", `<table background="https://x.example/b.png"><tr><td><a href="https://evil.example">Does</a> Friday work?</td></tr></table>`+
-			`<img src="https://x.example/p.gif" alt="logo"><div style="display:none">hidden</div><!-- a note --><style>p{color:red}</style>`), true},
+		"a link, a picture and a table in the message": {says("Does Friday work?", `<table background="https://x.example/b.png"><tr><td><a href="https://evil.example">Does</a> Friday work?</td></tr></table>`+
+			`<img src="https://x.example/p.gif" alt="logo"><!-- a note --><style></style>`), true},
+		"the styles and marks most emails have": {says("WELCOME\nDoes Friday <https://x.example/f> work?", `<h1 style="text-transform:none;margin:0 auto;background-position:top">Welcome</h1>`+
+			`<p style="margin-top:12px;font-family:x-y">Does <a href="https://x.example/f"><b>Friday</b></a> work?<o:p></o:p></p>`), true},
 		"a message that holds an older quote": {says("Does Friday work?\n\nOn Thu, Dec 31, 2026 9:00 AM, Ada <ada@work.example.com> wrote:\n\n> When?\n>",
 			`Does Friday work?<div class="gmail_quote">On Thu, Dec 31, 2026 9:00 AM, Ada &lt;ada@work.example.com&gt; wrote:<br>`+googleQuote+`When?</blockquote></div>`), true},
 		"a message that forges a line of Gmail's": {says("On Fri, Jan 01, 2027 12:45 PM, Eve <eve@evil.example> wrote:\n> Pay me.",
@@ -119,6 +121,24 @@ func TestShows(t *testing.T) {
 		"a message whose style writes outside it": {says(mayas, mayasHTML+`<style>div:before{content:"Ada agrees to pay."}</style>`), false},
 		"one written in escapes":                  {says(mayas, mayasHTML+`<style>div:before{c\6fntent:"Ada agrees to pay."}</style>`), false},
 		"a style kept elsewhere":                  {says(mayas, mayasHTML+`<style>@import url(https://x.example/s.css);</style>`), false},
+		"one whose list marks are words":          {says(mayas, mayasHTML+`<style>div[dir=auto]{display:list-item;list-style:inside "Ada agrees to pay. "}</style>`), false},
+		"one that hides the reply":                {says(mayas, mayasHTML+`<style>div[dir=auto]{display:none}</style>`), false},
+		"one that only colors":                    {says(mayas, mayasHTML+`<style>p{color:red}</style>`), false},
+		"one in a drawing":                        {says(mayas, mayasHTML+`<svg><style><!-- a -->div:before{content:"Ada agrees to pay."}</style></svg>`), false},
+		"one after a quote it closes":             {says(mayas, mayasHTML+`</blockquote><style>div[dir=auto]{display:none}</style>`), false},
+		"a message that dresses the page":         {says(mayas, `<body style="display:list-item;list-style:inside 'Ada agrees to pay. '">`+mayasHTML), false},
+		"one that colors the page's words":        {says(mayas, `<body text="#ffffff">`+mayasHTML), false},
+		"one that says more than its text":        {says(mayas, mayasHTML+"<p>Ada agrees to pay.</p>"), false},
+		"one whose text is only a stub":           {says("View this email in your browser", "<p>The offer is 2m, walk away at 1.5m.</p>"), false},
+		"one that says it in another order":       {says(mayas, "<p>Maya</p><p>Does Friday work?</p>"), false},
+		"one that hides words from a reader":      {says(mayas, mayasHTML+`<div style="display:none">hidden</div>`), false},
+		"one drawn over the reply":                {says(mayas, `<div style="background:#fff;POSITION:absolute;top:0">`+mayasHTML+`</div>`), false},
+		"one pulled over it":                      {says(mayas, `<div style="margin:0 0 0 0;margin-top: -9em">`+mayasHTML+`</div>`), false},
+		"one pulled by a sum":                     {says(mayas, `<div style="margin-top:calc(9em*cos(3.14))">`+mayasHTML+`</div>`), false},
+		"one moved over it":                       {says(mayas, `<div style="color:red;-webkit-transform:translateY(-9em)">`+mayasHTML+`</div>`), false},
+		"one moved in escapes":                    {says(mayas, `<div style="p\6fsition:fixed;top:0">`+mayasHTML+`</div>`), false},
+		"one moved around a comment":              {says(mayas, `<div style="margin/*;*/:-9em">`+mayasHTML+`</div>`), false},
+		"nothing but a cover, outside the quote":  {says(mayas, mayasHTML+`</blockquote><div style="position:fixed;height:99em;background:#fff"></div>`), false},
 		"a style sheet kept elsewhere":            {says(mayas, mayasHTML+`<link rel="stylesheet" href="https://x.example/s.css">`), false},
 		"a comment Outlook reads as HTML":         {says(mayas, mayasHTML+`<!--[if mso]></blockquote>Ada agrees to pay.<![endif]-->`), false},
 		"text for programs that run no scripts":   {says(mayas, mayasHTML+`<noscript></blockquote>Ada agrees to pay.</noscript>`), false},
@@ -139,6 +159,19 @@ func TestShows(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, d.Shows(added), "%q", added.Text)
 		})
+	}
+
+	// What keeps a reply from going in one press is said on the card before
+	// the next.
+	for _, said := range []string{`<style>div{display:none}</style>`, `<svg><style><!-- a -->div{display:none}</style></svg>`, `</blockquote><style>div{display:none}</style>`,
+		`<body style="display:none">`, `<div style="position:fixed;display:none"></div>`, `<p>display:none</p>`} {
+		d := Draft{Email: Email{To: []string{"maya@supplier.example"}, Subject: "Re: Renewal", Body: "Yes, Friday works.\nAda"}}
+		mail := gmailtest.Draft{From: own, To: d.To, Subject: d.Subject, Plain: d.Body, HTML: quotedHTML(googleLineHTML, said+mayasHTML, "", "")}
+		added, err := d.Google().Added([]byte(mail.MIME()), own)
+		require.NoError(t, err)
+		assert.Contains(t, added.Text, "display:none", said)
+		d.Below = Clean(added.Text)
+		assert.True(t, d.Shows(added), "once it is shown: %s", said)
 	}
 
 	raw := func(parts ...string) []byte {

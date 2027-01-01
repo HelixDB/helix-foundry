@@ -50,9 +50,9 @@ type Added struct {
 
 // Quote is the message Gmail quotes under a reply: From is the address its
 // line, "On … <address> wrote:", names, and Text what follows that line in
-// the plain part. The HTML part holds the message as it was formatted, which
-// may show more: pictures, and where its links go.
-type Quote struct{ From, Text string }
+// the plain part. Formatted is every word of the quote in the HTML part, ""
+// without one: not its pictures, nor where its links go.
+type Quote struct{ From, Text, Formatted string }
 
 // Both print as what they are, never what they say.
 func (Added) String() string   { return "gmail added text" }
@@ -123,7 +123,7 @@ func quoteUnder(body string, parts []part) *Quote {
 	if len(parts) > 2 || len(parts) == 2 && parts[0].html == parts[1].html {
 		return nil
 	}
-	var quote *Quote
+	var quote Quote
 	var line []string
 	for _, p := range parts {
 		above := p.text
@@ -136,17 +136,38 @@ func quoteUnder(body string, parts []part) *Quote {
 		switch {
 		case found == nil, line != nil && !slices.Equal(found[1:], line), p.html && spaced(text) != "":
 			return nil
-		case !p.html:
-			quote = &Quote{From: found[2], Text: text}
+		case p.html:
+			quote.Formatted = p.quoted
+		default:
+			quote.From, quote.Text = found[2], text
 		}
 		line = found[1:]
 	}
-	return quote
+	if quote.From == "" {
+		return nil
+	}
+	return &quote
 }
 
 // SameText reports whether two texts say the same, spacing and the marks of
 // a quoted line aside.
 func SameText(a, b string) bool { return spaced(unquoted(a)) == spaced(unquoted(b)) }
+
+// HasWords reports whether text holds every one of words, in their order:
+// letters and digits alone, case aside. It may hold others between them, as a
+// plain text has the address of each link.
+func HasWords(text, words string) bool {
+	split := func(s string) []string {
+		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	}
+	left := split(words)
+	for _, word := range split(text) {
+		if len(left) > 0 && left[0] == word {
+			left = left[1:]
+		}
+	}
+	return len(left) == 0
+}
 
 // spaced is s with every run of space as one.
 func spaced(s string) string { return strings.Join(strings.Fields(s), " ") }
@@ -214,9 +235,11 @@ func sameAddresses(a, b []string) bool {
 type part struct {
 	text string
 	html bool
-	// aboveQuote is what HTML shows before Gmail's quote of a message, when
-	// the quote is its only one, and last: nothing shows after it. "" otherwise.
-	aboveQuote string
+	// aboveQuote is what HTML shows before Gmail's quote of a message, and
+	// quoted the quote's own words, when the quote is its only one, and last:
+	// nothing shows after it, and nothing in the HTML may show outside its
+	// place. "" otherwise.
+	aboveQuote, quoted string
 }
 
 // textParts are the texts of a part and those it holds, in order: every one
@@ -285,8 +308,7 @@ func textParts(header map[string][]string, body io.Reader, depth int, left *int)
 		return nil, ErrDiffers
 	}
 	if mediaType == "text/html" {
-		shown, aboveQuote := htmlText(string(text))
-		return []part{{text: shown, html: true, aboveQuote: aboveQuote}}, nil
+		return []part{htmlPart(string(text))}, nil
 	}
 	return []part{{text: strings.ReplaceAll(string(text), "\r\n", "\n")}}, nil
 }
@@ -303,21 +325,28 @@ var (
 		atom.Address, atom.Section, atom.Article, atom.Header, atom.Footer, atom.Main, atom.Aside, atom.Nav, atom.Figure, atom.Figcaption}
 )
 
-// htmlText is all an HTML part could show anyone, as plain text: its text,
-// whether or not its styles hide it, "[picture]" for a picture, a link's
-// address after words that don't show it, and what only some mail programs
-// show (a comment's condition, text a style makes). aboveQuote is part's.
-func htmlText(source string) (text, aboveQuote string) {
+// misplaces finds, in an element's own style in lower case, what may draw it
+// outside its place in the page: a position, a transform, a margin below zero
+// or worked out. In escapes, or around a comment, it can't be told.
+var misplaces = regexp.MustCompile(`\\|/\*|(?:^|[^a-z-]|-(?:webkit|moz|ms|o)-)(?:position|transform|translate|rotate|scale)\b|margin[^:;]*:[^;]*[-(]`)
+
+// htmlPart is an HTML part as a reader could see it. Its text is all it could
+// show anyone: its text, whether or not its styles hide it, "[picture]" for a
+// picture, a link's address after words that don't show it, what only some
+// mail programs show (a comment's condition), and every style that may change
+// what shows elsewhere in the page.
+func htmlPart(source string) part {
 	// No mail program runs scripts, so each reads what noscript holds.
 	doc, err := html.ParseWithOptions(strings.NewReader(source), html.ParseOptionEnableScripting(false))
 	if err != nil {
-		return "[unreadable]", "" // Never: Parse takes any text.
+		return part{text: "[unreadable]", html: true} // Never: Parse takes any text.
 	}
-	var b strings.Builder
+	var b, words strings.Builder
 	// Gmail's quotes, the outermost alone: how many, whether the walk is in
 	// one, and where the last starts and ends in b. reaches is that something
-	// in one may show text outside it: a style, or a comment some programs
-	// read as HTML.
+	// may show outside its place, or hide what is: a style sheet, whose rules
+	// are the whole page's, a style that misplaces, a comment some programs
+	// read as HTML, or an element that isn't text.
 	var quotes, start, end int
 	var quoted, reaches bool
 	var walk func(n *html.Node)
@@ -325,11 +354,14 @@ func htmlText(source string) (text, aboveQuote string) {
 		switch n.Type {
 		case html.TextNode:
 			b.WriteString(n.Data)
+			if quoted {
+				words.WriteString(n.Data)
+			}
 			return
 		case html.CommentNode:
 			if strings.Contains(n.Data, "[if") || strings.Contains(n.Data, "[endif") {
 				b.WriteString(" [" + n.Data + "] ")
-				reaches = reaches || quoted
+				reaches = true
 			}
 			return
 		case html.ElementNode:
@@ -347,32 +379,41 @@ func htmlText(source string) (text, aboveQuote string) {
 			}
 			return ""
 		}
+		page := n.DataAtom == atom.Html || n.DataAtom == atom.Body
 		block := slices.Contains(blockTags, n.DataAtom)
 		if block {
 			b.WriteString("\n")
+			words.WriteString("\n")
 		}
-		if attr("background") != "" || strings.Contains(strings.ToLower(attr("style")), "url(") {
-			b.WriteString(" [picture] ")
+		if style := strings.ToLower(attr("style")); !page {
+			if attr("background") != "" || strings.Contains(style, "url(") {
+				b.WriteString(" [picture] ")
+			}
+			if misplaces.MatchString(style) {
+				b.WriteString(" [" + attr("style") + "] ")
+				reaches = true
+			}
 		}
 		switch {
 		case n.DataAtom == atom.Style:
-			if n.FirstChild == nil {
-				return
+			var css strings.Builder
+			for c := range n.Descendants() {
+				css.WriteString(c.Data)
 			}
-			css := strings.ToLower(n.FirstChild.Data)
-			if strings.Contains(css, "content") {
-				b.WriteString(" [" + n.FirstChild.Data + "] ")
+			if sheet := spaced(css.String()); sheet != "" {
+				b.WriteString(" [" + sheet + "] ")
+				reaches = true
 			}
-			// Written in escapes, or kept elsewhere, it can't be told.
-			reaches = reaches || quoted && (strings.Contains(css, "content") || strings.Contains(css, "@import") || strings.Contains(css, `\`))
 			return
 		case n.DataAtom == atom.Img:
 			b.WriteString(" [picture] " + attr("alt") + " ")
+			words.WriteString(" ")
 			return
+		case n.Data == "o:p": // Outlook's mark at the end of a paragraph.
 		case !block && !slices.Contains(inlineTags, n.DataAtom) || n.Namespace != "":
 			b.WriteString(" [" + n.Data + "] " + attr("value") + " " + attr("placeholder") + " " + attr("alt") + " ")
+			reaches = true
 		}
-		reaches = reaches || quoted && n.DataAtom == atom.Link
 		from := b.Len()
 		outermost := !quoted && n.DataAtom == atom.Blockquote && slices.Contains(strings.Fields(attr("class")), "gmail_quote")
 		if outermost {
@@ -387,23 +428,35 @@ func htmlText(source string) (text, aboveQuote string) {
 		if href := attr("href"); href != "" && !shows(b.String()[from:], href) {
 			b.WriteString(" <" + href + "> ")
 		}
+		if page {
+			// An email's own page, quoted, dresses the page it is in, the
+			// person's words too. Said last, as those come first.
+			for _, name := range []string{"style", "background", "bgcolor", "text"} {
+				if look := attr(name); look != "" {
+					b.WriteString(" [" + name + ": " + look + "] ")
+				}
+			}
+		}
 		if block {
 			b.WriteString("\n")
+			words.WriteString("\n")
 		}
 	}
 	walk(doc)
+	out := part{html: true}
 	if all := b.String(); quotes == 1 && !reaches && strings.TrimSpace(all[end:]) == "" {
-		aboveQuote = all[:start]
+		out.aboveQuote, out.quoted = all[:start], words.String()
 	}
 	// A page's own line breaks are spaces, but no one here counts them.
 	lines := strings.Split(b.String(), "\n")
-	out := lines[:0]
+	kept := lines[:0]
 	for _, line := range lines {
-		if line = spaced(line); line != "" || len(out) > 0 && out[len(out)-1] != "" {
-			out = append(out, line)
+		if line = spaced(line); line != "" || len(kept) > 0 && kept[len(kept)-1] != "" {
+			kept = append(kept, line)
 		}
 	}
-	return strings.Join(out, "\n"), aboveQuote
+	out.text = strings.Join(kept, "\n")
+	return out
 }
 
 // shows reports whether a link's words hold the address it goes to, which

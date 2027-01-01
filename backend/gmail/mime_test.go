@@ -43,6 +43,9 @@ func TestAdded(t *testing.T) {
 		"an element of its own":    {func(d *gmailtest.Draft) { d.HTML = htmlOf(`<input value="typed">`) }, "[input] typed", nil},
 		"a comment some show":      {func(d *gmailtest.Draft) { d.HTML = htmlOf(`<!--[if mso]>office<![endif]-->`) }, "[[if mso]>office<![endif]]", nil},
 		"text a style makes":       {func(d *gmailtest.Draft) { d.HTML = htmlOf(`<style>p:after{content:"more"}</style>`) }, `[p:after{content:"more"}]`, nil},
+		"a style sheet":            {func(d *gmailtest.Draft) { d.HTML = htmlOf(`<style>p{color:red}</style>`) }, `[p{color:red}]`, nil},
+		"a page's own look":        {func(d *gmailtest.Draft) { d.HTML = `<body style="color:red" text="red">` + htmlOf("") }, `[style: color:red] [text: red]`, nil},
+		"a style that moves it":    {func(d *gmailtest.Draft) { d.HTML = htmlOf(`<div style="position:fixed"></div>`) }, `[position:fixed]`, nil},
 		"both say more, differing": {func(d *gmailtest.Draft) { d.Plain += "\none"; d.HTML = htmlOf("two") }, "one\n\ntwo", nil},
 		"a link swapped in the body": {func(d *gmailtest.Draft) {
 			d.HTML = strings.Replace(htmlOf(""), `href="https://example.com/terms"`, `href="https://evil.example"`, 1)
@@ -95,4 +98,7 @@ func TestAdded(t *testing.T) {
 	}
 	assert.True(t, gmail.SameText("On Friday:\n> Hello\n> there", "On Friday: Hello there"))
 	assert.False(t, gmail.SameText("Hello", "Hello you"))
+	for words, want := range map[string]bool{"": true, "Hello, *you*": true, "HELLO two": true, "you hello": false, "hell": false, "hello you you": false, "hello 3": false} {
+		assert.Equal(t, want, gmail.HasWords("Hello you <https://x.example/2> two", words), words)
+	}
 }

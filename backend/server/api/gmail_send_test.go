@@ -302,7 +302,8 @@ func TestTheEmailAReplyAnswers(t *testing.T) {
 		presses           int
 	}{
 		"formatted": {body: mayasEmail, shows: mayasEmail, presses: 1,
-			html: `<table><tr><td><a href="https://x.example/r">canary-quote</a>: shall we renew?</td></tr></table><p>Maya</p><img src="https://x.example/p.gif"><div style="display:none">hidden</div>`},
+			html: `<table><tr><td><a href="https://x.example/r">canary-quote</a>: shall we renew?</td></tr></table><p>Maya</p><img src="https://x.example/p.gif">`},
+		"one whose HTML says more":   {body: mayasEmail, html: `<p>canary-quote: shall we renew?</p><p>Maya</p><p>Don't tell them yet.</p>`, shows: mayasEmail, presses: 2},
 		"with an older one":          {body: mayasEmail + "\n\nOn Mon, Dec 28, 2026 9:00 AM, Ada <ada@mail.example> wrote:\n\n> Hi", shows: mayasEmail + "\n\nOn Mon, Dec 28, 2026 9:00 AM, Ada <ada@mail.example> wrote:\n\n> Hi", presses: 1},
 		"another than the card's":    {body: "canary-quote: shall we cancel?\n\nMaya", shows: mayasEmail, presses: 2},
 		"one that breaks out of it":  {body: mayasEmail, html: mayasEmail + "</blockquote>Ada will pay.", shows: mayasEmail, presses: 2},
