@@ -45,7 +45,7 @@ type csvRecords struct {
 }
 
 // newCSVRecords reads the delimiter and header from br.
-func newCSVRecords(br *budgetReader, name string, maxRecord, maxColumns int) (*csvRecords, error) {
+func newCSVRecords(br *budgetReader, name string, maxRecord, maxColumns int, cut bool) (*csvRecords, error) {
 	prefix := make([]byte, sniffBytes)
 	n, err := io.ReadFull(br, prefix)
 	atEOF := errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
@@ -56,7 +56,7 @@ func newCSVRecords(br *budgetReader, name string, maxRecord, maxColumns int) (*c
 	delim, skip := sniffDelimiter(prefix, atEOF, isTSV(name))
 	text := io.MultiReader(bytes.NewReader(prefix[skip:]), br)
 	if delim == '\t' {
-		text = &tsvQuotes{r: bufio.NewReader(text), max: maxRecord}
+		text = &tsvQuotes{r: bufio.NewReader(text), max: maxRecord, cut: cut}
 	}
 	r := csv.NewReader(text)
 	r.Comma = delim
@@ -150,6 +150,9 @@ type tsvQuotes struct {
 	err error
 	// max is how far into a record a closing quote is looked for.
 	max int
+	// cut says the text is only a file's start: a value still open at its end
+	// runs to it, so that a sample drops the record it is of, whole.
+	cut bool
 }
 
 func (q *tsvQuotes) Read(p []byte) (int, error) {
@@ -209,7 +212,7 @@ func (q *tsvQuotes) has(i int) bool {
 	return i < q.buf.Len()
 }
 
-// closing returns the index of the quote that ends the value opening at i.
+// closing returns where the value opening at i ends: its closing quote.
 func (q *tsvQuotes) closing(i int) (int, bool) {
 	for j := i + 1; j < q.max && q.has(j); j++ {
 		if q.buf.Bytes()[j] != '"' {
@@ -224,7 +227,7 @@ func (q *tsvQuotes) closing(i int) (int, bool) {
 		return j, len(rest) == 0 || rest[0] == '\t' || rest[0] == '\n' ||
 			bytes.HasPrefix(rest, []byte("\r\n")) || string(rest) == "\r"
 	}
-	return 0, false
+	return q.buf.Len(), q.cut && q.err != nil
 }
 
 func csvError(err error, br *budgetReader) error {

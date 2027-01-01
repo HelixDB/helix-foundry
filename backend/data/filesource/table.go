@@ -473,7 +473,7 @@ func scanCSVAs(ctx context.Context, f File, total *budget, lim Limits, fs *fileS
 		return err
 	}
 	defer closeText()
-	recs, err := newCSVRecords(newBudgetReader(ctx, text, total, lim.MaxRecordBytes), f.Name, lim.MaxRecordBytes, lim.MaxColumns)
+	recs, err := newCSVRecords(newBudgetReader(ctx, text, total, lim.MaxRecordBytes), f.Name, lim.MaxRecordBytes, lim.MaxColumns, false)
 	if err != nil {
 		return err
 	}
@@ -523,7 +523,7 @@ func (s *Schema) openCSV(ctx context.Context, p *filePlan, total *budget) (rowSo
 	if err != nil {
 		return nil, err
 	}
-	recs, err := newCSVRecords(newBudgetReader(ctx, text, total, s.lim.MaxRecordBytes), p.file.Name, s.lim.MaxRecordBytes, s.lim.MaxColumns)
+	recs, err := newCSVRecords(newBudgetReader(ctx, text, total, s.lim.MaxRecordBytes), p.file.Name, s.lim.MaxRecordBytes, s.lim.MaxColumns, false)
 	if err != nil {
 		closeText()
 		return nil, err
