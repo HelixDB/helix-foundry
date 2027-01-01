@@ -60,10 +60,41 @@ func oracleReader(t *testing.T, code, cursors, schema string) (fixture, string, 
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
 		}
+		// A sync's read-only transaction can't read a table made in the last
+		// few seconds (ORA-01466), so a new table is waited for.
+		if rest, ok := strings.CutPrefix(statement, "CREATE TABLE "); ok {
+			table, _, _ := strings.Cut(rest, " ")
+			for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+				err := oracleReadOnly(t, db, table)
+				if err == nil {
+					break
+				}
+				if !strings.Contains(err.Error(), "ORA-01466") || time.Now().After(deadline) {
+					t.Fatalf("read the new table %s: %v", table, err)
+				}
+			}
+		}
 	}
 	settings := fmt.Sprintf(`{"host":%q,"port":%d,"service_name":%q,"user":%q,"disable_tls":true,"schemas":[%q],"cursor_columns":%s}`,
 		host, port, service, name, schema, cursors)
 	return newFixture(t, "http://unused", "oracle", strings.ReplaceAll(settings, "$S", name), plan{code: code}), name, exec
+}
+
+// oracleReadOnly reads table as a sync does, in a read-only transaction.
+func oracleReadOnly(t *testing.T, db *sql.DB, table string) error {
+	t.Helper()
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(t.Context(), "SET TRANSACTION READ ONLY"); err != nil {
+		return err
+	}
+	var n int
+	err = conn.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table).Scan(&n)
+	_, end := conn.ExecContext(t.Context(), "COMMIT")
+	return errors.Join(err, end)
 }
 
 // TestOracleSyncs runs Oracle through the syncer: Pro reads every table in
