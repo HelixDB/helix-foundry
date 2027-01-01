@@ -62,6 +62,9 @@ type auditEntry struct {
 	count auditPath
 	// only, when set, says which calls are recorded.
 	only func(proto.Message) bool
+	// onlyStaged is an inTx entry whose successful call may change nothing
+	// (a second press of Send): one its store staged no event of has none.
+	onlyStaged bool
 
 	// Set by resolve.
 	changedFields []protoreflect.FieldDescriptor
@@ -87,8 +90,9 @@ const (
 	// decision is recorded on the public side.
 	skipInternalDoor
 	// skipPersonal is how a person keeps their own Founder threads (pins,
-	// groups, settle marks and their auto-settle setting): it changes
-	// nothing of the workspace's and no one else sees it.
+	// groups, settle marks, their auto-settle setting and an email they
+	// closed unsent): it changes nothing of the workspace's and no one else
+	// sees it.
 	skipPersonal
 	// skipWorkspaceGone deletes the workspace whose log would record it: a
 	// deleted workspace's log is read by no one.
@@ -401,6 +405,14 @@ var auditRecorded = map[string]auditEntry{
 		resource: audit.ResourceTypeGmailAccount, id: fromStore},
 	foundryv1.FoundryService_DeleteFoundryGmail_FullMethodName: {action: audit.ActionGmailDisconnected, durability: inTx,
 		resource: audit.ResourceTypeGmailAccount, id: fromStore},
+	// A person's press of Send, not that it went, and once an email: their
+	// answers to Google's questions about it are of the same press.
+	foundryv1.FoundryService_SendFoundryGmailDraft_FullMethodName: {action: audit.ActionGmailSendPressed, durability: inTx,
+		resource: audit.ResourceTypeGmailAccount, id: fromStore, onlyStaged: true,
+		only: func(m proto.Message) bool {
+			r, ok := m.(*foundryv1.SendFoundryGmailDraftRequest)
+			return ok && r.GetEmail() != nil
+		}},
 	foundryv1.FoundryService_StartFoundryRelayLink_FullMethodName: {action: audit.ActionRelayLinkStarted, durability: inTx,
 		resource: audit.ResourceTypeRelay, id: theWorkspace},
 	foundryv1.FoundryService_CompleteFoundryRelayLink_FullMethodName: {action: audit.ActionRelayLinked, durability: inTx,
@@ -513,6 +525,7 @@ var auditSkipped = map[auditSkipReason][]string{
 		foundryv1.FoundryService_GetFoundryAnswerSettings_FullMethodName,
 		foundryv1.FoundryService_GetFoundrySlackUserSearch_FullMethodName,
 		foundryv1.FoundryService_GetFoundryGmail_FullMethodName,
+		foundryv1.FoundryService_GetFoundryGmailDraft_FullMethodName,
 		foundryv1.FoundryService_GetFoundryEnrichment_FullMethodName,
 		foundryv1.FoundryService_GetFoundryAI_FullMethodName,
 		foundryv1.FoundryService_ListFoundryOllamaModels_FullMethodName,
@@ -561,6 +574,7 @@ var auditSkipped = map[auditSkipReason][]string{
 		foundryv1.FoundryService_UpdateFoundryAgentThreadGroup_FullMethodName,
 		foundryv1.FoundryService_DeleteFoundryAgentThreadGroup_FullMethodName,
 		foundryv1.FoundryService_SetFoundryAgentThreadSettings_FullMethodName,
+		foundryv1.FoundryService_CloseFoundryGmailDraft_FullMethodName,
 	},
 	skipWorkspaceGone: {
 		directoryv1.DirectoryService_DeleteWorkspace_FullMethodName,

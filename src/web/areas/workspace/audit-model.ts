@@ -703,6 +703,10 @@ export const ACTION_LABELS: Record<
     label: "Disconnected Gmail",
     area: "FOUNDRY_AUDIT_AREA_GMAIL",
   },
+  FOUNDRY_AUDIT_ACTION_GMAIL_SEND_PRESSED: {
+    label: "Pressed Send on an email Founder drafted",
+    area: "FOUNDRY_AUDIT_AREA_GMAIL",
+  },
 };
 
 // ---------------------------------------------------------------- Keys

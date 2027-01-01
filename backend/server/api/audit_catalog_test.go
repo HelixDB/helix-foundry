@@ -69,7 +69,7 @@ func TestEveryMethodIsCatalogued(t *testing.T) {
 			t.Errorf("the audit catalog names %s, which no service serves", method)
 		}
 	}
-	if len(served) != 243 || len(entries()) != 130 {
+	if len(served) != 246 || len(entries()) != 131 {
 		t.Errorf("%d methods, %d recorded: update the counts with the catalog", len(served), len(entries()))
 	}
 }
@@ -93,6 +93,7 @@ var auditPinnedSkips = map[string]auditSkipReason{
 	foundryv1.FoundryService_UpdateFoundryAgentThreadGroup_FullMethodName:       skipPersonal,
 	foundryv1.FoundryService_DeleteFoundryAgentThreadGroup_FullMethodName:       skipPersonal,
 	foundryv1.FoundryService_SetFoundryAgentThreadSettings_FullMethodName:       skipPersonal,
+	foundryv1.FoundryService_CloseFoundryGmailDraft_FullMethodName:              skipPersonal,
 	foundryv1.FoundryEventsService_CallFoundryGateway_FullMethodName:            skipInternalDoor,
 	foundryv1.FoundryEventsService_CreateFoundryReminder_FullMethodName:         skipInternalDoor,
 	foundryv1.FoundryEventsService_StopFoundryReminders_FullMethodName:          skipInternalDoor,
@@ -173,7 +174,8 @@ func TestPathsResolve(t *testing.T) {
 				t.Errorf("%s keeps %s", method, p.key())
 			}
 		}
-		if e.only != nil && method != foundryv1.FoundryService_ExportFoundryAuditEvents_FullMethodName {
+		if e.only != nil && method != foundryv1.FoundryService_ExportFoundryAuditEvents_FullMethodName &&
+			method != foundryv1.FoundryService_SendFoundryGmailDraft_FullMethodName {
 			t.Errorf("%s records only some calls", method)
 		}
 	}
@@ -309,6 +311,7 @@ var auditSecuritySet = []string{
 	foundryv1.FoundryService_DeleteFoundrySlackUserSearch_FullMethodName,
 	foundryv1.FoundryService_FinishFoundryGmail_FullMethodName,
 	foundryv1.FoundryService_DeleteFoundryGmail_FullMethodName,
+	foundryv1.FoundryService_SendFoundryGmailDraft_FullMethodName,
 	directoryv1.DirectoryService_CreateServiceCredential_FullMethodName,
 	directoryv1.DirectoryService_RevokeServiceCredential_FullMethodName,
 	directoryv1.DirectoryService_InviteWorkspaceMember_FullMethodName,
@@ -332,7 +335,7 @@ func TestTxEntriesAreSecuritySet(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("inTx entries:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if len(want) != 40 {
+	if len(want) != 41 {
 		t.Fatalf("%d in the security set", len(want))
 	}
 }

@@ -15,8 +15,22 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// scopeRead reads mail and changes nothing: the only Gmail scope asked for.
-const scopeRead = "https://www.googleapis.com/auth/gmail.readonly"
+// The Gmail scopes asked for: scopeRead reads mail and changes nothing;
+// scopeSend, asked for once someone wants to send (Ask), manages drafts and
+// sends.
+const (
+	scopeRead = "https://www.googleapis.com/auth/gmail.readonly"
+	scopeSend = "https://www.googleapis.com/auth/gmail.compose"
+)
+
+// Ask is what a sign-in asks Google for beside reading mail.
+type Ask struct {
+	// Send is saving drafts and sending as them.
+	Send bool
+	// Subject is the Google account already signed in, whose page it is
+	// asked on; "" for any. Google's id of it, so no address is in a URL.
+	Subject string
+}
 
 func (c *Client) oauth() *oauth2.Config {
 	return &oauth2.Config{ClientID: c.id, ClientSecret: c.secret, RedirectURL: c.redirectURI,
@@ -25,12 +39,21 @@ func (c *Client) oauth() *oauth2.Config {
 }
 
 // AuthorizeURL is Google's page asking the person to let Foundry read their
-// Gmail, for state and the PKCE verifier Finish needs. It always asks
-// (prompt=consent), since Google gives a refresh token only then, and for
-// these scopes alone.
-func (c *Client) AuthorizeURL(state, verifier string) string {
-	return c.oauth().AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.S256ChallengeOption(verifier),
-		oauth2.SetAuthURLParam("prompt", "consent"), oauth2.SetAuthURLParam("include_granted_scopes", "false"))
+// Gmail, and send as them when ask says so, for state and the PKCE verifier
+// Finish needs. It always asks (prompt=consent), since Google gives a refresh
+// token only then, and for these scopes alone, together: a refresh token
+// holds what was asked with it.
+func (c *Client) AuthorizeURL(state, verifier string, ask Ask) string {
+	config := c.oauth()
+	if ask.Send {
+		config.Scopes = append(config.Scopes, scopeSend)
+	}
+	options := []oauth2.AuthCodeOption{oauth2.AccessTypeOffline, oauth2.S256ChallengeOption(verifier),
+		oauth2.SetAuthURLParam("prompt", "consent"), oauth2.SetAuthURLParam("include_granted_scopes", "false")}
+	if ask.Subject != "" {
+		options = append(options, oauth2.SetAuthURLParam("login_hint", ask.Subject))
+	}
+	return config.AuthCodeURL(state, options...)
 }
 
 // Grant is what a person let Foundry do, told by an id token Google signed
@@ -42,9 +65,9 @@ type Grant struct {
 	// RefreshToken reads their mail until it is revoked; "" when Google gave
 	// none, and nothing can be kept.
 	RefreshToken string
-	// ReadsMail is that they granted the Gmail scope, which Google lets a
-	// person untick.
-	ReadsMail bool
+	// ReadsMail and SendsMail are that they granted each Gmail scope, which
+	// Google lets a person untick one by one.
+	ReadsMail, SendsMail bool
 	// access revokes a grant that came without a refresh token.
 	access string
 }
@@ -80,8 +103,9 @@ func (c *Client) Exchange(ctx context.Context, code, verifier string) (Grant, er
 		return Grant{}, Error{Kind: KindRejected}
 	}
 	scope, _ := tok.Extra("scope").(string)
+	granted := strings.Fields(scope)
 	return Grant{Subject: idt.Subject, Address: claims.Email, RefreshToken: tok.RefreshToken,
-		ReadsMail: slices.Contains(strings.Fields(scope), scopeRead), access: tok.AccessToken}, nil
+		ReadsMail: slices.Contains(granted, scopeRead), SendsMail: slices.Contains(granted, scopeSend), access: tok.AccessToken}, nil
 }
 
 // certsFetch is the HTTP that fetches the keys Google signs id tokens with,
@@ -99,16 +123,40 @@ func (f *certsFetch) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // AccessToken exchanges a refresh token for an access token, which is used
-// for one read and never kept. KindGrantEnded when Google refuses the
+// for one read or one Send and never kept. KindGrantEnded when Google refuses the
 // refresh token for good.
 func (c *Client) AccessToken(ctx context.Context, refreshToken string) (string, error) {
+	tok, err := c.refresh(ctx, refreshToken)
+	if err != nil {
+		return "", err
+	}
+	return tok.AccessToken, nil
+}
+
+// ErrReadsOnly is a sign-in Google says may read and not send.
+var ErrReadsOnly = errors.New("gmail: the sign-in may only read")
+
+// SendToken is AccessToken for a Send: ErrReadsOnly when what Google says the
+// token may do, as it does at each refresh, holds no sending.
+func (c *Client) SendToken(ctx context.Context, refreshToken string) (string, error) {
+	tok, err := c.refresh(ctx, refreshToken)
+	if err != nil {
+		return "", err
+	}
+	if scope, _ := tok.Extra("scope").(string); scope != "" && !slices.Contains(strings.Fields(scope), scopeSend) {
+		return "", ErrReadsOnly
+	}
+	return tok.AccessToken, nil
+}
+
+func (c *Client) refresh(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
 	ctx, cancel := c.bounded(ctx)
 	defer cancel()
 	tok, err := c.oauth().TokenSource(oidc.ClientContext(ctx, c.http), &oauth2.Token{RefreshToken: refreshToken}).Token()
 	if err != nil {
-		return "", tokenError(err)
+		return nil, tokenError(err)
 	}
-	return tok.AccessToken, nil
+	return tok, nil
 }
 
 // tokenError classifies a token request's failure, dropping what Google

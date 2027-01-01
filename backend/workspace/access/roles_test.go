@@ -37,7 +37,7 @@ func TestUsesNameEveryMethod(t *testing.T) {
 // needs Edit.
 func TestWritesNeedEdit(t *testing.T) {
 	writes := []string{"Create", "Update", "Delete", "Set", "Settle", "Put", "Move", "Revise", "Generate", "Sync", "Test", "Complete",
-		"Revoke", "Stop", "Resume", "Detect", "Send", "Start", "Finish", "Assess", "Execute", "Refresh", "Dismiss", "Ask", "Cancel",
+		"Revoke", "Stop", "Resume", "Detect", "Send", "Start", "Finish", "Assess", "Execute", "Refresh", "Dismiss", "Ask", "Cancel", "Close",
 		"Rate", "Pin", "Publish", "Unpublish", "Approve", "Pause", "Run", "Answer", "Edit", "Authorize", "Unlink", "Disconnect", "Add",
 		"BatchSettle", "Research", "Draft", "Propose", "Verify", "Advise", "Reload", "Retry"}
 	exempt := map[string]bool{

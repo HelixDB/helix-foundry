@@ -68,8 +68,11 @@ type GmailAccount struct {
 	UserID      string
 	// GoogleSub is Google's id of the account, and Address its email
 	// address, which only this person is ever shown.
-	GoogleSub   string
-	Address     string
+	GoogleSub string
+	Address   string
+	// Sends is that Google also lets Foundry save drafts and send as them;
+	// kept of a sign-in that ended, so signing in again asks for it again.
+	Sends       bool
 	ConnectedAt time.Time
 	Status      GmailStatus
 }
@@ -107,6 +110,7 @@ type GmailConnection struct {
 	UserID      string
 	GoogleSub   string
 	Address     string
+	Sends       bool
 }
 
 // Validate checks a sign-in before it is stored.

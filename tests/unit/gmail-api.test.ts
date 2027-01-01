@@ -9,7 +9,7 @@ import {
   disconnectGmail,
   finishGmail,
   forgetChats,
-  gmailConnectWorkspace,
+  gmailConnect,
   gmailFailure,
   gmailFailureCopy,
   gmailQuery,
@@ -83,7 +83,11 @@ describe("what the page shows", () => {
       { availability: "FOUNDRY_GMAIL_AVAILABILITY_OFF" as const },
       { availability: "SOMETHING_NEW" as never },
     ]) {
-      expect(gmailView(g)).toEqual({ offer: "off", kind: "none" });
+      expect(gmailView(g)).toEqual({
+        offer: "off",
+        kind: "none",
+        sendOffered: false,
+      });
       expect(showsGmail(gmailView(g))).toBe(false);
     }
     expect(showsGmail(undefined)).toBe(false);
@@ -98,7 +102,7 @@ describe("what the page shows", () => {
         availability,
         state: "FOUNDRY_GMAIL_STATE_NOT_CONNECTED",
       });
-      expect(view).toEqual({ offer, kind: "none" });
+      expect(view).toEqual({ offer, kind: "none", sendOffered: false });
       expect(showsGmail(view)).toBe(true);
     }
   });
@@ -110,7 +114,12 @@ describe("what the page shows", () => {
       live: true,
       address: ADDRESS,
       connectedAt: "2026-12-01T00:00:00Z",
+      sendOffered: false,
+      sends: false,
     });
+    expect(
+      gmailView({ ...CONNECTED, sendOffered: true, sends: true }),
+    ).toMatchObject({ sendOffered: true, sends: true });
     for (const availability of [
       "FOUNDRY_GMAIL_AVAILABILITY_OFF",
       "FOUNDRY_GMAIL_AVAILABILITY_OWN_AI_PROVIDER",
@@ -132,7 +141,11 @@ describe("what the page shows", () => {
       new ApiError("unimplemented", 501, 12),
     ]) {
       call.mockRejectedValueOnce(e);
-      expect(await q.queryFn()).toEqual({ offer: "off", kind: "none" });
+      expect(await q.queryFn()).toEqual({
+        offer: "off",
+        kind: "none",
+        sendOffered: false,
+      });
     }
     // A session that ended, a busy or failing WFE or the network isn't the
     // route's refusal.
@@ -171,19 +184,19 @@ describe("where Start keeps the workspace", () => {
     call.mockResolvedValueOnce({
       authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth?state=s",
     });
-    expect(await startGmail("ws_1", storage, NOW)).toBe(
+    expect(await startGmail("ws_1", storage, {}, NOW)).toBe(
       "https://accounts.google.com/o/oauth2/v2/auth?state=s",
     );
     expect(call).toHaveBeenCalledWith(PATH + ":start", {});
     expect(beacon.mock.calls).toEqual([["gmail_connect_started"]]);
-    expect(gmailConnectWorkspace(storage, NOW + 1000)).toBe("ws_1");
-    expect(
-      gmailConnectWorkspace(storage, NOW + SLACK_RETURN_TTL_MS + 1),
-    ).toBeNull();
+    expect(gmailConnect(storage, NOW + 1000)).toEqual({
+      workspaceId: "ws_1",
+    });
+    expect(gmailConnect(storage, NOW + SLACK_RETURN_TTL_MS + 1)).toBeNull();
     // From the future: a clock that moved, or something forged.
-    expect(gmailConnectWorkspace(storage, NOW - 1)).toBeNull();
+    expect(gmailConnect(storage, NOW - 1)).toBeNull();
     clearGmailConnect(storage);
-    expect(gmailConnectWorkspace(storage, NOW)).toBeNull();
+    expect(gmailConnect(storage, NOW)).toBeNull();
   });
 
   it.each([
@@ -196,12 +209,12 @@ describe("where Start keeps the workspace", () => {
   ])("reads nothing from %s", (raw) => {
     const storage = memory();
     storage.setItem("foundry.gmail.connect.v1", raw);
-    expect(gmailConnectWorkspace(storage, NOW)).toBeNull();
+    expect(gmailConnect(storage, NOW)).toBeNull();
   });
 
   it("reads nothing without the tab's storage", () => {
-    expect(gmailConnectWorkspace(null, NOW)).toBeNull();
-    expect(gmailConnectWorkspace(blocked, NOW)).toBeNull();
+    expect(gmailConnect(null, NOW)).toBeNull();
+    expect(gmailConnect(blocked, NOW)).toBeNull();
     expect(() => clearGmailConnect(blocked)).not.toThrow();
   });
 });
@@ -212,10 +225,10 @@ describe("signing in", () => {
     async (authorizeUrl) => {
       const storage = memory();
       call.mockResolvedValueOnce({ authorizeUrl });
-      await expect(startGmail("ws_1", storage, NOW)).rejects.toThrow(
+      await expect(startGmail("ws_1", storage, {}, NOW)).rejects.toThrow(
         "Google’s page didn’t come back",
       );
-      expect(gmailConnectWorkspace(storage, NOW)).toBeNull();
+      expect(gmailConnect(storage, NOW)).toBeNull();
       expect(beacon).not.toHaveBeenCalled();
     },
   );
@@ -223,7 +236,7 @@ describe("signing in", () => {
   it("doesn't start where the tab can keep nothing: it couldn't finish", async () => {
     for (const storage of [null, blocked]) {
       call.mockResolvedValueOnce({ authorizeUrl: "https://example.com/x" });
-      await expect(startGmail("ws_1", storage, NOW)).rejects.toThrow(
+      await expect(startGmail("ws_1", storage, {}, NOW)).rejects.toThrow(
         "blocks what the sign-in keeps",
       );
     }
@@ -281,6 +294,7 @@ describe("signing in", () => {
     expect(await disconnectGmail("ws_1")).toEqual({
       offer: "offered",
       kind: "none",
+      sendOffered: false,
     });
     expect(call).toHaveBeenCalledWith(PATH, undefined, "DELETE");
     call.mockRejectedValueOnce(new ApiError("not found", 404, 5));

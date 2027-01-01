@@ -675,6 +675,134 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/agent/gmail-drafts/{id}": {
+      "get": {
+        "summary": "An email Founder drafted for the caller in a thread of theirs, which its\nstep's draft_id names (helix_foundry_gmail_draft). These three are for the\nperson themselves, calling from Foundry's site: PERMISSION_DENIED for a\nkey, an agent or anything else that acts as them, Founder included, and\nNOT_FOUND for anyone else's draft.",
+        "description": "Reading it also settles a Send whose answer was lost, once 2 minutes\npassed since: read a SENDING one again until it is something else.",
+        "operationId": "FoundryService_GetFoundryGmailDraft",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryGmailDraftResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/agent/gmail-drafts/{id}:close": {
+      "post": {
+        "summary": "Ends the draft for good, unsent. One being sent, or over, is answered as\nit stands. With the email, FAILED_PRECONDITION FOUNDRY_GMAIL_DRAFT_CHANGED\nfor another revision than the draft's now.",
+        "operationId": "FoundryService_CloseFoundryGmailDraft",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryGmailDraftResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceCloseFoundryGmailDraftBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/agent/gmail-drafts/{id}:send": {
+      "post": {
+        "summary": "Sends the email as the caller, by a draft in their own Gmail, or answers\nthe question Google asked about it. The answer is the draft as it then\nstands, whatever came of it: SENT, ASKING with Google's question, OPEN\nwith why nothing was sent, or SENDING while that isn't known. A draft\nalready sending or over is answered as it stands, and nothing is sent\nagain: never repeat this call. INVALID_ARGUMENT: a recipient that isn't a\nplain address, or past an email's limits. FAILED_PRECONDITION:\nFOUNDRY_GMAIL_DRAFT_CHANGED (another revision than the draft's now),\nFOUNDRY_GMAIL_QUESTION_CLOSED (Google asks something else now, or\nnothing), FOUNDRY_GMAIL_DISABLED, FOUNDRY_AGENT_DISABLED,\nFOUNDRY_GMAIL_SEND_DISABLED, FOUNDRY_GMAIL_NEEDS_SIGN_IN (Google ended\ntheir sign-in), FOUNDRY_GMAIL_NEEDS_SENDING (Google hasn't let Foundry\nsend as them: StartFoundryGmail with send).",
+        "operationId": "FoundryService_SendFoundryGmailDraft",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryGmailDraftResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceSendFoundryGmailDraftBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/agent/host-pairings": {
       "post": {
         "operationId": "FoundryService_CreateFoundryAgentHostPairing",
@@ -1755,7 +1883,8 @@
               "FOUNDRY_AUDIT_ACTION_LOAD_RETRIED",
               "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED",
               "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED",
-              "FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED"
+              "FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED",
+              "FOUNDRY_AUDIT_ACTION_GMAIL_SEND_PRESSED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -2095,7 +2224,8 @@
               "FOUNDRY_AUDIT_ACTION_LOAD_RETRIED",
               "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED",
               "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED",
-              "FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED"
+              "FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED",
+              "FOUNDRY_AUDIT_ACTION_GMAIL_SEND_PRESSED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -4658,7 +4788,7 @@
     },
     "/v1/workspaces/{workspaceId}/foundry/gmail": {
       "get": {
-        "summary": "A person's own Gmail for Founder (foundry.gmail, hosted only, in the\nworkspaces it lists): each member signs in to Google themselves, read\nonly, and Founder then reads their mail live as them, in their own\nthreads, keeping none of it. Every member calls these for themselves, and\nno one's sign-in is answered to anyone else, owners and admins included.\nGet and Delete answer wherever foundry.gmail is off too, so a sign-in kept\nfrom before can be seen and removed.",
+        "summary": "A person's own Gmail for Founder (foundry.gmail, hosted only, in the\nworkspaces it lists): each member signs in to Google themselves, and\nFounder then reads their mail live as them, in their own threads, keeping\nnone of it; and, where foundry.gmail.send is on, drafts emails that only\nthey can send (GetFoundryGmailDraft). Every member calls these for themselves, and\nno one's sign-in is answered to anyone else, owners and admins included.\nGet and Delete answer wherever foundry.gmail is off too, so a sign-in kept\nfrom before can be seen and removed.",
         "description": "The caller's sign-in, and whether the workspace offers one.",
         "operationId": "FoundryService_GetFoundryGmail",
         "responses": {
@@ -4719,7 +4849,7 @@
     },
     "/v1/workspaces/{workspaceId}/foundry/gmail:finish": {
       "post": {
-        "summary": "Finishes the caller's sign-in with what Google returned to the site: the\nstate must be the caller's, of this workspace, unexpired and unspent\n(FOUNDRY_GMAIL_CONNECT_EXPIRED). Google's error in place of a code spends\nthe state and is FOUNDRY_GMAIL_CANCELLED, or FOUNDRY_GMAIL_BLOCKED_BY_ADMIN\nwhen their Google administrator refuses the app. Signing in again to the\nsame Google account keeps the threads that read its mail; to another one\ndeletes them. FAILED_PRECONDITION, besides Start's: FOUNDRY_GMAIL_REFUSED\n(Google refused the code, or gave nothing that can be kept),\nFOUNDRY_GMAIL_SCOPES (reading Gmail wasn't allowed).",
+        "summary": "Finishes the caller's sign-in with what Google returned to the site: the\nstate must be the caller's, of this workspace, unexpired and unspent\n(FOUNDRY_GMAIL_CONNECT_EXPIRED). Google's error in place of a code spends\nthe state and is FOUNDRY_GMAIL_CANCELLED, or FOUNDRY_GMAIL_BLOCKED_BY_ADMIN\nwhen their Google administrator refuses the app. Signing in again to the\nsame Google account keeps the threads that read its mail; to another one\nit is refused while theirs is live (FOUNDRY_GMAIL_OTHER_ACCOUNT), and\ndeletes them once Google has ended it. FAILED_PRECONDITION, besides\nStart's: FOUNDRY_GMAIL_REFUSED (Google refused the code, or gave nothing\nthat can be kept), FOUNDRY_GMAIL_SCOPES (reading Gmail wasn't allowed).\nSending that wasn't allowed is no refusal: FoundryGmail.sends says so.",
         "operationId": "FoundryService_FinishFoundryGmail",
         "responses": {
           "200": {
@@ -4758,7 +4888,7 @@
     },
     "/v1/workspaces/{workspaceId}/foundry/gmail:start": {
       "post": {
-        "summary": "Starts the caller's sign-in: Google's page asking to read their Gmail,\nwhose state is bound to the caller and the workspace for ten minutes,\nonce, and which returns to the site's /gmail/connected.\nFAILED_PRECONDITION: FOUNDRY_GMAIL_DISABLED (foundry.gmail doesn't list\nthe workspace, or a standalone install), FOUNDRY_AGENT_DISABLED (Founder is\noff), FOUNDRY_GMAIL_OWN_AI_PROVIDER (the workspace runs Founder on its own\nAI provider, which mail is never sent to).",
+        "summary": "Starts the caller's sign-in: Google's page asking to read their Gmail,\nand, with send or for someone who let Foundry send before, to manage\ndrafts and send as them, whose state is bound to the caller and the workspace for ten minutes,\nonce, and which returns to the site's /gmail/connected.\nFAILED_PRECONDITION: FOUNDRY_GMAIL_DISABLED (foundry.gmail doesn't list\nthe workspace, or a standalone install), FOUNDRY_AGENT_DISABLED (Founder is\noff), FOUNDRY_GMAIL_OWN_AI_PROVIDER (the workspace runs Founder on its own\nAI provider, which mail is never sent to), and with send\nFOUNDRY_GMAIL_SEND_DISABLED (foundry.gmail.send is off).",
         "operationId": "FoundryService_StartFoundryGmail",
         "responses": {
           "200": {
@@ -9569,6 +9699,20 @@
       "type": "object",
       "description": "CancelOntologyGenerationRequest ends a generation that is queued, running\nor waiting for answers, storing no draft, so the ontology may generate\nagain; a running one's turn stops at the worker's next lease renewal. One\nthat ended is FAILED_PRECONDITION. It needs what GenerateOntology needs."
     },
+    "FoundryServiceCloseFoundryGmailDraftBody": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The revision the page shows, with email."
+        },
+        "email": {
+          "$ref": "#/definitions/v1FoundryGmailEmail",
+          "description": "The email as the page shows it, which the draft keeps; without it, the\ndraft keeps what it says."
+        }
+      }
+    },
     "FoundryServiceCompleteFoundryDocumentUploadBody": {
       "type": "object",
       "description": "CompleteFoundryDocumentUploadRequest checks the bytes PUT to the upload\nURL and marks the document uploaded. Every ontology whose live or current\nload reads its set then reads it, where the caller may write the\nontology's database; reads says what happened for each."
@@ -10322,9 +10466,35 @@
         "effort": {
           "$ref": "#/definitions/v1FoundryAgentEffort",
           "description": "The effort, one the model offers (FoundryAgentModel.efforts);\nINVALID_ARGUMENT otherwise. UNSPECIFIED is the model's default."
+        },
+        "gmailDrafts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryGmailDraftEdit"
+          },
+          "description": "The thread's open emails as the caller left them on the page, which are\nkept with the message, so Founder sees and changes those. With text and\nthread_id only, from their person on Foundry's site, at most 3, each draft\nonce. The message then can't wait for a live turn: it is refused\n(FOUNDRY_AGENT_THREAD_BUSY). FAILED_PRECONDITION\nFOUNDRY_GMAIL_DRAFT_CHANGED for another revision than a draft's now, and\nnothing is queued. One Google asks about is open again when its email\nchanged; one that is being sent, or over, keeps what it says."
         }
       },
       "description": "SendFoundryAgentMessageRequest queues a person's message in their thread,\nor in a new one when thread_id is empty, or their answers to the\nquestions their thread's newest turn asked them. The same client_token\nreturns the turn it queued. A message on Foundry's site (surface\nUNSPECIFIED) sent while the thread has a live turn, an action running or\nmessages waiting is held: it waits, editable (EditFoundryAgentTurn) and\ncancellable, and the oldest held turn is queued once the thread is free;\nat most 5 wait in a thread (FAILED_PRECONDITION, reason\nFOUNDRY_AGENT_QUEUE_FULL). Answers, and a Slack message, sent to such a\nthread are FAILED_PRECONDITION (reason FOUNDRY_AGENT_THREAD_BUSY). The\nuser's hourly messages and answers are RESOURCE_EXHAUSTED; the month's\nbudget FAILED_PRECONDITION, held messages included."
+    },
+    "FoundryServiceSendFoundryGmailDraftBody": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The revision the page shows."
+        },
+        "email": {
+          "$ref": "#/definitions/v1FoundryGmailEmail",
+          "description": "The whole email, exactly as the page shows it: what is sent. A reply's\nsubject is the draft's. When cleaning it would change a character,\nnothing is sent or kept: refusal is CLEANED and the draft's email the\ncleaned one."
+        },
+        "answer": {
+          "$ref": "#/definitions/v1FoundryGmailDraftAnswer",
+          "description": "An answer to Google's question."
+        }
+      }
     },
     "FoundryServiceSetCurrentFoundryLoadBody": {
       "type": "object",
@@ -10488,7 +10658,13 @@
       "type": "object"
     },
     "FoundryServiceStartFoundryGmailBody": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "send": {
+          "type": "boolean",
+          "description": "Ask Google to let Foundry manage drafts and send email as them too."
+        }
+      }
     },
     "FoundryServiceStartFoundryRelayLinkBody": {
       "type": "object"
@@ -13859,7 +14035,8 @@
         "FOUNDRY_AUDIT_ACTION_LOAD_RETRIED",
         "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED",
         "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED",
-        "FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED"
+        "FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED",
+        "FOUNDRY_AUDIT_ACTION_GMAIL_SEND_PRESSED"
       ],
       "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
       "description": "FoundryAuditAction is what an audit event records: one value per kind of\nchange, named by its stored key (FOUNDRY_AUDIT_ACTION_ and the key in\ncapitals). Values are only ever added, never renumbered or renamed: a\nstored key outlives the release that wrote it. A key this release doesn't\nknow reads as UNSPECIFIED."
@@ -15634,6 +15811,14 @@
           "type": "string",
           "format": "date-time",
           "description": "When they last signed in; unset when not connected."
+        },
+        "sends": {
+          "type": "boolean",
+          "description": "Google lets Foundry manage drafts and send email as them, which it does\nonly when they press Send."
+        },
+        "sendOffered": {
+          "type": "boolean",
+          "description": "Founder drafts emails in this workspace, and its people may send them."
         }
       },
       "description": "FoundryGmail is a person's own Gmail sign-in, which Founder reads their mail\nwith as them, live, in their own threads, keeping none of it."
@@ -15649,6 +15834,283 @@
       "default": "FOUNDRY_GMAIL_AVAILABILITY_UNSPECIFIED",
       "description": "FoundryGmailAvailability is whether a member may sign in now, and Founder\nread as them.\n\n - FOUNDRY_GMAIL_AVAILABILITY_OFF: foundry.gmail doesn't list the workspace, Founder is off, or this is a\nstandalone install.\n - FOUNDRY_GMAIL_AVAILABILITY_OWN_AI_PROVIDER: The workspace runs Founder on its own AI provider, which mail is never\nsent to: whoever runs it could read what it is sent."
     },
+    "v1FoundryGmailDraft": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string",
+          "description": "Founder's thread it was drafted in, and the turn that last drafted it,\nwhich shows its card."
+        },
+        "turnId": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/v1FoundryGmailDraftStatus"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Up by one at every change of the email, and at a refusal they must read\nbefore they send again (BELOW, GONE)."
+        },
+        "email": {
+          "$ref": "#/definitions/v1FoundryGmailEmail",
+          "description": "Without a body once sent."
+        },
+        "reply": {
+          "type": "boolean",
+          "description": "It answers a message, whose thread gives its subject."
+        },
+        "below": {
+          "type": "string",
+          "description": "Text Gmail puts under the body, which goes too: the email it answers,\nsay. Shown with the email, it can't be changed."
+        },
+        "why": {
+          "type": "string",
+          "description": "Founder's word on it."
+        },
+        "before": {
+          "$ref": "#/definitions/v1FoundryGmailEmail",
+          "description": "The person's last version, while Founder has changed it since."
+        },
+        "people": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryGmailPerson"
+          },
+          "description": "Who is in the thread a reply answers, the person too. Only while OPEN or\nASKING, as the lines."
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryGmailDraftLine"
+          },
+          "description": "What Foundry points out before the person sends it, first to last."
+        },
+        "question": {
+          "$ref": "#/definitions/v1FoundryGmailDraftQuestion",
+          "description": "What Google asks first; set exactly while ASKING."
+        },
+        "refusal": {
+          "$ref": "#/definitions/v1FoundryGmailDraftRefusal",
+          "description": "Why the last Send sent nothing."
+        },
+        "copies": {
+          "type": "boolean",
+          "description": "An earlier draft of it stayed, or may have, in their Gmail, where Foundry\ncan't delete it."
+        },
+        "address": {
+          "type": "string",
+          "description": "The address it is sent from."
+        },
+        "sending": {
+          "$ref": "#/definitions/v1FoundryGmailSending",
+          "description": "Whether Google lets Foundry send it now."
+        },
+        "draftsUrl": {
+          "type": "string",
+          "description": "Their Gmail's drafts and sent mail, and, once sent, the thread it is in\nwhen Google said; empty when there is none to link."
+        },
+        "sentUrl": {
+          "type": "string"
+        },
+        "threadUrl": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When what it says last changed; while SENDING, when that Send started."
+        }
+      },
+      "description": "FoundryGmailDraft is an email Founder drafted for a person, whom alone it is\nanswered to. Every text of it is untrusted: Founder's, or from an email."
+    },
+    "v1FoundryGmailDraftAnswer": {
+      "type": "object",
+      "properties": {
+        "questionId": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string",
+          "description": "One of its choices' values."
+        }
+      },
+      "description": "FoundryGmailDraftAnswer is the person's answer to FoundryGmailDraft.question."
+    },
+    "v1FoundryGmailDraftEdit": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "email": {
+          "$ref": "#/definitions/v1FoundryGmailEmail"
+        },
+        "steer": {
+          "type": "boolean",
+          "description": "The message is about this draft."
+        }
+      },
+      "description": "FoundryGmailDraftEdit is an open draft as its person left it on the page."
+    },
+    "v1FoundryGmailDraftLine": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/v1FoundryGmailDraftLineKind"
+        },
+        "text": {
+          "type": "string"
+        },
+        "warning": {
+          "type": "boolean",
+          "description": "Else it is a quiet note."
+        },
+        "address": {
+          "type": "string",
+          "description": "The address or the link's host it is about; empty for the email itself."
+        },
+        "host": {
+          "type": "string"
+        }
+      },
+      "description": "FoundryGmailDraftLine is one thing about a draft its person should check, in\nFoundry's words. The page shows one with an address while that is in To or\nCc, case aside, and one with a host while the body still links to it."
+    },
+    "v1FoundryGmailDraftLineKind": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_GMAIL_DRAFT_LINE_KIND_UNSPECIFIED",
+        "FOUNDRY_GMAIL_DRAFT_LINE_KIND_SAME_NAME",
+        "FOUNDRY_GMAIL_DRAFT_LINE_KIND_OUTSIDER",
+        "FOUNDRY_GMAIL_DRAFT_LINE_KIND_FOUND",
+        "FOUNDRY_GMAIL_DRAFT_LINE_KIND_NEW_IN_THREAD",
+        "FOUNDRY_GMAIL_DRAFT_LINE_KIND_FIRST_TIME",
+        "FOUNDRY_GMAIL_DRAFT_LINE_KIND_OTHER_READS",
+        "FOUNDRY_GMAIL_DRAFT_LINE_KIND_LINK",
+        "FOUNDRY_GMAIL_DRAFT_LINE_KIND_MAYBE_SENT"
+      ],
+      "default": "FOUNDRY_GMAIL_DRAFT_LINE_KIND_UNSPECIFIED",
+      "description": "FoundryGmailDraftLineKind is what a line points out.\n\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_SAME_NAME: Another address in the thread has the same name.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_OUTSIDER: It isn't in the thread.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_FOUND: A new email's address that Founder found.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_NEW_IN_THREAD: The person wrote in the thread before, never to it.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_FIRST_TIME: The person never wrote in the thread.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_OTHER_READS: Founder read other email, or the workspace, in this chat.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_LINK: A link Founder added.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_MAYBE_SENT: Whether another draft of this chat, or an earlier version of this one,\nwas sent isn't known. With a refusal of GONE, which says so too."
+    },
+    "v1FoundryGmailDraftQuestion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string",
+          "description": "Google's name for what it asks about: create_draft or send_message."
+        },
+        "message": {
+          "type": "string",
+          "description": "Markdown."
+        },
+        "title": {
+          "type": "string"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAgentGmailChoice"
+          },
+          "description": "Google's, in its order; the one that refuses is DENY_ONCE."
+        }
+      },
+      "description": "FoundryGmailDraftQuestion is what Google asks before it lets Foundry go on\nwith a Send. message and title are Google's words, holding what the email\nsays: untrusted."
+    },
+    "v1FoundryGmailDraftRefusal": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_UNSPECIFIED",
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_DENIED",
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_BLOCKED",
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_LIMIT",
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_REFUSED",
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_AWAY",
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_BELOW",
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_LARGE",
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_DIFFERS",
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_SENDER",
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_GONE",
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_SIGNED_OUT",
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_APPROVAL",
+        "FOUNDRY_GMAIL_DRAFT_REFUSAL_CLEANED"
+      ],
+      "default": "FOUNDRY_GMAIL_DRAFT_REFUSAL_UNSPECIFIED",
+      "description": "FoundryGmailDraftRefusal is why a Send sent nothing.\n\n - FOUNDRY_GMAIL_DRAFT_REFUSAL_DENIED: They told Google not to allow it.\n - FOUNDRY_GMAIL_DRAFT_REFUSAL_BLOCKED: Their Google administrator doesn't let Foundry send.\n - FOUNDRY_GMAIL_DRAFT_REFUSAL_LIMIT: Google takes no more email from them for now.\n - FOUNDRY_GMAIL_DRAFT_REFUSAL_REFUSED: Google refused this email.\n - FOUNDRY_GMAIL_DRAFT_REFUSAL_AWAY: Google couldn't be reached.\n - FOUNDRY_GMAIL_DRAFT_REFUSAL_BELOW: Gmail adds text under the body, now in below: read it, then send again.\n - FOUNDRY_GMAIL_DRAFT_REFUSAL_LARGE: Gmail adds more text than is shown here: reply to this one in Gmail.\n - FOUNDRY_GMAIL_DRAFT_REFUSAL_DIFFERS: The copy in their Gmail drafts was changed there; the next Send makes\nanother.\n - FOUNDRY_GMAIL_DRAFT_REFUSAL_SENDER: Gmail would send it from another of their addresses.\n - FOUNDRY_GMAIL_DRAFT_REFUSAL_GONE: The copy in their Gmail drafts is gone: sent, or deleted. The one refusal\nthat doesn't say nothing was sent.\n - FOUNDRY_GMAIL_DRAFT_REFUSAL_SIGNED_OUT: Google ended their sign-in.\n - FOUNDRY_GMAIL_DRAFT_REFUSAL_APPROVAL: Google still wants an approval: its question lapsed, or can't be shown.\n - FOUNDRY_GMAIL_DRAFT_REFUSAL_CLEANED: Foundry removed hidden characters: check it, then send again. Of the\nanswer to that Send alone, never kept."
+    },
+    "v1FoundryGmailDraftResponse": {
+      "type": "object",
+      "properties": {
+        "draft": {
+          "$ref": "#/definitions/v1FoundryGmailDraft"
+        }
+      }
+    },
+    "v1FoundryGmailDraftStatus": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_GMAIL_DRAFT_STATUS_UNSPECIFIED",
+        "FOUNDRY_GMAIL_DRAFT_STATUS_OPEN",
+        "FOUNDRY_GMAIL_DRAFT_STATUS_SENDING",
+        "FOUNDRY_GMAIL_DRAFT_STATUS_ASKING",
+        "FOUNDRY_GMAIL_DRAFT_STATUS_SENT",
+        "FOUNDRY_GMAIL_DRAFT_STATUS_DONE"
+      ],
+      "default": "FOUNDRY_GMAIL_DRAFT_STATUS_UNSPECIFIED",
+      "description": "FoundryGmailDraftStatus is where a draft stands.\n\n - FOUNDRY_GMAIL_DRAFT_STATUS_OPEN: It may be changed, sent or closed.\n - FOUNDRY_GMAIL_DRAFT_STATUS_SENDING: A Send holds it.\n - FOUNDRY_GMAIL_DRAFT_STATUS_ASKING: Google asks its person first. It may still be changed, sent or closed.\n - FOUNDRY_GMAIL_DRAFT_STATUS_SENT: Google took it: a bounce arrives in their inbox. Final.\n - FOUNDRY_GMAIL_DRAFT_STATUS_DONE: They closed it, unsent. Final."
+    },
+    "v1FoundryGmailEmail": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "At most 25 addresses in all."
+        },
+        "cc": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "subject": {
+          "type": "string",
+          "description": "At most 200 characters."
+        },
+        "body": {
+          "type": "string",
+          "description": "At most 10,000 characters."
+        }
+      },
+      "description": "FoundryGmailEmail is what a person sends: plain addresses and plain text."
+    },
+    "v1FoundryGmailPerson": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "As the thread names them, which anyone may forge; empty for none."
+        }
+      },
+      "description": "FoundryGmailPerson is someone in the thread a reply answers."
+    },
     "v1FoundryGmailResponse": {
       "type": "object",
       "properties": {
@@ -15656,6 +16118,18 @@
           "$ref": "#/definitions/v1FoundryGmail"
         }
       }
+    },
+    "v1FoundryGmailSending": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_GMAIL_SENDING_UNSPECIFIED",
+        "FOUNDRY_GMAIL_SENDING_READY",
+        "FOUNDRY_GMAIL_SENDING_NEEDS_PERMISSION",
+        "FOUNDRY_GMAIL_SENDING_NEEDS_SIGN_IN",
+        "FOUNDRY_GMAIL_SENDING_OFF"
+      ],
+      "default": "FOUNDRY_GMAIL_SENDING_UNSPECIFIED",
+      "description": "FoundryGmailSending is whether a person's email can be sent now.\n\n - FOUNDRY_GMAIL_SENDING_NEEDS_PERMISSION: Google hasn't let Foundry send as them: StartFoundryGmail with send.\n - FOUNDRY_GMAIL_SENDING_NEEDS_SIGN_IN: Google ended their sign-in: StartFoundryGmail with send.\n - FOUNDRY_GMAIL_SENDING_OFF: Foundry doesn't send in this workspace now."
     },
     "v1FoundryGmailState": {
       "type": "string",

@@ -387,12 +387,18 @@ summary.ag-work-head:focus-visible {
   outline-offset: 1px;
   border-radius: var(--hf-radius-sm);
 }
-/* The model's call between steps: a step's line, with nothing to open. */
-.ag-rail-thinking {
+/* The model's call between steps, and an email it drafted: a step's line,
+   with nothing to open. */
+.ag-rail-thinking,
+.ag-rail-plain {
   display: flex;
+  gap: 6px;
   min-width: 0;
   padding: 1px 0;
   line-height: 20px;
+}
+.ag-rail-plain {
+  color: var(--hf-text-2);
 }
 .ag-rail-text {
   min-width: 0;

@@ -6052,6 +6052,187 @@ message FoundryGmail {
   string address = 3;
   // When they last signed in; unset when not connected.
   google.protobuf.Timestamp connected_at = 4;
+  // Google lets Foundry manage drafts and send email as them, which it does
+  // only when they press Send.
+  bool sends = 5;
+  // Founder drafts emails in this workspace, and its people may send them.
+  bool send_offered = 6;
+}
+
+// FoundryGmailEmail is what a person sends: plain addresses and plain text.
+message FoundryGmailEmail {
+  // At most 25 addresses in all.
+  repeated string to = 1;
+  repeated string cc = 2;
+  // At most 200 characters.
+  string subject = 3;
+  // At most 10,000 characters.
+  string body = 4;
+}
+
+// FoundryGmailDraft is an email Founder drafted for a person, whom alone it is
+// answered to. Every text of it is untrusted: Founder's, or from an email.
+message FoundryGmailDraft {
+  string id = 1;
+  // Founder's thread it was drafted in, and the turn that last drafted it,
+  // which shows its card.
+  string thread_id = 2;
+  string turn_id = 3;
+  FoundryGmailDraftStatus status = 4;
+  // Up by one at every change of the email, and at a refusal they must read
+  // before they send again (BELOW, GONE).
+  int32 revision = 5;
+  // Without a body once sent.
+  FoundryGmailEmail email = 6;
+  // It answers a message, whose thread gives its subject.
+  bool reply = 7;
+  // Text Gmail puts under the body, which goes too: the email it answers,
+  // say. Shown with the email, it can't be changed.
+  string below = 8;
+  // Founder's word on it.
+  string why = 9;
+  // The person's last version, while Founder has changed it since.
+  FoundryGmailEmail before = 10;
+  // Who is in the thread a reply answers, the person too. Only while OPEN or
+  // ASKING, as the lines.
+  repeated FoundryGmailPerson people = 11;
+  // What Foundry points out before the person sends it, first to last.
+  repeated FoundryGmailDraftLine lines = 12;
+  // What Google asks first; set exactly while ASKING.
+  FoundryGmailDraftQuestion question = 13;
+  // Why the last Send sent nothing.
+  FoundryGmailDraftRefusal refusal = 14;
+  // An earlier draft of it stayed, or may have, in their Gmail, where Foundry
+  // can't delete it.
+  bool copies = 15;
+  // The address it is sent from.
+  string address = 16;
+  // Whether Google lets Foundry send it now.
+  FoundryGmailSending sending = 17;
+  // Their Gmail's drafts and sent mail, and, once sent, the thread it is in
+  // when Google said; empty when there is none to link.
+  string drafts_url = 18;
+  string sent_url = 19;
+  string thread_url = 20;
+  // When what it says last changed; while SENDING, when that Send started.
+  google.protobuf.Timestamp updated_at = 21;
+}
+
+// FoundryGmailDraftStatus is where a draft stands.
+enum FoundryGmailDraftStatus {
+  FOUNDRY_GMAIL_DRAFT_STATUS_UNSPECIFIED = 0;
+  // It may be changed, sent or closed.
+  FOUNDRY_GMAIL_DRAFT_STATUS_OPEN = 1;
+  // A Send holds it.
+  FOUNDRY_GMAIL_DRAFT_STATUS_SENDING = 2;
+  // Google asks its person first. It may still be changed, sent or closed.
+  FOUNDRY_GMAIL_DRAFT_STATUS_ASKING = 3;
+  // Google took it: a bounce arrives in their inbox. Final.
+  FOUNDRY_GMAIL_DRAFT_STATUS_SENT = 4;
+  // They closed it, unsent. Final.
+  FOUNDRY_GMAIL_DRAFT_STATUS_DONE = 5;
+}
+
+// FoundryGmailSending is whether a person's email can be sent now.
+enum FoundryGmailSending {
+  FOUNDRY_GMAIL_SENDING_UNSPECIFIED = 0;
+  FOUNDRY_GMAIL_SENDING_READY = 1;
+  // Google hasn't let Foundry send as them: StartFoundryGmail with send.
+  FOUNDRY_GMAIL_SENDING_NEEDS_PERMISSION = 2;
+  // Google ended their sign-in: StartFoundryGmail with send.
+  FOUNDRY_GMAIL_SENDING_NEEDS_SIGN_IN = 3;
+  // Foundry doesn't send in this workspace now.
+  FOUNDRY_GMAIL_SENDING_OFF = 4;
+}
+
+// FoundryGmailDraftRefusal is why a Send sent nothing.
+enum FoundryGmailDraftRefusal {
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_UNSPECIFIED = 0;
+  // They told Google not to allow it.
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_DENIED = 1;
+  // Their Google administrator doesn't let Foundry send.
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_BLOCKED = 2;
+  // Google takes no more email from them for now.
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_LIMIT = 3;
+  // Google refused this email.
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_REFUSED = 4;
+  // Google couldn't be reached.
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_AWAY = 5;
+  // Gmail adds text under the body, now in below: read it, then send again.
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_BELOW = 6;
+  // Gmail adds more text than is shown here: reply to this one in Gmail.
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_LARGE = 7;
+  // The copy in their Gmail drafts was changed there; the next Send makes
+  // another.
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_DIFFERS = 8;
+  // Gmail would send it from another of their addresses.
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_SENDER = 9;
+  // The copy in their Gmail drafts is gone: sent, or deleted. The one refusal
+  // that doesn't say nothing was sent.
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_GONE = 10;
+  // Google ended their sign-in.
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_SIGNED_OUT = 11;
+  // Google still wants an approval: its question lapsed, or can't be shown.
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_APPROVAL = 12;
+  // Foundry removed hidden characters: check it, then send again. Of the
+  // answer to that Send alone, never kept.
+  FOUNDRY_GMAIL_DRAFT_REFUSAL_CLEANED = 13;
+}
+
+// FoundryGmailPerson is someone in the thread a reply answers.
+message FoundryGmailPerson {
+  string address = 1;
+  // As the thread names them, which anyone may forge; empty for none.
+  string name = 2;
+}
+
+// FoundryGmailDraftLine is one thing about a draft its person should check, in
+// Foundry's words. The page shows one with an address while that is in To or
+// Cc, case aside, and one with a host while the body still links to it.
+message FoundryGmailDraftLine {
+  FoundryGmailDraftLineKind kind = 1;
+  string text = 2;
+  // Else it is a quiet note.
+  bool warning = 3;
+  // The address or the link's host it is about; empty for the email itself.
+  string address = 4;
+  string host = 5;
+}
+
+// FoundryGmailDraftLineKind is what a line points out.
+enum FoundryGmailDraftLineKind {
+  FOUNDRY_GMAIL_DRAFT_LINE_KIND_UNSPECIFIED = 0;
+  // Another address in the thread has the same name.
+  FOUNDRY_GMAIL_DRAFT_LINE_KIND_SAME_NAME = 1;
+  // It isn't in the thread.
+  FOUNDRY_GMAIL_DRAFT_LINE_KIND_OUTSIDER = 2;
+  // A new email's address that Founder found.
+  FOUNDRY_GMAIL_DRAFT_LINE_KIND_FOUND = 3;
+  // The person wrote in the thread before, never to it.
+  FOUNDRY_GMAIL_DRAFT_LINE_KIND_NEW_IN_THREAD = 4;
+  // The person never wrote in the thread.
+  FOUNDRY_GMAIL_DRAFT_LINE_KIND_FIRST_TIME = 5;
+  // Founder read other email, or the workspace, in this chat.
+  FOUNDRY_GMAIL_DRAFT_LINE_KIND_OTHER_READS = 6;
+  // A link Founder added.
+  FOUNDRY_GMAIL_DRAFT_LINE_KIND_LINK = 7;
+  // Whether another draft of this chat, or an earlier version of this one,
+  // was sent isn't known. With a refusal of GONE, which says so too.
+  FOUNDRY_GMAIL_DRAFT_LINE_KIND_MAYBE_SENT = 8;
+}
+
+// FoundryGmailDraftQuestion is what Google asks before it lets Foundry go on
+// with a Send. message and title are Google's words, holding what the email
+// says: untrusted.
+message FoundryGmailDraftQuestion {
+  string id = 1;
+  // Google's name for what it asks about: create_draft or send_message.
+  string tool = 2;
+  // Markdown.
+  string message = 3;
+  string title = 4;
+  // Google's, in its order; the one that refuses is DENY_ONCE.
+  repeated FoundryAgentGmailChoice choices = 5;
 }
 
 // FoundryGmailAvailability is whether a member may sign in now, and Founder

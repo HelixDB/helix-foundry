@@ -13,6 +13,7 @@ import {
 import { signInPath } from "../shared/return-path";
 import { SESSION_EXPIRES_HEADER } from "../shared/session-contract";
 import { signedOut, type Refusal } from "./analytics";
+import { forgetEdits } from "./areas/agent/gmail-draft-edits";
 
 // Every WFE call goes through the same-origin /papi BFF, which adds the
 // session's bearer token: `api("/v1/whoami")` reaches the WFE's /v1/whoami.
@@ -370,6 +371,8 @@ export async function signOut() {
     // Without a session there is nothing to end: go to sign-in anyway.
   }
   clearCsrfToken();
+  // What they changed on an email Founder drafted is theirs alone.
+  forgetEdits();
   // Its analytics never keep the page from leaving.
   await signedOut().catch(() => undefined);
   window.location.assign(target);
