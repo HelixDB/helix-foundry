@@ -36,6 +36,7 @@ import * as AI from "./ai-api";
 import { OwnKeyGate } from "./ai-gate";
 import { ChoiceCard } from "./choice-card";
 import { isProRequired } from "./pro-gate";
+import { usageKey } from "./usage";
 
 // Settings › AI models: where the workspace's drafts,
 // document reads and questions run. Hosted, that is the default unless an
@@ -155,6 +156,12 @@ export function AiTab() {
     }
     watched.current = undefined;
   }, [ai, notify]);
+  // Work on a key of the workspace's own isn't counted against its plan: how
+  // much is used says which it is now, so it is read again as that changes.
+  const source = ai && AI.inForce(ai).source;
+  useEffect(() => {
+    if (source) void qc.invalidateQueries({ queryKey: usageKey(id) });
+  }, [source, id, qc]);
   // The key this tab saved, with the save it went with: the form that
   // starts from that save, once it is the setting, holds it still.
   const [saved, setSaved] = useState<{ id: string; key: string }>();

@@ -2284,7 +2284,7 @@ export function runImpact(o: FoundryAutomationRunOntology): RunImpact {
     case "skipped":
       return {
         kind: "skipped",
-        text: "Not assessed: the month’s budget is spent",
+        text: "Not assessed: there was no AI left for it",
       };
     default:
       return { kind: "unassessed", text: "Not assessed" };

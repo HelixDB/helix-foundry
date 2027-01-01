@@ -817,30 +817,21 @@ describe("what a remap reads again", () => {
   });
 
   it("says it in a line beside the cost", () => {
-    expect(rereadText(8, [], ["General"], 20)).toBeNull();
-    expect(rereadText(8, ["contracts"], ["General"], 20)).toBe(
-      "v8 changes what `contracts` reads, so every document of General is read again (within the $20 cap).",
+    expect(rereadText(8, [], ["General"])).toBeNull();
+    expect(rereadText(8, ["contracts"], ["General"])).toBe(
+      "v8 changes what `contracts` reads, so every document of General is read again (within a load’s spending cap).",
     );
     expect(
-      rereadText(
-        8,
-        ["mentions", "renewal_letters"],
-        ["Mentions", "Renewals"],
-        20,
-      ),
+      rereadText(8, ["mentions", "renewal_letters"], ["Mentions", "Renewals"]),
     ).toBe(
-      "v8 changes what `mentions` and `renewal_letters` read, so every document of Mentions and Renewals is read again (within the $20 cap).",
+      "v8 changes what `mentions` and `renewal_letters` read, so every document of Mentions and Renewals is read again (within a load’s spending cap).",
     );
     // The sets not read yet: the line still says it, without their names.
-    expect(rereadText(3, ["contracts"], [], 5)).toBe(
-      "v3 changes what `contracts` reads, so every document it reads is read again (within the $5 cap).",
-    );
-    expect(rereadText(3, ["a", "b"], [], 5)).toBe(
-      "v3 changes what `a` and `b` read, so every document they read is read again (within the $5 cap).",
-    );
-    // An install's cap is its settings', which the site can't read.
     expect(rereadText(3, ["contracts"], [])).toBe(
       "v3 changes what `contracts` reads, so every document it reads is read again (within a load’s spending cap).",
+    );
+    expect(rereadText(3, ["a", "b"], [])).toBe(
+      "v3 changes what `a` and `b` read, so every document they read is read again (within a load’s spending cap).",
     );
   });
 });
@@ -1207,17 +1198,16 @@ describe("the dialog's words", () => {
       changed: false,
       preselected: false,
     }));
-    expect(reloadCostText(rows, ["billing"], 20)).toBe(
-      "Re-reads 3 tables; other subgraphs stay as loaded; documents waiting are read within the $20 cap.",
+    expect(reloadCostText(rows, ["billing"])).toBe(
+      "Re-reads 3 tables; other subgraphs stay as loaded; documents waiting are read within a load’s spending cap.",
     );
-    expect(reloadCostText(rows, ["billing", "core"], 20)).toMatch(
+    expect(reloadCostText(rows, ["billing", "core"])).toMatch(
       /^Re-reads 6 tables;/,
     );
     // A row without tables counts none, and nothing selected none.
     expect(
-      reloadCostText([{ ...rows[0], row: { name: "usage" } }], ["usage"], 20),
+      reloadCostText([{ ...rows[0], row: { name: "usage" } }], ["usage"]),
     ).toMatch(/^Re-reads 0 tables;/);
-    expect(reloadCostText(rows, [], 5)).toMatch(/within the \$5 cap\.$/);
     expect(reloadCostText(rows, [])).toMatch(/within a load’s spending cap\.$/);
   });
 

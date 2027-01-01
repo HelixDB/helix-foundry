@@ -8,7 +8,12 @@ import {
   limitSections,
   type LimitSection,
 } from "@/web/areas/workspace/limits";
-import { aiUsage, usageQuery } from "@/web/areas/workspace/usage";
+import {
+  aiUsage,
+  usageQuery,
+  usedUpText,
+  workOf,
+} from "@/web/areas/workspace/usage";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
 import { db, resetState } from "../../mock/state";
@@ -124,6 +129,105 @@ describe("aiUsage", () => {
       ["FOUNDRY_AI_WORK_CHECKS", "Checks", "under 1%"],
       ["FOUNDRY_AI_WORK_UNSPECIFIED", "Other work", "5%"],
       ["FOUNDRY_AI_WORK_UNSPECIFIED", "Other work", "2%"],
+    ]);
+  });
+});
+
+describe("usedUpText", () => {
+  const ai = { usedUp: true, resetsAt: "2027-01-14T23:30:00Z" },
+    stopped =
+      "This workspace has used its AI for this period, so questions, Founder, loads, drafts and agents have stopped.",
+    day = new Date("2027-02-01T00:00:00Z"),
+    paid = { periodEnd: day, next: null };
+
+  it("says what each role can do on each plan", () => {
+    for (const [plan, owner, admin, member] of [
+      [
+        { state: "renewing", tier: "pro", ...paid },
+        "To go on now, upgrade to Max or add your own model key.",
+        "To go on now, upgrade to Max or ask an owner to add a model key.",
+        "An owner can upgrade to Max or add a model key.",
+      ],
+      [
+        { state: "ending", tier: "max", ...paid },
+        "To go on now, add your own model key.",
+        "To go on now, ask an owner to add a model key.",
+        "An owner can add a model key.",
+      ],
+      // Free, and before a trial starts: a key needs a plan that is sold.
+      ...(
+        [
+          { state: "free" },
+          { state: "scheduled", startsAt: day, endsAt: day },
+        ] as const
+      ).map(
+        (plan) =>
+          [
+            plan,
+            "To go on now, upgrade to Pro.",
+            "To go on now, upgrade to Pro.",
+            "An owner can upgrade to Pro.",
+          ] as const,
+      ),
+    ] as const)
+      for (const [role, can] of [
+        ["owner", owner],
+        ["admin", admin],
+        ["member", member],
+      ] as const)
+        expect(usedUpText(ai, plan, role), `${plan.state} ${role}`).toBe(
+          `${stopped} It resets on 14 January. ${can}`,
+        );
+  });
+
+  it("says a trial's is gone, which never starts over", () => {
+    const trial = { state: "trial", endsAt: day } as const;
+    expect(usedUpText(ai, trial, "owner")).toBe(
+      "This workspace has used the AI in its trial. To go on now, subscribe or add your own model key.",
+    );
+    expect(usedUpText(ai, trial, "member")).toBe(
+      "This workspace has used the AI in its trial. An owner can subscribe or add a model key.",
+    );
+  });
+
+  it("names no day it wasn't given", () => {
+    for (const resetsAt of [undefined, null, "", "soon"])
+      expect(usedUpText({ ...ai, resetsAt }, { state: "free" }, "owner")).toBe(
+        `${stopped} To go on now, upgrade to Pro.`,
+      );
+  });
+});
+
+describe("workOf", () => {
+  it("names the work each route that may be refused starts", () => {
+    const W = "/v1/workspaces/w/foundry",
+      O = `${W}/ontologies/o`;
+    expect(
+      [
+        `${O}/questions`,
+        `${W}/agent/turns`,
+        `${W}/company-research`,
+        `${W}/company-research/r:draft-goal`,
+        `${O}/loads`,
+        `${O}/loads/l:continue`,
+        `${W}/documents/d:deep-read`,
+        `${O}:generate`,
+        `${O}/plans:propose`,
+        `${O}/plans/p:continue`,
+        `${O}/generations/g:answer`,
+      ].map(workOf),
+    ).toEqual([
+      "questions",
+      "founder",
+      "founder",
+      "founder",
+      "loads",
+      "loads",
+      "loads",
+      "drafts",
+      "drafts",
+      "drafts",
+      "drafts",
     ]);
   });
 });

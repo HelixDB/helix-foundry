@@ -127,7 +127,7 @@ test("lists the current load's subgraphs and reloads one in place", async ({
     "Also re-reads core’s mapping of a shared table",
   );
   await expect(dialog).toContainText(
-    "other subgraphs stay as loaded; documents waiting are read within the $20 cap.",
+    "other subgraphs stay as loaded; documents waiting are read within a load’s spending cap.",
   );
   // Keep serving is a new load's: it isn't offered here.
   await expect(
@@ -426,7 +426,7 @@ test("a move that changes what a route reads says its documents are read again",
   // Beside the cost, the route whose documents are read again, by its set.
   const line = dialog.getByRole("note").filter({ hasText: "is read again" });
   await expect(line).toHaveText(
-    "v4 changes what contracts reads, so every document of General is read again (within the $20 cap).",
+    "v4 changes what contracts reads, so every document of General is read again (within a load’s spending cap).",
   );
   await expect(line.locator("code")).toHaveText("contracts");
   for (const scheme of ["light", "dark"] as const) {

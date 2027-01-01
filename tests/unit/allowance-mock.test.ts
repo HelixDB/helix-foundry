@@ -5,6 +5,8 @@ import {
   FOUNDRY_AI_ALLOWANCE_USED,
   type FoundryAIAllowance,
 } from "@/shared/wfe";
+import { planSummary } from "@/web/areas/workspace/plan";
+import { usedUpText } from "@/web/areas/workspace/usage";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
 import { guarded } from "../../mock/routes/access";
@@ -226,6 +228,39 @@ describe("what it refuses once it is used up", () => {
     expect(await words()).toBe(
       `${PAID}1 December. To go on now, upgrade to Pro.`,
     );
+  });
+
+  it("is said by the banner in the same words, to every role on every plan", async () => {
+    await load();
+    usedUp();
+    for (const hold of [
+      () => setFoundryPlan("ws_acme", "FOUNDRY_TIER_PRO"),
+      () => setFoundryPlan("ws_acme", "FOUNDRY_TIER_MAX"),
+      () => put({ trial: { endsInDays: 3 } }),
+      () => put({ trial: { startsInDays: 3, endsInDays: 17 } }),
+      () => setFoundryPlan("ws_acme", "FOUNDRY_TIER_FREE"),
+    ]) {
+      hold();
+      const { plan } = (
+        await call("GET", "/v1/foundry/plan?workspaceId=ws_acme")
+      ).body;
+      const summary = planSummary(plan);
+      if (summary.state === "ended") throw new Error("the plan ended");
+      for (const role of ["owner", "admin", "member"] as const) {
+        set({
+          alanRole:
+            role === "admin" ? "WORKSPACE_ROLE_ADMIN" : "WORKSPACE_ROLE_MEMBER",
+        });
+        const said = await ask(
+          `${summary.state}${role}`,
+          role === "owner" ? undefined : "usr_alan",
+        );
+        expect(
+          usedUpText((await ai())!, summary, role),
+          `${summary.state} ${role}`,
+        ).toBe(said.body.message);
+      }
+    }
   });
 
   it("is over once a plan is bought", async () => {

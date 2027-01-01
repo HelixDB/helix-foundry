@@ -18,7 +18,6 @@ import type {
   DatabricksConnectorConfig,
   DatabuddyConnectorConfig,
   DealhubConnectorConfig,
-  DocumentSetConnector,
   EventSourceCapacity,
   EventSourceField,
   EventsConnectorConfig,
@@ -1351,16 +1350,11 @@ export function eventCapacity(
 // ---------------------------------------------------------------- API sources' documents
 
 /**
- * The most pieces an API source's set keeps as documents, and the most (µ$)
- * work no person started may spend extracting them in a UTC month:
- * foundry.events' max_extracted and max_system_usd_per_source_month, the
- * same on every plan. A set says its own (its connector's maxDocuments and
- * maxMonthSystemUsdMicros); these stand in before a source has one.
+ * The most pieces an API source's set keeps as documents (foundry.events'
+ * max_extracted), the same on every plan. A set says its own (its
+ * connector's maxDocuments); this stands in before a source has one.
  */
-export const EVENT_SET_DEFAULTS = {
-  maxDocuments: 500,
-  maxMonthUsdMicros: 5_000_000,
-} as const;
+export const EVENT_SET_DOCUMENTS = 500;
 
 /**
  * An API source's own set (stream `pieces`): its newest pieces as Markdown
@@ -1452,37 +1446,24 @@ export function textFieldProblem(
 /**
  * What saving `next` as an API source's text field does, as its confirm
  * says it, `held` being the one it has: setting or changing it re-reads the
- * newest pieces its set keeps, and extracting them comes out of the set's
- * allowance for the month; clearing it removes their documents at its next
- * sync. Either names `readers`, the ontologies that read its set. `set` is
- * its own (piecesSet), whose numbers win over EVENT_SET_DEFAULTS. The
- * re-read is a sync a person started, which writes its documents even while
- * the set is paused (setSpend's `paused` at `now`); extracting them then
- * waits for the 1st of next month, or for a load a person starts, and until
- * then the graph keeps what it read from the old field's text.
+ * newest pieces its set keeps, which extracts them again; clearing it
+ * removes their documents at its next sync. Either names `readers`, the
+ * ontologies that read its set. `set` is its own (piecesSet), whose number
+ * wins over EVENT_SET_DOCUMENTS. The re-read is a sync a person started,
+ * which writes its documents even while the set is paused; the graph then
+ * keeps what it read from the old field's text until extracting goes on.
  *
  * @example
  * textFieldConfirm("", "reply", undefined, ["Support"]).text;
- * // "Foundry re-reads this API source’s newest 500 pieces. Extracting them comes out of its $5 for the month. Support reads them."
+ * // "Foundry re-reads this API source’s newest 500 records and extracts them again. Support reads them."
  */
 export function textFieldConfirm(
   held: string,
   next: string,
   set: FoundryDocumentSet | undefined,
   readers: readonly string[],
-  now = Date.now(),
 ): { title: string; text: string; action: string } {
-  const max = formatNumber(
-      set?.connector?.maxDocuments || EVENT_SET_DEFAULTS.maxDocuments,
-    ),
-    micros = Number(
-      set?.connector?.maxMonthSystemUsdMicros ||
-        EVENT_SET_DEFAULTS.maxMonthUsdMicros,
-    ),
-    usd = Number.isInteger(micros / 1e6)
-      ? `$${micros / 1e6}`
-      : `$${(micros / 1e6).toFixed(2)}`,
-    spend = setSpend(set?.connector, now),
+  const max = formatNumber(set?.connector?.maxDocuments || EVENT_SET_DOCUMENTS),
     read = readers.length
       ? ` ${new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(readers)} ${readers.length === 1 ? "reads" : "read"} them.`
       : "";
@@ -1494,65 +1475,10 @@ export function textFieldConfirm(
     };
   return {
     title: `Use ${next} as the text field?`,
-    text:
-      spend?.level === "paused"
-        ? `Foundry re-reads this API source’s newest ${max} records. Its extraction is paused until ${spend.until}, so ontologies read the new text from then, or from a load a person starts.${read}`
-        : `Foundry re-reads this API source’s newest ${max} records. Extracting them comes out of its ${usd} for the month.${read}`,
+    text: set?.connector?.paused
+      ? `Foundry re-reads this API source’s newest ${max} records. Extracting them is paused, so ontologies read the new text once it goes on.${read}`
+      : `Foundry re-reads this API source’s newest ${max} records and extracts them again.${read}`,
     action: "Save text field",
-  };
-}
-
-/**
- * A set's spend against its allowance this UTC month: `text` says how much
- * of how much; `warn` from 80% (EVENT_CAPACITY_WARNING); `paused` while the
- * WFE says the set is (its `paused`: it holds documents, and its allowance,
- * the workspace's for all its API sources, or the month's share for work no
- * person started is spent), when its syncs write no documents `until` the
- * 1st of next month (UTC), as "November 1".
- */
-export type SetSpend =
-  | { level: "room" | "warn"; text: string }
-  | { level: "paused"; text: string; until: string };
-
-/**
- * What work no person started has spent extracting a set's documents this
- * UTC month, of its allowance: "$1.20 of $5.00 this month". Undefined for a
- * set without an allowance (only an API source's has one). Cents are
- * rounded down, so it never says more was spent than was. A set may be
- * paused with some of its own allowance left (the workspace's is spent), and
- * not paused with none left (it holds no documents, so a sync writes them).
- *
- * @example
- * setSpend({ monthSystemUsdMicros: "1200000", maxMonthSystemUsdMicros: "5000000" });
- * // { level: "room", text: "$1.20 of $5.00 this month" }
- */
-export function setSpend(
-  c: DocumentSetConnector | null | undefined,
-  now = Date.now(),
-): SetSpend | undefined {
-  const spent = Math.max(0, Number(c?.monthSystemUsdMicros) || 0),
-    max = Number(c?.maxMonthSystemUsdMicros || 0);
-  if (!(max > 0)) return undefined;
-  const usd = (micros: number) =>
-      `$${(Math.floor(micros / 10_000) / 100).toFixed(2)}`,
-    text = `${usd(spent)} of ${usd(max)} this month`;
-  if (c?.paused) {
-    const at = new Date(now);
-    return {
-      level: "paused",
-      text,
-      until: new Date(
-        Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1),
-      ).toLocaleDateString("en-US", {
-        month: "long",
-        day: "numeric",
-        timeZone: "UTC",
-      }),
-    };
-  }
-  return {
-    level: spent * 100 >= max * EVENT_CAPACITY_WARNING ? "warn" : "room",
-    text,
   };
 }
 

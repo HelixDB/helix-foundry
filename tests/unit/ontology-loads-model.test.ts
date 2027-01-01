@@ -8,7 +8,7 @@ import type {
   Tenant,
 } from "@/shared/wfe";
 import {
-  LOAD_LIMITS,
+  MAX_UPLOADED_DOCUMENTS,
   budgetStopText,
   continueText,
   databaseChoices,
@@ -79,9 +79,8 @@ describe("continuing a load", () => {
     const failed = continueText(load({ status: "failed", origin: "user" }));
     expect(failed).toContain("What it wrote stays, and only the rest");
     expect(failed).toContain("as they were when it started");
-    expect(failed).toContain(
-      "at most $20 more, within the workspace’s $100 a month",
-    );
+    expect(failed).toContain("up to a load’s cap again");
+    expect(failed).not.toContain("$");
     expect(failed).toContain("becomes the current load once it’s ready");
     expect(
       continueText(load({ status: "failed", origin: "staged" })),
@@ -235,33 +234,15 @@ describe("loads", () => {
     expect(loadRefusal("agent_bundle", undefined)).toBe(
       "This draft isn’t finished.",
     );
-    expect(LOAD_LIMITS).toEqual({
-      jobUsd: 20,
-      monthUsd: 100,
-      documents: 2_000,
-    });
+    expect(MAX_UPLOADED_DOCUMENTS).toBe(2_000);
   });
 
-  it("names no cap's value on an install, whose settings set it", async () => {
+  it("loads any number of uploaded documents on an install", async () => {
     vi.stubEnv("NEXT_PUBLIC_FOUNDRY_MODE", "local");
     vi.resetModules();
     try {
       const own = await import("@/web/areas/ontology/model");
-      expect(own.LOAD_LIMITS).toBeNull();
-      expect(
-        own.budgetStopText(
-          job({
-            status: "budget_exhausted",
-            error: "",
-            progress: { documentsDone: 3 },
-          }),
-        ),
-      ).toBe(
-        "It read 3 documents before reaching its spending cap. What it read is in the database; the documents it didn’t reach are read once it is current.",
-      );
-      const again = own.continueText({ status: "failed" });
-      expect(again).toContain("up to a load’s spending cap again");
-      expect(again).not.toContain("$");
+      expect(own.MAX_UPLOADED_DOCUMENTS).toBeNull();
     } finally {
       vi.unstubAllEnvs();
       vi.resetModules();
@@ -403,7 +384,7 @@ describe("loads", () => {
     expect(phaseLabel(job({ phase: "finishing" }))).toBe("Finishing");
   });
 
-  it("says why a load stopped at a cap: its own words, else the caps", () => {
+  it("says why a load stopped at a cap: its own words, else how far it got", () => {
     expect(
       budgetStopText(
         job({
@@ -434,8 +415,7 @@ describe("loads", () => {
         }),
       ),
     ).toBe("contract.md: reading it would pass the load's $20.00 cap.");
-    // A job that says nothing (an older backend) gets the caps it may have
-    // reached, with what it read.
+    // A job that says nothing gets what it read.
     const caps = (documentsDone?: number) =>
       budgetStopText(
         job({
@@ -447,7 +427,7 @@ describe("loads", () => {
         }),
       );
     expect(caps(1)).toBe(
-      "It read 1 document before reaching a spending cap ($20 a load, $100 a workspace a month). What it read is in the database; the documents it didn’t reach are read once it is current and the month has budget.",
+      "It read 1 document before reaching its spending cap. What it read is in the database; the documents it didn’t reach are read once it is current.",
     );
     expect(caps(3)).toMatch(/^It read 3 documents before/);
     expect(caps()).toMatch(/^It read 0 documents before/);

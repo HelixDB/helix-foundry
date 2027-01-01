@@ -293,7 +293,7 @@ describe("a lane's line", () => {
       steps: 0,
       ...over,
     }) as Lane;
-  it("says what its entry is doing, then its spend, time and generations", () => {
+  it("says what its entry is doing, then its time and generations", () => {
     expect(laneLine(lane({ state: "planned" }))).toBe("Not started yet");
     expect(
       laneLine(
@@ -318,7 +318,7 @@ describe("a lane's line", () => {
           steps: 1,
         }),
       ),
-    ).toBe("Writing types, links and mappings · $0.40 · under a minute");
+    ).toBe("Writing types, links and mappings · under a minute");
     for (const progress of [
       null,
       { phase: "ONTOLOGY_GENERATION_PHASE_UNSPECIFIED" as const },
@@ -350,7 +350,7 @@ describe("a lane's line", () => {
           steps: 1,
         }),
       ),
-    ).toBe("Drafted · $1.20 · 7 min");
+    ).toBe("Drafted · 7 min");
     expect(
       laneLine(
         lane({
@@ -435,7 +435,9 @@ describe("a plan where it isn't the page", () => {
     expect(hold("exports_wanted", "sales")).toBe(
       "sales wants more of other subgraphs.",
     );
-    expect(hold("ceiling")).toBe("It reached the ceiling on its spend.");
+    expect(hold("ceiling")).toBe(
+      "It has used more AI than it was expected to.",
+    );
     expect(hold("driver_gone")).toBe(
       "The person running it can no longer manage it.",
     );

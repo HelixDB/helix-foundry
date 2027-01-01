@@ -583,7 +583,6 @@ describe("a draft's agent", () => {
     ).toEqual([
       { label: "Steps", value: "42 of 200" },
       { label: "Tables read", value: "3 of 5" },
-      { label: "Spend", value: "$1.20 of $10.00" },
       { label: "Time", value: "12 of 40 min" },
     ]);
     // Documents alone have no tables; a draft that continued says so.
@@ -597,7 +596,6 @@ describe("a draft's agent", () => {
       }),
     ).toEqual([
       { label: "Steps", value: "0 of 200" },
-      { label: "Spend", value: "$0.00 of $10.00" },
       { label: "Time", value: "0 of 40 min" },
       { label: "Continued", value: "1 of 2 times" },
     ]);
@@ -614,7 +612,6 @@ describe("a draft's agent", () => {
     ).toEqual([
       { label: "Steps", value: "0" },
       { label: "Tables read", value: "2 of 3" },
-      { label: "Spend", value: "$0.00" },
       { label: "Time", value: "0 min" },
     ]);
   });

@@ -133,7 +133,8 @@ test("Settings › Observability counts the agents' runs of the last days, and t
   await expect(stat("Succeeded")).toHaveText("1");
   await expect(stat("Failed")).toHaveText("1");
   await expect(stat("Waiting for someone")).toHaveText("0");
-  await expect(stat("Spend")).toHaveText("$0.03");
+  // What a run cost is an install's to see: hosted, the plan's AI pays.
+  await expect(stat("Spend")).toHaveCount(0);
   // The chart has its legend, and says the same in words.
   await expect(page.locator(".au-chart-legend")).toContainText(
     "SucceededFailedOther (live, cancelled or skipped)",
@@ -1923,7 +1924,7 @@ test("the Timeline lays a run out by branch, and the Workbench shows a Founder s
     })
     .toBe("succeeded");
 
-  // The Timeline: the branch taken and the one not, and the spend.
+  // The Timeline: the branch taken and the one not.
   await page.goto(`/agents/${id}/runs/${run.id}`);
   await page.getByRole("radio", { name: "Timeline" }).click();
   await expect(page).toHaveURL(/\?view=timeline$/);
@@ -1941,10 +1942,7 @@ test("the Timeline lays a run out by branch, and the Workbench shows a Founder s
       name: /^Load the current version.*, Not taken$/,
     }),
   ).toBeVisible();
-  // Only the Founder step spends, so only it has a row.
-  await expect(
-    timeline.getByRole("region", { name: "Spend" }).getByRole("meter"),
-  ).toHaveCount(1);
+  await expect(timeline.getByRole("region", { name: "Spend" })).toHaveCount(0);
   // Run now keeps the Timeline.
   await page.getByRole("button", { name: "Run now" }).click();
   await expect(page).toHaveURL(/\/runs\/arun_[^?]+\?view=timeline$/);

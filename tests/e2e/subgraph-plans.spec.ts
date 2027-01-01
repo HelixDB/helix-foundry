@@ -328,7 +328,9 @@ test("a plan's page edits it in place, checked as it is typed, and saves it on l
   const at = await planAdd(page);
   const refunds = page.getByRole("region", { name: "1. refunds" });
   await expect(refunds.getByText("New", { exact: true })).toBeVisible();
-  await expect(page.getByText(/^About \$0\.25 and /)).toBeVisible();
+  await expect(
+    page.getByText(/^(About|Takes) .+ for 1 subgraph of 1 source, /),
+  ).toBeVisible();
   const confirm = page.getByRole("button", { name: "Confirm" });
   await expect(confirm).toBeEnabled();
 
@@ -359,28 +361,18 @@ test("a plan's page edits it in place, checked as it is typed, and saves it on l
     page.getByRole("region", { name: "1. refunds" }).getByLabel("Description"),
   ).toHaveValue("Refunds and the invoices they return.");
 
-  // The ceiling follows the estimate until one is typed, then stays.
-  const ceiling = page.getByLabel("Ceiling");
-  await expect(ceiling).toHaveValue("0.38");
+  // The estimate follows what it reads, and no amount is named or asked for.
   await page
     .getByRole("checkbox", { name: "customers (Stripe) in refunds" })
     .check();
-  await expect(page.getByText(/^About \$0\.50 and /)).toBeVisible();
-  await expect(ceiling).toHaveValue("0.75");
-  await ceiling.fill("2");
+  await expect(
+    page.getByText(/^(About|Takes) .+ for 1 subgraph of 2 sources, /),
+  ).toBeVisible();
   await page
     .getByRole("checkbox", { name: "customers (Stripe) in refunds" })
     .uncheck();
-  await expect(page.getByText(/^About \$0\.25 and /)).toBeVisible();
-  await expect(ceiling).toHaveValue("2");
-
-  // A ceiling that isn't an amount keeps it from starting.
-  await page.getByLabel("Ceiling").fill("lots");
-  await expect(
-    page.getByText("Enter an amount in dollars, above $0."),
-  ).toBeVisible();
-  await expect(confirm).toBeDisabled();
-  await page.getByLabel("Ceiling").fill("1.00");
+  await expect(page.getByLabel("Ceiling")).toHaveCount(0);
+  await expect(page.getByRole("main")).not.toContainText("$");
 
   // Running, it pauses after its live step; cancelled, it is read only.
   await mock.configure({ ontologyStepMs: 60_000 });
@@ -506,36 +498,48 @@ async function memberSees(browser: Browser, at: string) {
   await context.close();
 }
 
-test("a plan holds at its ceiling and on a failed step, and goes on once told", async ({
+test("a plan holds on a failed step and past what it was expected to use, and goes on once told", async ({
   page,
 }) => {
   await mock.configure({ subgraphFixture: true, ontologyStepMs: 300 });
   await signIn(page);
   await planRedraft(page);
   await page.getByLabel("Stop for review after core").uncheck();
-  await page.getByLabel("Ceiling").fill("0.10");
   await mock.configure({ ontologyOutcome: "fail" });
+  // The page sends no amount; one is set here so its first step passes it.
+  await page.route("**/plans/*:run", (route) => {
+    const body = route.request().postDataJSON();
+    return body.confirm
+      ? route.continue({
+          postData: {
+            ...body,
+            confirm: { ...body.confirm, maxUsdMicros: "100000" },
+          },
+        })
+      : route.continue();
+  });
   await page.getByRole("button", { name: "Confirm" }).click();
 
   await expect(page.getByText("The plan stopped")).toBeVisible();
   await mock.configure({ ontologyOutcome: "succeed" });
   await page.getByRole("button", { name: "Try again" }).click();
 
-  // Its first step spent more than the ceiling: it waits to be raised.
+  // Its first step used more than expected: it waits for a person, who sees
+  // no amount.
   await expect(
     main(page)
       .locator(".on-card")
       .getByText("Waiting for you", { exact: true }),
   ).toBeVisible();
-  const raise = page.getByLabel("New ceiling");
-  await raise.fill("0.05");
   await expect(
-    page.getByText(/^Above the \$[\d.]+ spent so far\.$/),
+    page.getByText(
+      "It has used more AI than this plan was expected to. Continue to draft the rest.",
+    ),
   ).toBeVisible();
-  const go = page.getByRole("button", { name: "Raise and continue" });
-  await expect(go).toBeDisabled();
-  await raise.fill("2");
-  await go.click();
+  await expect(main(page)).not.toContainText("$");
+  await main(page)
+    .getByRole("button", { name: "Continue", exact: true })
+    .click();
   await expect(page.getByText("Every subgraph is drafted")).toBeVisible();
 });
 

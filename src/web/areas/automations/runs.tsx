@@ -6,6 +6,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { CircleStop } from "lucide-react";
+import { SHOWS_COST } from "../../../shared/deployment";
 import type {
   AutomationNode,
   AutomationTrigger,
@@ -157,7 +158,9 @@ export function RunsList({
                     s.label,
                     r.createdAt && <RelativeTime value={r.createdAt} />,
                     r.finishedAt && took(r),
-                    runUsd(r.usdMicros) > 0 && usdText(r.usdMicros),
+                    SHOWS_COST &&
+                      runUsd(r.usdMicros) > 0 &&
+                      usdText(r.usdMicros),
                   ]
                     .filter(Boolean)
                     .map((fact, i) => (
@@ -367,7 +370,7 @@ export function StepOutcome({
       {step.error && (
         <p className="au-run-step-error">{asSentence(step.error)}</p>
       )}
-      {usd > 0 && (
+      {SHOWS_COST && usd > 0 && (
         <p className="au-run-step-fact">Cost: {usdText(step.usdMicros)}</p>
       )}
       {node.kind === "assistant" && run.threadId && step.turnId && (

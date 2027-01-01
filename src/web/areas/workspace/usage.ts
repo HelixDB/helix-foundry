@@ -4,6 +4,7 @@ import type {
   FoundryUsageResponse,
 } from "../../../shared/wfe";
 import { api } from "../../api";
+import type { PlanSummary } from "./plan";
 
 // How much of the AI its plan includes the workspace has used, for
 // Settings › Usage, Observability and Plan, beside the fixed limits
@@ -78,6 +79,12 @@ const day = (at: Date) =>
     timeZone: "UTC",
   });
 
+/** When it starts over, or "" when nothing says it will. */
+const resetDay = ({ resetsAt }: FoundryAIAllowance) => {
+  const at = new Date(resetsAt || NaN);
+  return Number.isNaN(at.getTime()) ? "" : day(at);
+};
+
 /** Thousandths as a percent. Only 1000 is 100%: 99.9% is "99%". */
 const percent = (permille: number) =>
   permille > 0 && permille < 10
@@ -105,16 +112,14 @@ export function aiUsage(
 ): AiUsage {
   const used = Math.min(1000, Math.max(0, ai.usedPermille || 0)),
     trial = ai.period === "FOUNDRY_AI_PERIOD_TRIAL",
-    resets = new Date(ai.resetsAt || NaN);
+    resets = resetDay(ai);
   return {
     title: trial ? "AI used in your trial" : "AI usage",
     until: trial
       ? trialEndsAt
         ? `Trial ends ${day(trialEndsAt)}`
         : ""
-      : Number.isNaN(resets.getTime())
-        ? ""
-        : `Resets ${day(resets)}`,
+      : resets && `Resets ${resets}`,
     fill: used / 1000,
     used: percent(used),
     usedUp: !!ai.usedUp,
@@ -130,3 +135,65 @@ export function aiUsage(
     }),
   };
 }
+
+/**
+ * What a workspace on `plan` whose AI is used up says to `role`: what has
+ * stopped, when it starts again and what they can do, as the WFE's refusals
+ * say it (allowance.UsedUp.Words).
+ *
+ * @example
+ * usedUpText({ usedUp: true, resetsAt: "2027-01-14T09:00:00Z" }, { state: "renewing", tier: "pro", periodEnd: null, next: null }, "owner");
+ * // "This workspace has used its AI for this period, so questions, Founder, loads, drafts and agents have stopped.
+ * //  It resets on 14 January. To go on now, upgrade to Max or add your own model key."
+ */
+export function usedUpText(
+  ai: FoundryAIAllowance,
+  plan: Exclude<PlanSummary, { state: "ended" }>,
+  role: "owner" | "admin" | "member",
+): string {
+  const trial = plan.state === "trial",
+    tier = "tier" in plan ? plan.tier : undefined,
+    resets = resetDay(ai),
+    can = [
+      trial
+        ? "subscribe"
+        : !tier
+          ? "upgrade to Pro"
+          : tier === "pro" && "upgrade to Max",
+      // A plan that is sold lets its workspace bring a model key.
+      (trial || tier) &&
+        {
+          owner: "add your own model key",
+          admin: "ask an owner to add a model key",
+          member: "add a model key",
+        }[role],
+    ].filter(Boolean);
+  return [
+    trial
+      ? "This workspace has used the AI in its trial."
+      : "This workspace has used its AI for this period, so questions, Founder, loads, drafts and agents have stopped.",
+    !trial && resets && `It resets on ${resets}.`,
+    `${role === "member" ? "An owner can" : "To go on now,"} ${can.join(" or ")}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** The kind of work a refused call asked for, for analytics. */
+export type AskedWork = "questions" | "founder" | "loads" | "drafts";
+
+/**
+ * The kind of AI work the WFE route at `path` starts.
+ *
+ * @example
+ * workOf("/v1/workspaces/w/foundry/ontologies/o/questions"); // "questions"
+ * workOf("/v1/workspaces/w/foundry/ontologies/o/plans:propose"); // "drafts"
+ */
+export const workOf = (path: string): AskedWork =>
+  /\/questions$/.test(path)
+    ? "questions"
+    : /\/foundry\/(agent|company-research)\b/.test(path)
+      ? "founder"
+      : /\/loads\b|:deep-read$/.test(path)
+        ? "loads"
+        : "drafts";

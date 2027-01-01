@@ -232,9 +232,7 @@ test("loads the current draft and reads the contract back from the database", as
   await expect(dialog).toContainText(
     "From General: 1 document, read for the names and facts they hold",
   );
-  await expect(dialog).toContainText(
-    "at most $20 for this load and $100 a month",
-  );
+  await expect(dialog).toContainText("Reading documents uses your plan’s AI.");
   await expect(dialog).toContainText(
     "Up to 2,000 uploaded documents of 1.0 MiB each.",
   );
@@ -690,7 +688,9 @@ test("shows a live load on the overview and stops at the spending cap", async ({
   // One load at a time: the header offers its progress instead of Load.
   await expect(page.getByRole("link", { name: "Loading…" })).toBeVisible();
   await live.getByRole("link", { name: "View progress" }).click();
-  await expect(page.getByText("It stopped at the spending cap")).toBeVisible({
+  await expect(
+    page.getByText("It stopped before reading every document"),
+  ).toBeVisible({
     timeout: 20_000,
   });
   // The job's own words for the cap it reached.

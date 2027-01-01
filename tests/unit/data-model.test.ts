@@ -15,7 +15,7 @@ import {
   catalogSlug,
   featuredFirst,
   EVENT_CAPACITY_WARNING,
-  EVENT_SET_DEFAULTS,
+  EVENT_SET_DOCUMENTS,
   KINDS,
   MAX_NAME_BYTES,
   canLeaveTablesOut,
@@ -81,7 +81,6 @@ import {
   setHolding,
   missedNotice,
   setLimitNotice,
-  setSpend,
   mongodbHost,
   mongodbSignIn,
   amazonSummary,
@@ -1028,328 +1027,94 @@ describe("API sources' documents", () => {
     for (const [what, s, want] of cases) expect(setHolding(s), what).toBe(want);
   });
 
-  it("says this month's spend of the allowance, amber from 80%, and paused while the WFE says so until the 1st", () => {
-    const oct = Date.parse("2026-10-24T12:00:00Z");
-    const spend = (spent?: string, max?: string, paused?: boolean) => ({
-      connectorId: "src",
-      stream: "pieces",
-      monthSystemUsdMicros: spent,
-      maxMonthSystemUsdMicros: max,
-      paused,
-    });
-    expect(EVENT_CAPACITY_WARNING).toBe(80);
-    const cases: [string, ReturnType<typeof spend>, number, unknown][] = [
-      [
-        "nothing spent",
-        spend("0", "5000000"),
-        oct,
-        { level: "room", text: "$0.00 of $5.00 this month" },
-      ],
-      [
-        "nothing spent, sparse",
-        spend(undefined, "5000000"),
-        oct,
-        { level: "room", text: "$0.00 of $5.00 this month" },
-      ],
-      [
-        "some",
-        spend("1200000", "5000000"),
-        oct,
-        { level: "room", text: "$1.20 of $5.00 this month" },
-      ],
-      // Cents rounded down: it never says more than was spent.
-      [
-        "just under 80%",
-        spend("3999999", "5000000"),
-        oct,
-        { level: "room", text: "$3.99 of $5.00 this month" },
-      ],
-      [
-        "at 80%",
-        spend("4000000", "5000000"),
-        oct,
-        { level: "warn", text: "$4.00 of $5.00 this month" },
-      ],
-      [
-        "a µ$ short",
-        spend("4999999", "5000000"),
-        oct,
-        { level: "warn", text: "$4.99 of $5.00 this month" },
-      ],
-      [
-        "spent",
-        spend("5000000", "5000000", true),
-        oct,
-        {
-          level: "paused",
-          text: "$5.00 of $5.00 this month",
-          until: "November 1",
-        },
-      ],
-      // The documents in flight when it ran out may pass it.
-      [
-        "past it",
-        spend("5031000", "5000000", true),
-        oct,
-        {
-          level: "paused",
-          text: "$5.03 of $5.00 this month",
-          until: "November 1",
-        },
-      ],
-      [
-        "spent in December",
-        spend("5000000", "5000000", true),
-        Date.parse("2026-12-15T00:00:00Z"),
-        {
-          level: "paused",
-          text: "$5.00 of $5.00 this month",
-          until: "January 1",
-        },
-      ],
-      // A UTC month, whatever the browser's zone.
-      [
-        "spent in the month's last second",
-        spend("5000000", "5000000", true),
-        Date.parse("2026-10-31T23:59:59Z"),
-        {
-          level: "paused",
-          text: "$5.00 of $5.00 this month",
-          until: "November 1",
-        },
-      ],
-      [
-        "spent in the month's first second",
-        spend("5000000", "5000000", true),
-        Date.parse("2026-11-01T00:00:00Z"),
-        {
-          level: "paused",
-          text: "$5.00 of $5.00 this month",
-          until: "December 1",
-        },
-      ],
-      // Spent, but it holds no documents, so its next sync writes them.
-      [
-        "spent, not paused",
-        spend("5000000", "5000000", false),
-        oct,
-        { level: "warn", text: "$5.00 of $5.00 this month" },
-      ],
-      [
-        "spent, paused sparse",
-        spend("5000000", "5000000"),
-        oct,
-        { level: "warn", text: "$5.00 of $5.00 this month" },
-      ],
-      // The workspace's allowance for its API sources is spent.
-      [
-        "paused with some of its own left",
-        spend("1200000", "5000000", true),
-        oct,
-        {
-          level: "paused",
-          text: "$1.20 of $5.00 this month",
-          until: "November 1",
-        },
-      ],
-      [
-        "another allowance",
-        spend("6100000", "7500000"),
-        oct,
-        { level: "warn", text: "$6.10 of $7.50 this month" },
-      ],
-      [
-        "a spend it can't read",
-        spend("x", "5000000"),
-        oct,
-        { level: "room", text: "$0.00 of $5.00 this month" },
-      ],
-    ];
-    for (const [what, c, now, want] of cases)
-      expect(setSpend(c, now), what).toEqual(want);
-  });
-
-  it("says nothing of a set without an allowance", () => {
-    expect(setSpend(undefined)).toBeUndefined();
-    expect(setSpend(null)).toBeUndefined();
-    // A Granola set: "0" spent, no allowance.
-    expect(
-      setSpend({
-        connectorId: "g",
-        stream: "notes",
-        monthSystemUsdMicros: "0",
-      }),
-    ).toBeUndefined();
-    expect(setSpend({ maxMonthSystemUsdMicros: "0" })).toBeUndefined();
-    expect(setSpend({ maxMonthSystemUsdMicros: "x" })).toBeUndefined();
-    expect(setSpend({ maxMonthSystemUsdMicros: "-1" })).toBeUndefined();
-    // Paused says nothing without an allowance to say it of.
-    expect(
-      setSpend({ monthSystemUsdMicros: "0", paused: true }),
-    ).toBeUndefined();
-  });
-
-  it("says what saving a text field costs before it saves, naming who reads the set", () => {
+  it("says what saving a text field does before it saves, naming who reads the set", () => {
     const set = (
       maxDocuments?: number,
-      max?: string,
-      spent?: string,
       paused?: boolean,
     ): FoundryDocumentSet => ({
       id: "s",
-      connector: {
-        connectorId: "src",
-        stream: "pieces",
-        maxDocuments,
-        maxMonthSystemUsdMicros: max,
-        monthSystemUsdMicros: spent,
-        paused,
-      },
+      connector: { connectorId: "src", stream: "pieces", maxDocuments, paused },
     });
-    const oct = Date.parse("2026-10-24T12:00:00Z");
-    const reread = (n: string, usd: string) =>
-      `Foundry re-reads this API source’s newest ${n} records. Extracting them comes out of its ${usd} for the month.`;
+    const reread = (n: string) =>
+      `Foundry re-reads this API source’s newest ${n} records and extracts them again.`;
     // A person's sync writes while the set is paused; extracting what it
-    // wrote waits for the month, or a person's load.
-    const later = (n: string, until: string) =>
-      `Foundry re-reads this API source’s newest ${n} records. Its extraction is paused until ${until}, so ontologies read the new text from then, or from a load a person starts.`;
+    // wrote waits.
+    const later = (n: string) =>
+      `Foundry re-reads this API source’s newest ${n} records. Extracting them is paused, so ontologies read the new text once it goes on.`;
     const removed =
       "Foundry removes this API source’s records as documents at its next sync.";
     const save = (name: string) => ({
       title: `Use ${name} as the text field?`,
       action: "Save text field",
     });
+    const clear = {
+      title: "Stop using reply as the text field?",
+      action: "Clear text field",
+    };
     const cases: [
       string,
       Parameters<typeof textFieldConfirm>,
       ReturnType<typeof textFieldConfirm>,
     ][] = [
-      // Before its first sync with one, it has no set: the defaults stand in.
+      // Before its first sync with one, it has no set: the default stands in.
       [
         "a first one",
         ["", "reply", undefined, []],
-        { ...save("reply"), text: reread("500", "$5") },
-      ],
-      [
-        "a change",
-        ["reply", "body", set(500, "5000000"), []],
-        { ...save("body"), text: reread("500", "$5") },
+        { ...save("reply"), text: reread("500") },
       ],
       [
         "a change, read by one",
-        ["reply", "body", set(500, "5000000"), ["Support"]],
-        { ...save("body"), text: `${reread("500", "$5")} Support reads them.` },
+        ["reply", "body", set(500), ["Support"]],
+        { ...save("body"), text: `${reread("500")} Support reads them.` },
       ],
       [
         "a change, read by two",
-        ["reply", "body", set(500, "5000000"), ["Support", "Sales"]],
+        ["reply", "body", set(500), ["Support", "Sales"]],
         {
           ...save("body"),
-          text: `${reread("500", "$5")} Support and Sales read them.`,
+          text: `${reread("500")} Support and Sales read them.`,
         },
       ],
       [
         "a change, read by three",
-        ["reply", "body", set(500, "5000000"), ["Support", "Sales", "Ops"]],
+        ["reply", "body", set(500), ["Support", "Sales", "Ops"]],
         {
           ...save("body"),
-          text: `${reread("500", "$5")} Support, Sales, and Ops read them.`,
+          text: `${reread("500")} Support, Sales, and Ops read them.`,
         },
       ],
-      // The set's own numbers win.
+      // The set's own number wins.
       [
-        "another set's numbers",
-        ["reply", "body", set(1000, "7500000"), []],
-        { ...save("body"), text: reread("1,000", "$7.50") },
+        "another set's number",
+        ["reply", "body", set(1000), []],
+        { ...save("body"), text: reread("1,000") },
       ],
       [
         "a set that says none",
         ["reply", "body", set(), []],
-        { ...save("body"), text: reread("500", "$5") },
-      ],
-      [
-        "clearing",
-        ["reply", "", set(500, "5000000"), []],
-        {
-          title: "Stop using reply as the text field?",
-          text: removed,
-          action: "Clear text field",
-        },
-      ],
-      [
-        "clearing, read by one",
-        ["reply", "", set(500, "5000000"), ["Support"]],
-        {
-          title: "Stop using reply as the text field?",
-          text: `${removed} Support reads them.`,
-          action: "Clear text field",
-        },
-      ],
-      [
-        "a change with some of the month left",
-        ["reply", "body", set(500, "5000000", "4990000", false), [], oct],
-        { ...save("body"), text: reread("500", "$5") },
-      ],
-      [
-        "a change while paused",
-        ["reply", "body", set(500, "5000000", "5000000", true), [], oct],
-        { ...save("body"), text: later("500", "November 1") },
+        { ...save("body"), text: reread("500") },
       ],
       [
         "a change while paused, read by one",
-        [
-          "reply",
-          "body",
-          set(500, "5000000", "6000000", true),
-          ["Support"],
-          oct,
-        ],
-        {
-          ...save("body"),
-          text: `${later("500", "November 1")} Support reads them.`,
-        },
+        ["reply", "body", set(1000, true), ["Support"]],
+        { ...save("body"), text: `${later("1,000")} Support reads them.` },
       ],
-      // The workspace's allowance for its API sources is spent.
+      ["clearing", ["reply", "", set(500), []], { ...clear, text: removed }],
       [
-        "a change while paused with some of its own left",
-        ["reply", "body", set(500, "5000000", "1000000", true), [], oct],
-        { ...save("body"), text: later("500", "November 1") },
+        "clearing, read by one",
+        ["reply", "", set(500), ["Support"]],
+        { ...clear, text: `${removed} Support reads them.` },
       ],
+      // Clearing extracts nothing, so it never waits.
       [
-        "a change while another month is paused, by another set's numbers",
-        [
-          "reply",
-          "body",
-          set(1000, "7500000", "7500000", true),
-          [],
-          Date.parse("2026-12-31T23:59:59Z"),
-        ],
-        { ...save("body"), text: later("1,000", "January 1") },
-      ],
-      // A set whose field was cleared holds no documents, so it is not
-      // paused.
-      [
-        "a first one once the month is spent",
-        ["", "reply", set(500, "5000000", "5000000", false), [], oct],
-        { ...save("reply"), text: reread("500", "$5") },
-      ],
-      // Clearing spends nothing, so it never waits.
-      [
-        "clearing once the month is spent",
-        ["reply", "", set(500, "5000000", "5000000", true), [], oct],
-        {
-          title: "Stop using reply as the text field?",
-          text: removed,
-          action: "Clear text field",
-        },
+        "clearing while paused",
+        ["reply", "", set(500, true), []],
+        { ...clear, text: removed },
       ],
     ];
     for (const [what, args, want] of cases)
       expect(textFieldConfirm(...args), what).toEqual(want);
-    expect(EVENT_SET_DEFAULTS).toEqual({
-      maxDocuments: 500,
-      maxMonthUsdMicros: 5_000_000,
-    });
+    expect(EVENT_SET_DOCUMENTS).toBe(500);
   });
 });
 

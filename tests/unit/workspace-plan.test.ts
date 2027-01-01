@@ -4,7 +4,7 @@ import {
   api,
   clearCsrfToken,
   errorText,
-  onPlanEnded,
+  onRefused,
   refusedFor,
 } from "@/web/api";
 import { canManage } from "@/web/ui";
@@ -30,7 +30,12 @@ import {
   resumePlan,
   startCheckout,
 } from "@/web/areas/workspace/plan";
-import type { FoundryPlanEndedWhy, FoundryTier } from "@/shared/wfe";
+import {
+  FOUNDRY_AI_ALLOWANCE_USED,
+  FOUNDRY_PLAN_ENDED,
+  type FoundryPlanEndedWhy,
+  type FoundryTier,
+} from "@/shared/wfe";
 
 // The workspace area's plan logic: reading the WFE's FoundryPlan (Free, Pro
 // or Max), the Pro gate's error check, one purchase per client token, and the
@@ -339,7 +344,7 @@ describe("work refused because the plan has ended", () => {
       vi.fn(async () => Response.json(refusal, { status: 400 })),
     );
     const heard: string[] = [],
-      stop = onPlanEnded((message) => heard.push(message));
+      stop = onRefused(FOUNDRY_PLAN_ENDED, (message) => heard.push(message));
     const error = await api("/v1/x").catch((e) => e);
     expect(refusedFor(error, "FOUNDRY_PLAN_ENDED")).toBe(true);
     expect(errorText(error)).toBe(
@@ -355,6 +360,40 @@ describe("work refused because the plan has ended", () => {
     expect(heard).toHaveLength(1);
   });
 
+  it("tells who listens for a workspace's AI being used up which route said so, and no one else", async () => {
+    const message =
+      "This workspace has used its AI for this period. Ask an owner.";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          {
+            ...refusal,
+            message,
+            details: [{ reason: FOUNDRY_AI_ALLOWANCE_USED }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const heard = vi.fn(),
+      ended = vi.fn(),
+      stops = [
+        onRefused(FOUNDRY_AI_ALLOWANCE_USED, heard),
+        onRefused(FOUNDRY_PLAN_ENDED, ended),
+      ];
+    const error = await api("/v1/workspaces/w/foundry/agent/turns").catch(
+      (e) => e,
+    );
+    expect(heard.mock.calls).toEqual([
+      [message, "/v1/workspaces/w/foundry/agent/turns"],
+    ]);
+    expect(ended).not.toHaveBeenCalled();
+    // Its words say what to do next, so the page shows all of them.
+    expect(errorText(error)).toBe(message);
+    stops.forEach((stop) => stop());
+  });
+
   it("hears nothing of any other refusal", async () => {
     vi.stubGlobal(
       "fetch",
@@ -366,7 +405,7 @@ describe("work refused because the plan has ended", () => {
       ),
     );
     const heard = vi.fn(),
-      stop = onPlanEnded(heard);
+      stop = onRefused(FOUNDRY_PLAN_ENDED, heard);
     const error = await api("/v1/x").catch((e) => e);
     expect(heard).not.toHaveBeenCalled();
     expect(errorText(error)).toBe(refusal.message);

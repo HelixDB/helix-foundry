@@ -4404,21 +4404,11 @@ export type DocumentSetConnector = {
   connectorName?: string;
   // The connector's kind (granola, events); it never changes.
   connectorKind?: string;
-  // int64 µ$: what work no person started (refreshes, and extracts no one
-  // asked for) has spent extracting the set's documents this UTC month. "0"
-  // for a set without an allowance.
-  monthSystemUsdMicros?: string;
-  // int64 µ$: the set's allowance, the most that work may spend on it in a
-  // UTC month; set only for a set with one (an API source's). Once it is
-  // spent the set is paused.
-  maxMonthSystemUsdMicros?: string;
-  // Whether the set's syncs write no documents now: it holds some, and work
-  // no person started can spend no more extracting it this UTC month (its
-  // allowance, its workspace's for all its API sources, or the workspace's
-  // month's share for such work is spent). The graph keeps the pieces it
-  // extracted; the newest wait for next month or a load a person starts,
+  // Whether an API source's set's syncs write no documents now: it holds
+  // some, and work no person started has no AI left to extract it with. The
+  // graph keeps the pieces it extracted; the newest wait until it goes on,
   // and a sync a person starts (a text field's change) still writes them.
-  // False for a set without an allowance.
+  // False for any other kind's set.
   paused?: boolean;
 };
 

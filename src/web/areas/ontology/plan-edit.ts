@@ -1,3 +1,4 @@
+import { SHOWS_COST } from "../../../shared/deployment";
 import type * as wfe from "../../../shared/wfe";
 import { plural } from "../../kit/util";
 import { formatUsd } from "../documents/model";
@@ -248,10 +249,10 @@ export const nextPlanMode = (plan: wfe.OntologyPlan): "add" | "plan" =>
 
 /**
  * A lane's line under its name: what its entry is doing, then what its
- * steps spent and took, and how many there were past one.
+ * steps spent (an install's) and took, and how many there were past one.
  *
  * @example
- * laneLine({ state: "drafted", usdMicros: 1_200_000, elapsedSecs: 420, steps: 1, … }); // "Drafted · $1.20 · 7 min"
+ * laneLine({ state: "drafted", usdMicros: 1_200_000, elapsedSecs: 420, steps: 1, … }); // "Drafted · 7 min"
  */
 export function laneLine(lane: Lane): string {
   const doing = ((): string => {
@@ -278,7 +279,7 @@ export function laneLine(lane: Lane): string {
   const minutes = Math.floor(lane.elapsedSecs / 60);
   return [
     doing,
-    ...(lane.usdMicros > 0 ? [formatUsd(lane.usdMicros)] : []),
+    ...(SHOWS_COST && lane.usdMicros > 0 ? [formatUsd(lane.usdMicros)] : []),
     ...(lane.elapsedSecs > 0
       ? [minutes ? `${minutes} min` : "under a minute"]
       : []),
@@ -335,7 +336,9 @@ export function liveHoldLine(plan: wfe.FoundryOntologyLivePlan): string | null {
     case "exports_wanted":
       return `${name} wants more of other subgraphs.`;
     case "ceiling":
-      return "It reached the ceiling on its spend.";
+      return SHOWS_COST
+        ? "It reached the ceiling on its spend."
+        : "It has used more AI than it was expected to.";
     case "driver_gone":
       return "The person running it can no longer manage it.";
     case "refused":

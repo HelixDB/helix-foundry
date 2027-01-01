@@ -1111,7 +1111,7 @@ describe("what the ontologies did with an upload or a move", () => {
       "Customer contracts reads it once the job running now ends.",
     );
     expect(text([read("o1", "NO_BUDGET"), read("o2", "NO_BUDGET")])).toBe(
-      "Customer contracts and Renewals read it with their next load: this month’s budget for reading is spent.",
+      "Customer contracts and Renewals read it with their next load: the AI for reading it is used up for now.",
     );
     expect(text([read("o2", "HELD")])).toBe(
       "Renewals keeps what its current load read from it until the next load.",
@@ -1640,22 +1640,11 @@ describe("deep reads", () => {
     ).toBe("Scanned: no text to read");
   });
 
-  it("offers an owner or admin a deep read with its pages and cost", () => {
+  it("offers an owner or admin a deep read with its pages", () => {
     expect(deepReadOffer(quote, true)).toEqual({
       kind: "offer",
       again: false,
-      text: "claude-haiku-5-5 reads its 3 pages as pictures. Usually under $0.01, at most $0.03; this month has $10.00 left for reading PDFs with AI.",
-    });
-    // No month's budget (an install), nothing of a month; "0" is one spent.
-    expect(
-      deepReadOffer({ ...quote, monthLeftUsdMicros: undefined }, true),
-    ).toMatchObject({
-      text: "claude-haiku-5-5 reads its 3 pages as pictures. Usually under $0.01, at most $0.03.",
-    });
-    expect(
-      deepReadOffer({ ...quote, monthLeftUsdMicros: "0" }, true),
-    ).toMatchObject({
-      text: expect.stringContaining("this month has $0 left"),
+      text: "claude-haiku-5-5 reads its 3 pages as pictures, which uses your plan’s AI.",
     });
     expect(
       deepReadOffer(
@@ -1689,14 +1678,6 @@ describe("deep reads", () => {
     expect(deepReadCost("50000", "120000")).toBe("About $0.05, at most $0.12");
     expect(deepReadCost("50000", "52000")).toBe("Costs about $0.05");
     expect(deepReadCost(undefined, undefined)).toBe("Costs about $0");
-    expect(
-      deepReadOffer(
-        { ...quote, estimateUsdMicros: "1160", maxUsdMicros: "4456" },
-        true,
-      ),
-    ).toMatchObject({
-      text: "claude-haiku-5-5 reads its 3 pages as pictures. Costs under $0.01; this month has $10.00 left for reading PDFs with AI.",
-    });
   });
 
   it("says why not, or nothing", () => {
@@ -1753,7 +1734,7 @@ describe("deep reads", () => {
     ).toEqual({
       kind: "refused",
       settings: false,
-      text: "This month’s budget for reading PDFs with AI has $0.02 left, and this one may cost up to $0.03. It starts again on the 1st.",
+      text: "This month’s AI for reading PDFs is used up. It starts again on the 1st.",
     });
   });
 });

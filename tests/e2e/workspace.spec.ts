@@ -97,7 +97,8 @@ test("says the plan's AI is all used on Usage, Plan and Observability", async ({
   await expect(main.getByText("100% of its AI used.")).toBeVisible();
   // Only the plans' prices are in dollars.
   expect(new Set(await dollars(page))).toEqual(new Set(["$100", "$500"]));
-  await main.getByRole("link", { name: "See usage" }).click();
+  // The plan's own link, under the notice's.
+  await main.getByRole("link", { name: "See usage" }).last().click();
   await expect(page).toHaveURL(/\/settings\/usage$/);
   await page.goto("/settings/observability");
   await expect(
