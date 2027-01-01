@@ -1244,8 +1244,9 @@ func TestGoogleSync(t *testing.T) {
 			},
 		}})
 		googleInterval = 50 * time.Millisecond
+		source := googleSource() // its first call makes the key, which takes a while
 		start := time.Now()
-		if _, err := read(t, kind, googleSource(), "users"); err != nil {
+		if _, err := read(t, kind, source, "users"); err != nil {
 			t.Fatal(err)
 		}
 		pacedSince(t, start, at, 50*time.Millisecond)

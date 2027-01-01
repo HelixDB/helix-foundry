@@ -368,11 +368,11 @@ func liftsIn(t *testing.T, err error, want time.Duration) {
 	}
 }
 
-// pacedSince checks the three requests that arrived at are paced, one each
-// interval, by a limiter that started no sooner than start. A busy machine can
-// delay an arrival, so the gap between two can be shorter than the pace. But
-// request i goes no sooner than i intervals after start, and never arrives
-// before it goes.
+// pacedSince checks three requests' arrivals at the fake server against a
+// limiter that lets one go each interval and started no sooner than start. A
+// busy machine can delay an arrival, so the gap between two can be shorter than
+// the interval. But request i goes no sooner than i intervals after start, and
+// never arrives before it goes.
 func pacedSince(t *testing.T, start time.Time, at []time.Time, interval time.Duration) {
 	t.Helper()
 	if len(at) != 3 {
