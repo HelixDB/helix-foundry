@@ -241,6 +241,9 @@ func foundryPlanToProto(s foundryplan.Status) *foundryv1.FoundryPlan {
 		out.State = foundryTrialToProto(state)
 	case foundryplan.Paid:
 		out.PastDue, out.CancelAtPeriodEnd, out.CurrentPeriodEnd = state.PastDue, state.Cancelling, timestamppb.New(state.End)
+		if state.Next != nil {
+			out.NextPlanCode = state.Next.Code
+		}
 	case foundryplan.Ended:
 		ended := &foundryv1.FoundryPlanEnded{At: timestamppb.New(state.End)}
 		switch why := state.Why.(type) {

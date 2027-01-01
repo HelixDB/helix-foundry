@@ -144,6 +144,10 @@ type Paid struct {
 	PastDue bool
 	// Cancelling is a plan that ends at End unless it is resumed.
 	Cancelling bool
+	// Next is the plan the workspace goes on with if this one isn't renewed:
+	// one it is switching to, or the catalog's first where the host stops
+	// nobody. Nil when it then may start no new work.
+	Next *Plan
 }
 
 // Ended is a workspace that may start no new work: what it holds stays

@@ -17029,6 +17029,10 @@
         },
         "ended": {
           "$ref": "#/definitions/v1FoundryPlanEnded"
+        },
+        "nextPlanCode": {
+          "type": "string",
+          "description": "With a paid tier, the code of the plan the workspace goes on with if this\none isn't renewed: one it is switching to at current_period_end (with\ncancel_at_period_end), or free. Empty when it then may start no new work,\nand while nothing is paid."
         }
       },
       "description": "FoundryPlan is where a workspace stands with its Foundry plan now."

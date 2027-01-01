@@ -19,6 +19,7 @@ import {
   checkoutFailure,
   daysLeft,
   endedNotice,
+  endingText,
   forgetCheckout,
   isProRequired,
   pendingCheckout,
@@ -68,44 +69,87 @@ describe("planSummary", () => {
     const end = "2026-11-17T09:00:00Z";
     expect(
       planSummary({ tier: "FOUNDRY_TIER_MAX", currentPeriodEnd: end }),
-    ).toEqual({ tier: "max", state: "renewing", periodEnd: new Date(end) });
+    ).toEqual({
+      tier: "max",
+      state: "renewing",
+      periodEnd: new Date(end),
+      next: null,
+    });
     expect(
       planSummary({ tier: "FOUNDRY_TIER_MAX", cancelAtPeriodEnd: true }),
-    ).toEqual({ tier: "max", state: "ending", periodEnd: null });
+    ).toEqual({ tier: "max", state: "ending", periodEnd: null, next: null });
     expect(
       planSummary({
         tier: "FOUNDRY_TIER_MAX",
         pastDue: true,
         cancelAtPeriodEnd: true,
       }),
-    ).toEqual({ tier: "max", state: "pastDue", periodEnd: null });
+    ).toEqual({ tier: "max", state: "pastDue", periodEnd: null, next: null });
   });
 
   it("reads Pro's state, past due first", () => {
     const end = "2026-11-17T09:00:00Z";
     expect(
       planSummary({ tier: "FOUNDRY_TIER_PRO", currentPeriodEnd: end }),
-    ).toEqual({ tier: "pro", state: "renewing", periodEnd: new Date(end) });
+    ).toEqual({
+      tier: "pro",
+      state: "renewing",
+      periodEnd: new Date(end),
+      next: null,
+    });
     expect(
       planSummary({
         tier: "FOUNDRY_TIER_PRO",
         cancelAtPeriodEnd: true,
         currentPeriodEnd: end,
       }),
-    ).toEqual({ tier: "pro", state: "ending", periodEnd: new Date(end) });
+    ).toEqual({
+      tier: "pro",
+      state: "ending",
+      periodEnd: new Date(end),
+      next: null,
+    });
     expect(
       planSummary({
         tier: "FOUNDRY_TIER_PRO",
         pastDue: true,
         cancelAtPeriodEnd: true,
       }),
-    ).toEqual({ tier: "pro", state: "pastDue", periodEnd: null });
+    ).toEqual({ tier: "pro", state: "pastDue", periodEnd: null, next: null });
   });
 
   it("drops a period end it cannot read", () => {
     expect(
       planSummary({ tier: "FOUNDRY_TIER_PRO", currentPeriodEnd: "soon" }),
-    ).toEqual({ tier: "pro", state: "renewing", periodEnd: null });
+    ).toEqual({ tier: "pro", state: "renewing", periodEnd: null, next: null });
+  });
+
+  it("reads what follows a paid plan: a switch, Free, or nothing", () => {
+    const next = (nextPlanCode?: string) => {
+      const s = planSummary({ tier: "FOUNDRY_TIER_MAX", nextPlanCode });
+      return "tier" in s && s.next;
+    };
+    expect(next("pro")).toBe("pro");
+    expect(next("free")).toBe("free");
+    expect(next("starter")).toBe("free");
+    expect(next("")).toBeNull();
+    expect(next()).toBeNull();
+  });
+});
+
+describe("endingText", () => {
+  it("says what happens after the period, never that work goes on when it stops", () => {
+    const ending = { state: "ending", tier: "max" } as const,
+      periodEnd = new Date(2020, 0, 31, 12);
+    expect(endingText({ ...ending, periodEnd, next: null })).toBe(
+      "Max stays on until Jan 31, 2020. After that Foundry stops working on new data. You can still read everything.",
+    );
+    expect(endingText({ ...ending, periodEnd: null, next: "free" })).toBe(
+      "Max stays on until the end of this period. After that its faster syncs stop, and everything stays readable.",
+    );
+    expect(endingText({ ...ending, periodEnd, next: "pro" })).toBe(
+      "Max stays on until Jan 31, 2020. After that it switches to Pro.",
+    );
   });
 });
 
@@ -131,6 +175,7 @@ describe("a trial and its end", () => {
       state: "renewing",
       tier: "pro",
       periodEnd: null,
+      next: null,
     });
     expect(
       planSummary({ tier: "FOUNDRY_TIER_FREE", trial: { startsAt } }),

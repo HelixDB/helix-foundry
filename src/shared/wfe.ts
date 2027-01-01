@@ -537,6 +537,10 @@ export type FoundryPlan = {
   currentPeriodEnd?: string;
   // The paid plan ends at currentPeriodEnd unless resumed.
   cancelAtPeriodEnd?: boolean;
+  // The code of the plan a paid one is followed by if it isn't renewed: one
+  // the workspace is switching to, or free; unset when Foundry then stops
+  // working on new data.
+  nextPlanCode?: string;
   // At most one (proto oneof state): neither while the workspace pays, or is
   // on the plan nobody buys.
   trial?: FoundryTrial | null;

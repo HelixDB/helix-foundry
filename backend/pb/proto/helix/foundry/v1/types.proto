@@ -35,6 +35,11 @@ message FoundryPlan {
     FoundryTrial trial = 8;
     FoundryPlanEnded ended = 9;
   }
+  // With a paid tier, the code of the plan the workspace goes on with if this
+  // one isn't renewed: one it is switching to at current_period_end (with
+  // cancel_at_period_end), or free. Empty when it then may start no new work,
+  // and while nothing is paid.
+  string next_plan_code = 10;
 }
 
 // FoundryTrial is a trial of a sold plan. The plan above is the one being

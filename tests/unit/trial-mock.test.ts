@@ -226,18 +226,46 @@ describe("a workspace whose plan has ended", () => {
   it("is where a cancelled plan's period leads, where trials are on", async () => {
     const cancel = () =>
       call("POST", "/v1/foundry/plan:cancel", { workspaceId: "ws_acme" });
-    await cancel();
+    // It says so beforehand.
+    expect((await cancel()).body.plan.nextPlanCode).toBe("free");
     set({ foundryPeriodEnded: true });
     expect(await planOf()).toEqual({ tier: "FOUNDRY_TIER_FREE" });
     resetState();
-    await cancel();
-    set({ foundryPeriodEnded: true, foundryTrialDays: 14 });
+    set({ foundryTrialDays: 14 });
+    expect((await cancel()).body.plan.nextPlanCode).toBeUndefined();
+    set({ foundryPeriodEnded: true });
     expect((await planOf()).ended.why).toBe("FOUNDRY_PLAN_ENDED_WHY_PAID_OVER");
     expect((await research()).body.message).toMatch(
       /^Your Foundry plan ended on 14 November\. /,
     );
     // There is nothing left to cancel.
     expect((await cancel()).status).toBe(400);
+  });
+
+  it("isn't where a switch to Pro leads", async () => {
+    set({ foundryTrialDays: 14 });
+    setFoundryPlan("ws_acme", "FOUNDRY_TIER_MAX");
+    const change = (what: string, clientToken = "a") =>
+      call("POST", `/v1/foundry/plan:${what}`, {
+        workspaceId: "ws_acme",
+        clientToken,
+        tier: "FOUNDRY_TIER_PRO",
+      });
+    const switching = {
+      tier: "FOUNDRY_TIER_MAX",
+      cancelAtPeriodEnd: true,
+      nextPlanCode: "pro",
+    };
+    expect((await change("checkout")).body.plan).toMatchObject(switching);
+    const resumed = (await change("resume")).body.plan;
+    expect(resumed.cancelAtPeriodEnd).toBe(false);
+    expect(resumed.nextPlanCode).toBeUndefined();
+    await change("checkout", "b");
+    set({ foundryPeriodEnded: true });
+    expect(await planOf()).toMatchObject({
+      tier: "FOUNDRY_TIER_PRO",
+      cancelAtPeriodEnd: false,
+    });
   });
 
   it("is forgotten on a reset, its settings too", async () => {

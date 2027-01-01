@@ -30,6 +30,7 @@ import {
   checkoutFailure,
   daysLeft,
   endedNotice,
+  endingText,
   forgetCheckout,
   pendingCheckout,
   planDay,
@@ -141,7 +142,7 @@ function standing(
           : s.state === "ending"
             ? {
                 tag: <Tag tone="warning">Ending</Tag>,
-                text: `${name} stays on until ${end || "the end of this period"}.`,
+                text: endingText(s),
               }
             : {
                 tag: <Tag tone="danger">Payment due</Tag>,
@@ -300,14 +301,15 @@ function UpgradeDialog({
 }
 
 // From one paid plan to the other: the WFE attaches the other plan, which
-// replaces the held one (one Autumn group).
+// replaces the held one (one Autumn group), at once going up and with the
+// paid period's end going down.
 function SwitchDialog({
-  from,
+  held: { tier: from, periodEnd },
   to,
   onClose,
   onDone,
 }: {
-  from: PaidTier;
+  held: PaidSummary;
   to: PaidTier;
   onClose: () => void;
   onDone: (outcome: Outcome) => void;
@@ -318,7 +320,7 @@ function SwitchDialog({
   return (
     <ConfirmDialog
       title={`Switch to Foundry ${TIER_NAME[to]}?`}
-      description={`${name} moves from ${TIER_NAME[from]} at ${PLAN_PRICE[from]} a month to ${TIER_NAME[to]} at ${PLAN_PRICE[to]} a month, starting now. Every connection stays on.`}
+      description={`${name} moves from ${TIER_NAME[from]} at ${PLAN_PRICE[from]} a month to ${TIER_NAME[to]} at ${PLAN_PRICE[to]} a month, ${to === "max" ? "starting now" : `on ${planDay(periodEnd) || "the day this period ends"}`}. Every connection stays on.`}
       confirmLabel={`Switch to ${TIER_NAME[to]}`}
       cancelLabel={`Keep ${TIER_NAME[from]}`}
       pending={pending}
@@ -411,10 +413,14 @@ export function BillingTab() {
   // Runs per state change, not per render, so the timer runs once.
   useEffect(() => {
     if (confirm.step === "idle") return;
-    if (paid?.tier === confirm.tier) {
+    if (paid?.tier === confirm.tier || paid?.next === confirm.tier) {
       forgetCheckout();
       setConfirm({ step: "idle" });
-      notify(`${name} is on Foundry ${TIER_NAME[confirm.tier]}`);
+      notify(
+        paid.tier === confirm.tier
+          ? `${name} is on Foundry ${TIER_NAME[confirm.tier]}`
+          : `${name} switches to Foundry ${TIER_NAME[confirm.tier]} on ${planDay(paid.periodEnd) || "the day this period ends"}`,
+      );
       return;
     }
     if (confirm.step !== "checking") return;
@@ -423,7 +429,7 @@ export function BillingTab() {
       setConfirm({ step: "slow", tier: confirm.tier });
     }, CONFIRM_MS);
     return () => clearTimeout(timer);
-  }, [confirm, paid?.tier]);
+  }, [confirm, paid?.tier, paid?.next]);
 
   // Back from Stripe can restore this page from the back-forward cache, with
   // a checkout dialog still waiting: close it and read the plan.
@@ -518,6 +524,7 @@ export function BillingTab() {
     !known ||
     tier === "free" ||
     tier === paid?.tier ||
+    tier === paid?.next ||
     paid?.state === "pastDue" ? null : (
       <Button
         size="sm"
@@ -623,7 +630,7 @@ export function BillingTab() {
       )}
       {switching && paid && (
         <SwitchDialog
-          from={paid.tier}
+          held={paid}
           to={switching}
           onClose={() => setSwitching(null)}
           onDone={checkedOut}
@@ -632,7 +639,7 @@ export function BillingTab() {
       {cancelling && paid && (
         <ConfirmDialog
           title={`Cancel Foundry ${held}?`}
-          description={`${held} stays on until ${planDay(paid.periodEnd) || "the end of this period"}. After that, its faster syncs stop, and everything stays readable.`}
+          description={endingText(paid)}
           confirmLabel={`Cancel ${held}`}
           cancelLabel={`Keep ${held}`}
           tone="danger"

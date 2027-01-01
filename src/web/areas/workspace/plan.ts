@@ -88,6 +88,9 @@ export type PlanSummary =
       state: "renewing" | "ending" | "pastDue";
       tier: PaidTier;
       periodEnd: Date | null;
+      // What it goes on with unless it renews: a plan it is switching to, or
+      // Free; null when Foundry stops working on new data.
+      next: Tier | null;
     }
   // What it holds stays readable, and nothing new starts until it pays.
   | { state: "ended"; why: EndedWhy };
@@ -105,7 +108,7 @@ const dateOf = (value?: string) => {
  *
  * @example
  * planSummary({ tier: "FOUNDRY_TIER_MAX", cancelAtPeriodEnd: true });
- * // { state: "ending", tier: "max", periodEnd: null }
+ * // { state: "ending", tier: "max", periodEnd: null, next: null }
  * planSummary({ ended: { why: "FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER" } });
  * // { state: "ended", why: { kind: "trialOver" } }
  */
@@ -145,8 +148,27 @@ export function planSummary(plan: FoundryPlan | undefined): PlanSummary {
         : "renewing",
     tier,
     periodEnd: dateOf(plan.currentPeriodEnd),
+    // A plan this page doesn't know stops nothing, as Free doesn't.
+    next: plan.nextPlanCode
+      ? (PAID_TIERS.find((t) => t === plan.nextPlanCode) ?? "free")
+      : null,
   };
 }
+
+/**
+ * How long a paid plan stays on once it is cancelled, and what follows it.
+ *
+ * @example
+ * endingText({ state: "ending", tier: "pro", periodEnd, next: null });
+ * // "Pro stays on until Jan 31. After that Foundry stops working on new data. You can still read everything."
+ */
+export const endingText = ({ tier, periodEnd, next }: PaidSummary) =>
+  `${TIER_NAME[tier]} stays on until ${planDay(periodEnd) || "the end of this period"}. ` +
+  (next === null
+    ? "After that Foundry stops working on new data. You can still read everything."
+    : next === "free"
+      ? "After that its faster syncs stop, and everything stays readable."
+      : `After that it switches to ${TIER_NAME[next]}.`);
 
 /** A plan's day as the pages write it: "Jan 29". */
 export const planDay = (d: Date | null) =>

@@ -3363,8 +3363,8 @@ test("turns on change data capture on Foundry Max, PlanetScale's through its cha
   ).toBeChecked();
   await page.keyboard.press("Escape");
 
-  // Back on Pro, the stored setting can still be turned off, and a save that
-  // keeps it meets the Max gate, not Pro's.
+  // Back on Pro once Max's period ends, the stored setting can still be
+  // turned off, and a save that keeps it meets the Max gate, not Pro's.
   const connection = page.url();
   await page.goto("/settings/billing");
   await page.getByRole("button", { name: "Switch to Pro" }).click();
@@ -3372,6 +3372,11 @@ test("turns on change data capture on Foundry Max, PlanetScale's through its cha
     .getByRole("dialog", { name: "Switch to Foundry Pro?" })
     .getByRole("button", { name: "Switch to Pro" })
     .click();
+  await expect(
+    page.getByRole("heading", { name: /Foundry Max/ }),
+  ).toContainText("Ending");
+  await mock.configure({ foundryPeriodEnded: true });
+  await page.reload();
   await expect(
     page.getByRole("heading", { name: /Foundry Pro/ }),
   ).toContainText("Active", { timeout: 15_000 });

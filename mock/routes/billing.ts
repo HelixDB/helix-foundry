@@ -29,8 +29,8 @@ import { manages } from "./workspaces";
 // Stripe Checkout page (here the mock's own /mock/checkout) or charges a card
 // on file, and cancel and resume act at the period end. Pro and Max are one
 // Autumn group: checkout of the tier held attaches nothing, and checkout of
-// the other one switches at once, charging the card on file. The billing
-// portal is /mock/billing-portal.
+// the other one switches, to Max at once, charging the card on file, and to
+// Pro at the period's end. The billing portal is /mock/billing-portal.
 //
 // This is the mock's one plan: every Pro gate reads isFoundryPro, which Max
 // passes. Acme starts on Pro; a new workspace starts on Free. A local API
@@ -45,8 +45,9 @@ import { manages } from "./workspaces";
 // - `foundryPlans: {"<workspaceId>": …}` puts a workspace in a state
 //   (PlanKnob), once: paying takes it out of it;
 // - `foundryPeriodEnded: true` brings a cancelled plan's period end: the
-//   workspace has ended where trials are on, and is on Free where they
-//   aren't.
+//   workspace is on the plan it switched to, else has ended where trials are
+//   on, and is on Free where they aren't (`next`, which it says beforehand);
+// - `foundryPastDue: true` leaves paid plans' last invoice unpaid.
 // A workspace that ended is refused what contract/plan-work.json lists
 // (`planned`, the backend's requirePlan), and its queued work waits
 // (`stopped`).
@@ -56,7 +57,9 @@ type Paid = {
   tier: FoundryPaidTier;
   periodEnd: string;
   cancelAtPeriodEnd: boolean;
-  pastDue: boolean;
+  // What it switches to at the period's end, as Autumn schedules a downgrade
+  // (cancelAtPeriodEnd with it); resuming drops it.
+  next?: FoundryPaidTier;
   // What the next read answers instead, as Autumn does for a moment after a
   // card on file was charged: the plan before.
   staleRead?: FoundryPlan;
@@ -80,6 +83,7 @@ export type PlanKnob =
 const plans = new Map<string, Plan>();
 const knobs = config as typeof config & {
   foundryPeriodEnded?: boolean;
+  foundryPastDue?: boolean;
   foundryTrialDays?: number;
   foundryTrialRefused?: "person" | "company";
   foundryPlans?: Record<string, PlanKnob>;
@@ -145,7 +149,8 @@ function held(workspaceId: string): Plan | undefined {
   if (p?.state === "trial" && p.endsAt <= Date.now())
     plans.set(workspaceId, endedPlan(workspaceId, "trial", p.endsAt));
   if (p?.state === "paid" && p.cancelAtPeriodEnd && knobs.foundryPeriodEnded) {
-    if (knobs.foundryTrialDays === undefined) plans.delete(workspaceId);
+    if (p.next) setFoundryPlan(workspaceId, p.next);
+    else if (knobs.foundryTrialDays === undefined) plans.delete(workspaceId);
     else
       plans.set(
         workspaceId,
@@ -193,10 +198,15 @@ const NAME: Record<FoundryPaidTier, string> = {
   FOUNDRY_TIER_PRO: "Foundry Pro",
   FOUNDRY_TIER_MAX: "Foundry Max",
 };
+const CODE: Record<FoundryPaidTier, string> = {
+  FOUNDRY_TIER_PRO: "pro",
+  FOUNDRY_TIER_MAX: "max",
+};
 const PAID = Object.keys(NAME) as FoundryPaidTier[];
 
 onReset(() => {
   delete knobs.foundryPeriodEnded;
+  delete knobs.foundryPastDue;
   delete knobs.foundryTrialDays;
   delete knobs.foundryTrialRefused;
   delete knobs.foundryPlans;
@@ -224,9 +234,12 @@ function view(p: Plan | undefined, read = false): FoundryPlan {
   }
   return {
     tier: p.tier,
-    pastDue: p.pastDue,
+    pastDue: !!knobs.foundryPastDue,
     currentPeriodEnd: p.periodEnd,
     cancelAtPeriodEnd: p.cancelAtPeriodEnd,
+    ...(p.next
+      ? { nextPlanCode: CODE[p.next] }
+      : knobs.foundryTrialDays === undefined && { nextPlanCode: "free" }),
   };
 }
 
@@ -343,7 +356,6 @@ export function setFoundryPlan(
     tier,
     periodEnd: new Date(Date.now() + 30 * DAY).toISOString(),
     cancelAtPeriodEnd: false,
-    pastDue: false,
   });
 }
 
@@ -382,6 +394,7 @@ const endsWithPeriod =
         "the workspace is not on Foundry Pro or Max",
       );
     p.cancelAtPeriodEnd = cancel;
+    delete p.next;
     return ok({ plan: view(p) } satisfies FoundryPlanResponse);
   };
 
@@ -436,6 +449,10 @@ export const billingRoutes: MockRoute[] = [
           "we could not confirm whether your payment went through; check the plan before trying again",
         );
       tokens.add(key);
+      if (paid && tier === "FOUNDRY_TIER_PRO") {
+        Object.assign(paid, { cancelAtPeriodEnd: true, next: tier });
+        return ok({ plan: view(paid) });
+      }
       if (paid || config.checkoutCardOnFile) {
         // Charged without a page (a switch always has a card on file); the
         // plan reads as it was for a moment.

@@ -136,6 +136,17 @@ func TestFoundryPlanRPCs(t *testing.T) {
 			}
 		})
 	}
+	// Someone about to cancel is told what follows: the plan the workspace goes
+	// on with, or, with none, that its work stops.
+	for next, want := range map[*foundryplan.Plan]string{nil: "", testCatalog().Free(): "free", testCatalog().Get("pro"): "pro"} {
+		t.Run("says what follows a paid plan: "+want, func(t *testing.T) {
+			resp, err := foundryPlanService(&stubFoundryPlans{status: foundryplan.Status{Plan: testCatalog().Get("max"), State: foundryplan.Paid{Next: next}}}).
+				GetFoundryPlan(context.Background(), &foundryv1.GetFoundryPlanRequest{WorkspaceId: "ws-1"})
+			if err != nil || resp.GetPlan().GetNextPlanCode() != want || resp.GetPlan().GetCancelAtPeriodEnd() {
+				t.Fatalf("GetFoundryPlan = (%+v, %v)", resp, err)
+			}
+		})
+	}
 	// A workspace that isn't paying says where it stands, on the plan whose
 	// rules apply; none of the paid fields is set, which a site from before
 	// trials reads.
