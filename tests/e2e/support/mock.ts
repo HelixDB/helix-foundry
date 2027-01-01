@@ -415,6 +415,7 @@ export const mock = {
     gmailSendOutcome?:
       | "sent"
       | "lost"
+      | "lost_late"
       | "lost_unsent"
       | "gone"
       | "away"

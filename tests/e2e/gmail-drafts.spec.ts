@@ -32,6 +32,7 @@ async function start(
   await expect(page.getByRole("main")).toContainText(
     "A draft, with the email it answers, is kept, encrypted",
   );
+  await expect(page.getByRole("main")).not.toContainText("isn’t stored");
   await page.getByRole("button", { name: "Connect Gmail" }).click();
   await page.waitForURL(/\/mock\/google\/authorize\?/);
   await page.getByRole("button", { name: "Allow" }).click();
@@ -375,10 +376,7 @@ test("a Send Google never answered is settled, never repeated, and what else Gma
 
   await mock.configure({ gmailSendOutcome: "lost" });
   await send(card).click();
-  await expect(card).toContainText("Checking with Google");
-  await expect(card).toContainText("Google’s answer was lost", {
-    timeout: 30_000,
-  });
+  await expect(card).toContainText("Google’s answer was lost");
   await expect(
     card.getByRole("link", { name: "Open Sent mail" }),
   ).toBeVisible();
@@ -589,6 +587,15 @@ test("a copy gone from Gmail is said to be maybe sent until it is sent, and Done
   await expect(card).toContainText("Check your Sent mail before you press");
   await expect(card).not.toContainText(maybe);
   await shots(page, "gone", card);
+  // So is one gone by the time Google can say what became of a Send.
+  const words = await body(card).inputValue();
+  await mock.configure({ gmailSendOutcome: "lost_late", gmailCheckMs: 3_000 });
+  await send(card).click();
+  await expect(card).toContainText("Checking with Google");
+  await expect(card).toContainText("Check your Sent mail before you press", {
+    timeout: 30_000,
+  });
+  await expect(body(card)).toHaveValue(words);
   const mine = "Hi Maya,\n\nMy own words.\n\nAda";
   await body(card).fill(mine);
   await expect(card).toContainText(maybe);
@@ -601,7 +608,7 @@ test("a copy gone from Gmail is said to be maybe sent until it is sent, and Done
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toBe(mine);
-  expect((await mock.gmail()).sent).toEqual([]);
+  expect((await mock.gmail()).sent).toHaveLength(1);
 });
 
 test("signing in again only to read works with sending off, and another account's edits go", async ({

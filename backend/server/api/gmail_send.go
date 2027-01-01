@@ -222,8 +222,8 @@ func (g gmailSend) run(ctx context.Context) gmailSendEnd {
 	case question != nil:
 		return gmailSendEnd{d: g.d, call: gmail.ToolSendMessage, question: question}
 	case errors.Is(err, gmail.ErrNotKnown):
-		// Gone, it was sent. There, it may yet go: GetFoundryGmailDraft
-		// asks again once it can't.
+		// Gone this soon after, it was sent. There, it may yet go:
+		// GetFoundryGmailDraft asks again once it can't.
 		if errors.Is(g.s.gmailDraftExists(ctx, token, googleID), gmail.ErrNoDraft) {
 			return gmailSendEnd{d: g.d.Sent(""), sent: true}
 		}
@@ -304,9 +304,11 @@ func (s *Service) endGmailSend(ctx context.Context, row *model.GmailDraft, end g
 }
 
 // settleGmailSend ends a Send whose own end was lost, model.GmailSendLost
-// after it started, when nothing of it can still go: its draft gone from
-// Gmail, it was sent; there, or never known to be made, it wasn't. When
-// Google can't be asked, it stays for the next read.
+// after it started, when nothing of it can still go: its draft there in
+// Gmail, or never known to be made, it wasn't sent; gone, it was, or the
+// person deleted it since, and may never have been sent, so the draft says
+// that and keeps its words. When Google can't be asked, it stays for the next
+// read.
 func (s *Service) settleGmailSend(ctx context.Context, call gmailDraftCall) {
 	d, err := gmaildraft.Open(s.deps.ConnectorKeys, call.row)
 	if err != nil {
@@ -324,7 +326,7 @@ func (s *Service) settleGmailSend(ctx context.Context, call gmailDraftCall) {
 		}
 		switch {
 		case errors.Is(err, gmail.ErrNoDraft):
-			end = gmailSendEnd{d: d.Sent(""), sent: true}
+			end = gmailSend{d: d}.refused(err)
 		case err != nil:
 			log.From(ctx).Warn("Google couldn't say whether an email was sent", "draft", call.row.ID, "err", err)
 			return

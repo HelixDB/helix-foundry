@@ -145,8 +145,8 @@ type Draft struct {
 	Steer  bool `json:"steer,omitempty"`
 	// Copies is that an older draft of it stayed in their Gmail.
 	Copies bool `json:"copies,omitempty"`
-	// MaybeSent is that a version of it was gone from their Gmail before
-	// Foundry sent it: they sent it there, or deleted it.
+	// MaybeSent is that a version of it was gone from their Gmail when Foundry
+	// looked: it was sent, or they deleted it.
 	MaybeSent bool `json:"maybe_sent,omitempty"`
 	// SentThreadID is the thread it was sent in, "" when only the draft's
 	// absence from their Gmail says it was.

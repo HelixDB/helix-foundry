@@ -314,7 +314,7 @@ describe("Founder drafting", () => {
     );
     // Asking, and being sent, each still takes one of the three places.
     await press(now);
-    knobs.gmailSendOutcome = "lost";
+    knobs.gmailSendOutcome = "lost_late";
     await press(await read(other.drafts[0]!));
     const email = (who: string) =>
       ask(`Email ${who}@newco.example about the kickoff`, { threadId });
@@ -537,7 +537,7 @@ describe("a Send", () => {
     }
   });
 
-  it("says why Google sent nothing, and settles a lost one either way", async () => {
+  it("says why Google sent nothing, and of a lost one only what it knows", async () => {
     await connect();
     const d = await drafted();
     for (const outcome of ["away", "blocked", "limit"]) {
@@ -560,13 +560,25 @@ describe("a Send", () => {
       status: "FOUNDRY_GMAIL_DRAFT_STATUS_OPEN",
       refusal: "FOUNDRY_GMAIL_DRAFT_REFUSAL_AWAY",
     });
-    knobs.gmailSendOutcome = "lost";
-    expect((await press(await read(d.id!))).body.draft.status).toBe(SENDING);
+    // Its copy is gone by the next read: sent, or deleted, so its words stay.
+    knobs.gmailSendOutcome = "lost_late";
+    const late = (await press(await read(d.id!))).body.draft;
+    expect(late.status).toBe(SENDING);
     later(120_000);
-    const sent = await read(d.id!);
+    const gone = await read(d.id!);
+    expect(gone).toMatchObject({
+      status: "FOUNDRY_GMAIL_DRAFT_STATUS_OPEN",
+      refusal: "FOUNDRY_GMAIL_DRAFT_REFUSAL_GONE",
+      revision: late.revision + 1,
+      email: late.email,
+    });
+    expect(sentMail()).toHaveLength(1);
+    // Gone right after the press, it was sent.
+    knobs.gmailSendOutcome = "lost";
+    const sent = (await press(gone)).body.draft;
     expect(sent.status).toBe("FOUNDRY_GMAIL_DRAFT_STATUS_SENT");
     expect(sent.threadUrl).toBeUndefined();
-    expect(sentMail()).toHaveLength(1);
+    expect(sentMail()).toHaveLength(2);
   });
 
   it("says a copy that is gone may have been sent, through every change", async () => {

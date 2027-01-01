@@ -31,9 +31,10 @@ import {
 // once; `mock.sentMail()` and `mock.gmailDrafts()` say what each holds.
 // `gmailSendOutcome` is what Google does with one: "sent"; "away", "blocked" or
 // "limit", which send nothing; "asks", the person's OK before it is sent, or
-// "asks_draft", before it is saved, each until they always allow it; "lost" and
-// "lost_unsent", once, a Send whose answer never comes, which left or didn't,
-// and which a read settles after `gmailCheckMs` (2 minutes, which the draft's
+// "asks_draft", before it is saved, each until they always allow it; "lost",
+// once, a Send whose answer never comes, and whose copy is seen gone right
+// after; "lost_late" and "lost_unsent", once, one that leaves later or never
+// does, which a read settles after `gmailCheckMs` (2 minutes, which the draft's
 // time says it is whatever the knob); "gone", once, finds its copy in their
 // Gmail gone. Gmail quotes the email a reply answers under it, whose text its
 // card shows from the start. `gmailAdds: "<text>"` has Gmail put that after
@@ -42,6 +43,7 @@ import {
 export type MailSendOutcome =
   | "sent"
   | "lost"
+  | "lost_late"
   | "lost_unsent"
   | "gone"
   | "away"
@@ -96,7 +98,7 @@ export type StoredMailDraft = {
   state:
     | { kind: "OPEN"; refusal?: RefusalWord }
     | { kind: "ASKING"; tool: Tool; question: FoundryGmailDraftQuestion }
-    // Whether it left, which the mock knows and Google hasn't said.
+    // Whether it leaves, which the mock knows and Google hasn't said.
     | { kind: "SENDING"; at: number; left: boolean }
     | { kind: "SENT"; threadUrl: string }
     | { kind: "DONE" };
@@ -364,19 +366,12 @@ function carryOn(d: StoredMailDraft, address: string, allowed?: Tool) {
       };
     },
     wants = (tool: Tool) =>
-      allowed !== tool && !gmailAllowed.has(`${address} ${tool}`),
-    // Its person is to read this before another Send: another revision.
-    reads = (refusal: "BELOW" | "GONE") => {
-      d.revision++;
-      open(refusal);
-    };
+      allowed !== tool && !gmailAllowed.has(`${address} ${tool}`);
   if (outcome === "away") return open("AWAY");
   if (outcome === "gone") {
     delete knobs.gmailSendOutcome;
     state.google.delete(d.google);
-    d.google = "";
-    d.maybeSent = true;
-    return reads("GONE");
+    return gone(d);
   }
   if (!d.google) {
     if (outcome === "asks_draft" && wants("create_draft"))
@@ -396,7 +391,9 @@ function carryOn(d: StoredMailDraft, address: string, allowed?: Tool) {
   if (below !== shown) {
     d.below = below;
     d.updatedAt = Date.now();
-    return reads("BELOW");
+    // Its person is to read this before another Send.
+    d.revision++;
+    return open("BELOW");
   }
   if (outcome === "blocked") return open("BLOCKED");
   if (outcome === "limit") return open("LIMIT");
@@ -411,10 +408,23 @@ function carryOn(d: StoredMailDraft, address: string, allowed?: Tool) {
     state.sent.push(state.google.get(d.google)!);
     state.google.delete(d.google);
   }
-  if (outcome === "lost" || outcome === "lost_unsent") {
-    delete knobs.gmailSendOutcome;
+  if (outcome.startsWith("lost")) delete knobs.gmailSendOutcome;
+  if (outcome === "lost_late" || outcome === "lost_unsent")
     d.state = { kind: "SENDING", at: Date.now(), left };
-  } else sent(d, d.answers ? mailLink(address, d.answers.id) : "");
+  else
+    sent(
+      d,
+      d.answers && outcome !== "lost" ? mailLink(address, d.answers.id) : "",
+    );
+}
+/** Its copy in their Gmail is gone: sent, or deleted, which no one can tell. */
+function gone(d: StoredMailDraft) {
+  Object.assign(d, {
+    google: "",
+    maybeSent: true,
+    revision: d.revision + 1,
+    state: { kind: "OPEN", refusal: "GONE" },
+  } satisfies Partial<StoredMailDraft>);
 }
 function sent(d: StoredMailDraft, threadUrl: string) {
   Object.assign(d, {
@@ -617,7 +627,7 @@ function draftOf(
   )
     return fail("NOT_FOUND", "email draft not found");
   if (d.state.kind === "SENDING" && Date.now() - d.state.at >= checkMs()) {
-    if (d.state.left) sent(d, "");
+    if (d.state.left) gone(d);
     else d.state = { kind: "OPEN", refusal: "AWAY" };
   }
   return { d, chat };

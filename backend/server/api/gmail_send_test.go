@@ -580,11 +580,15 @@ func TestALostSendIsSettledByItsDraft(t *testing.T) {
 	for name, tc := range map[string]struct {
 		fault map[string]gmailtest.Fault
 		asks  bool
-		want  foundryv1.FoundryGmailDraftStatus
+		// deletes is that the person deletes the draft in Gmail meanwhile.
+		deletes bool
+		refusal string
+		sent    int
 	}{
-		"stopped before the send":           {fault: map[string]gmailtest.Fault{"get_draft": {Instead: gmailtest.Answer{Status: 503}}}, want: draftOpen},
-		"stopped before a question is kept": {asks: true, want: draftOpen},
-		"stopped after the send":            {want: draftSent},
+		"stopped before the send":                         {fault: map[string]gmailtest.Fault{"get_draft": {Instead: gmailtest.Answer{Status: 503}}}, refusal: "AWAY"},
+		"stopped before a question is kept":               {asks: true, refusal: "AWAY"},
+		"stopped before the send, its draft then deleted": {fault: map[string]gmailtest.Fault{"get_draft": {Instead: gmailtest.Answer{Status: 503}}}, deletes: true, refusal: "GONE"},
+		"stopped after the send":                          {refusal: "GONE", sent: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDraftsFixture(t)
@@ -602,15 +606,19 @@ func TestALostSendIsSettledByItsDraft(t *testing.T) {
 			assert.Equal(t, draftSending, f.read(draftID).GetStatus())
 			assert.Len(t, f.google.Calls, from, "Google isn't asked within 2 minutes")
 			f.later(draftID)
-			assert.Equal(t, tc.want, f.read(draftID).GetStatus())
-			assert.Equal(t, []string{"get_draft"}, f.google.Called()[from:])
-			assert.Equal(t, tc.want, f.read(draftID).GetStatus())
-			assert.Len(t, f.google.Calls, from+1, "settled once")
-			if tc.want == draftOpen {
-				clear(f.box.Asks)
-				assert.Equal(t, draftSent, f.send(draftID).GetStatus())
+			if tc.deletes {
+				f.box.Delete("r-1")
 			}
-			assert.Len(t, f.box.Sent(), 1)
+			got := f.read(draftID)
+			assert.Equal(t, []any{draftOpen, tc.refusal}, []any{got.GetStatus(), refusalOf(got)})
+			assert.Equal(t, "Hi Maya,\n\ncanary-body: yes, we will.", got.GetEmail().GetBody(), "its words stay")
+			assert.Equal(t, []string{"get_draft"}, f.google.Called()[from:])
+			assert.Equal(t, tc.refusal, refusalOf(f.read(draftID)))
+			assert.Len(t, f.google.Calls, from+1, "settled once")
+			assert.Len(t, f.box.Sent(), tc.sent)
+			clear(f.box.Asks)
+			assert.Equal(t, draftSent, f.send(draftID).GetStatus())
+			assert.Len(t, f.box.Sent(), tc.sent+1)
 			assert.Empty(t, f.box.Drafts())
 		})
 	}
@@ -621,6 +629,19 @@ func TestALostSendIsSettledByItsDraft(t *testing.T) {
 		got := f.send(draftID)
 		assert.Equal(t, []any{draftSent, ""}, []any{got.GetStatus(), got.GetThreadUrl()})
 		assert.Len(t, f.box.Sent(), 1)
+	})
+	t.Run("a 503, and the draft then deleted", func(t *testing.T) {
+		f := newDraftsFixture(t)
+		draftID, _ := f.drafted(theReply(), gmailDraftSeed{})
+		f.box.Fail("send_message", gmailtest.Fault{Instead: gmailtest.Answer{Status: 503}})
+		sending := f.send(draftID)
+		assert.Equal(t, draftSending, sending.GetStatus())
+		f.box.Delete("r-1")
+		f.later(draftID)
+		got := f.read(draftID)
+		assert.Equal(t, []any{draftOpen, "GONE", sending.GetRevision() + 1, sending.GetEmail().GetBody()},
+			[]any{got.GetStatus(), refusalOf(got), got.GetRevision(), got.GetEmail().GetBody()}, "nothing says it was sent")
+		assert.Empty(t, f.box.Sent())
 	})
 	t.Run("a 504 whose send lands afterwards", func(t *testing.T) {
 		f := newDraftsFixture(t)
@@ -633,7 +654,8 @@ func TestALostSendIsSettledByItsDraft(t *testing.T) {
 		assert.Equal(t, draftSending, again.GetStatus())
 		require.True(t, f.box.Deliver("r-1"))
 		f.later(draftID)
-		assert.Equal(t, draftSent, f.read(draftID).GetStatus())
+		got = f.read(draftID)
+		assert.Equal(t, []any{draftOpen, "GONE"}, []any{got.GetStatus(), refusalOf(got)}, "sent, or deleted: no one can tell")
 		assert.Len(t, f.box.Sent(), 1)
 	})
 	t.Run("a send landing late, then Send again", func(t *testing.T) {
@@ -705,7 +727,7 @@ func TestALostSendIsSettledByItsDraft(t *testing.T) {
 		assert.Equal(t, []any{draftSending, foundryv1.FoundryGmailSending_FOUNDRY_GMAIL_SENDING_NEEDS_SIGN_IN}, []any{ended.GetStatus(), ended.GetSending()})
 		assert.Equal(t, draftSending, f.read(draftID).GetStatus())
 		f.signIn(f.ada, false)
-		assert.Equal(t, draftSent, f.read(draftID).GetStatus())
+		assert.Equal(t, "GONE", refusalOf(f.read(draftID)))
 	})
 }
 
