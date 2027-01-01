@@ -2123,13 +2123,22 @@ export function eventText(
 /** A step's place in a run: as it ended or runs, or not reached (yet). */
 export type StepState = AutomationNodeStatus | "waiting";
 
-/** Each node's state in a run, from the steps that started; the rest are waiting. */
+/**
+ * Each node's state in a run, from the steps that started; the rest are
+ * waiting, as is a started one that can't run yet, which a queued run's
+ * `error` says why of (the workspace's AI is used up).
+ */
 export function stepStates(
   spec: AutomationSpec,
   run: FoundryAutomationRun,
 ): Map<string, StepState> {
-  const started = new Map(
-    (run.nodes || []).map((n) => [n.nodeId, n.status ?? "running"] as const),
+  const started = new Map<string, StepState>(
+    (run.nodes || []).map(({ nodeId, status = "running" }) => [
+      nodeId,
+      status === "running" && run.status === "queued" && run.error
+        ? "waiting"
+        : status,
+    ]),
   );
   return new Map(spec.nodes.map((n) => [n.id, started.get(n.id) ?? "waiting"]));
 }

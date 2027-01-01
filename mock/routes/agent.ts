@@ -694,6 +694,7 @@ function advance(t: StoredTurn) {
     ) {
       if (t.kind === "automation") {
         t.at = at;
+        t.error = usedUpWords(t.workspaceId);
         return;
       }
       const m = membership(t.workspaceId, t.userId);
@@ -4270,8 +4271,10 @@ export function queueAutomationTurn(p: {
  * ended, with its newest report, its last words, its spend and the actions
  * it left waiting for the owner; undefined once gone.
  */
-export function automationTurn(turnId: string):
-  | { live: true }
+export function automationTurn(
+  turnId: string,
+): // `waits` is why it can't run yet, if it can't.
+| { live: true; waits: string }
   | {
       live: false;
       status: FoundryAgentTurnStatus;
@@ -4285,7 +4288,8 @@ export function automationTurn(turnId: string):
   const t = state.turns.find((x) => x.id === turnId);
   if (!t) return undefined;
   advance(t);
-  if (live(t)) return { live: true };
+  if (live(t))
+    return { live: true, waits: t.status === "queued" ? t.error : "" };
   const events = t.events.map((e) => JSON.parse(e.eventJson) as AgentEvent);
   const report = events.findLast((e) => e.type === "automation_report"),
     text = events.findLast((e) => e.type === "text");

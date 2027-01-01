@@ -22,7 +22,7 @@ import { lastLoadBadge } from "../ontology/parts";
 import { ontologyQueries } from "../ontology/queries";
 import { ontologyName } from "../ontology/scope";
 import { planQuery, planSummary } from "./plan";
-import { aiUsage, usageQuery } from "./usage";
+import { aiUsage, saysAiUsed, usageQuery } from "./usage";
 import { errorText } from "../../api";
 
 /** One figure: what it counts, its number, and more in words. */
@@ -47,7 +47,7 @@ function Stat({
 /**
  * Settings › Observability: what the workspace's ontologies, dashboards,
  * Founder threads and agents are doing, and how much of its plan's AI it
- * has used (hosted, as Usage says it), from the lists the other pages read
+ * has used (hosted, as Usage says it, where there is a Usage), from the lists the other pages read
  * (no read of its own): the figures, the agents' runs (AgentRunsOverview)
  * and each ontology's last load. A figure still being read, or
  * that can't be, is a dash. Threads are the caller's, in a Founder build,
@@ -104,11 +104,23 @@ export function ObservabilityPage() {
             note="Your Founder chats"
           />
         )}
-        {!SELF_HOSTED && (
+        {!SELF_HOSTED && (!usage.data || saysAiUsed(usage.data)) && (
           <Stat
             label="AI used"
-            value={ai ? ai.used : usage.isPending ? "—" : "Unavailable"}
-            note={ai?.until || undefined}
+            value={
+              ai
+                ? ai.ownKey
+                  ? "Your own key"
+                  : ai.used
+                : usage.isPending
+                  ? "—"
+                  : "Unavailable"
+            }
+            note={
+              ai?.ownKey
+                ? "Work runs on your own model key"
+                : ai?.until || undefined
+            }
           />
         )}
       </dl>

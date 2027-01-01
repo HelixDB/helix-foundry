@@ -1,7 +1,7 @@
 import type { FoundryLimits, FoundryUsageResponse } from "../../src/shared/wfe";
 import { ok, type MockRoute } from "../http";
 import { isReply, membership, LOCAL_TOKEN } from "../state";
-import { aiAllowance } from "../allowance";
+import { aiUsage } from "../allowance";
 import { ASK_LIMITS } from "./questions";
 
 // How much of the AI its plan includes the workspace has used
@@ -43,7 +43,7 @@ export const usageRoutes: MockRoute[] = [
       if (isReply(m)) return m;
       return ok({
         limits: LIMITS,
-        ai: aiAllowance(m.workspaceId),
+        ...aiUsage(m.workspaceId),
       } satisfies FoundryUsageResponse);
     },
   },

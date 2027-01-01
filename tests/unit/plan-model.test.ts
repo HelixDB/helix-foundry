@@ -417,10 +417,10 @@ describe("holdCopy", () => {
     ).toEqual([
       { kind: "raise", minUsdMicros: 1, suggestedUsdMicros: 3_000_000 },
     ]);
-    // Nothing known at all still suggests something above nothing.
+    // Once plans include AI the WFE says no amount, and raises it itself.
     expect(holdCopy(holding("ceiling", { steps: undefined }))!).toMatchObject({
       text: "It has used more AI than this plan was expected to. Continue to draft the rest.",
-      actions: [{ kind: "raise", minUsdMicros: 1, suggestedUsdMicros: 1 }],
+      actions: [{ kind: "continue" }],
     });
   });
 

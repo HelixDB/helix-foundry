@@ -8,7 +8,12 @@ import { ButtonLink, cx } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { PLAN_PRICE } from "./plan";
-import { AllowanceRefusal, isAllowanceUsed } from "./allowance";
+import {
+  AllowanceRefusal,
+  AllowanceStopped,
+  isAllowanceUsed,
+} from "./allowance";
+import { stoppedByAllowance } from "./usage";
 import { ProGate, isProRequired } from "./pro-gate";
 import {
   aiKey,
@@ -139,7 +144,8 @@ export function AiRefusal({
 
 /**
  * A failure's text with "Settings › AI models", where the WFE's copy says
- * an owner can fix it, linked to the AI settings. `onNavigate` runs as the
+ * an owner can fix it, linked to the AI settings; one that says the
+ * workspace's AI had run out is <AllowanceStopped/>'s. `onNavigate` runs as a
  * link is followed (a phone's drawer closes).
  *
  * @example
@@ -152,6 +158,8 @@ export function SettingsLinked({
   text: string;
   onNavigate?: () => void;
 }) {
+  if (stoppedByAllowance(text))
+    return <AllowanceStopped text={text} onNavigate={onNavigate} />;
   return (
     <>
       {splitSettingsLink(text).map((part, i) =>

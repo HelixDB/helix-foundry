@@ -122,7 +122,21 @@ describe("how much is used", () => {
   it("has no shares before anything is used, and nothing where the plan can't be read", async () => {
     expect(await ai()).toMatchObject({ usedPermille: 0, shares: [] });
     set({ aiUsedPermille: null });
-    expect(await ai()).toBeUndefined();
+    const unread = (await call("GET", `${F}/usage`)).body;
+    expect([unread.ai, unread.aiUnread]).toEqual([undefined, true]);
+    await load();
+    expect((await ask("q")).status).toBe(200);
+  });
+
+  it("is said of no workspace before it decides, nor of one refused a trial", async () => {
+    usedUp();
+    put({ ended: "person" });
+    let said = (await call("GET", `${F}/usage`)).body;
+    expect([said.ai, said.aiUnread]).toEqual([undefined, undefined]);
+    setFoundryPlan("ws_acme", "FOUNDRY_TIER_PRO");
+    set({ aiAllowanceDecides: false });
+    said = (await call("GET", `${F}/usage`)).body;
+    expect([said.ai, said.aiUnread]).toEqual([undefined, undefined]);
     await load();
     expect((await ask("q")).status).toBe(200);
   });
@@ -222,7 +236,7 @@ describe("what it refuses once it is used up", () => {
     );
     put({ trial: { endsInDays: 3 } });
     expect(await words()).toBe(
-      "This workspace has used the AI in its trial. To go on now, subscribe or add your own model key.",
+      "This workspace has used the AI in its trial, so questions, Founder, loads, drafts and agents have stopped. To go on now, add a card or add your own model key.",
     );
     setFoundryPlan("ws_acme", "FOUNDRY_TIER_FREE");
     expect(await words()).toBe(

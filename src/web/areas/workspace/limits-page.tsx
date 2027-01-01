@@ -18,7 +18,7 @@ import {
   type LimitRow,
 } from "./limits";
 import { Meter } from "./meter";
-import { usageQuery } from "./usage";
+import { saysAiUsed, usageQuery } from "./usage";
 
 /**
  * Settings › Limits (hosted), read-only: the fixed limits every workspace
@@ -84,10 +84,12 @@ export function LimitsPage() {
           </details>
         ))}
       </div>
-      <p className="wk-note">
-        How much of its plan’s AI the workspace has used is under{" "}
-        <Link to={paths.settings("usage")}>Usage</Link>.
-      </p>
+      {saysAiUsed(query.data) && (
+        <p className="wk-note">
+          How much of its plan’s AI the workspace has used is under{" "}
+          <Link to={paths.settings("usage")}>Usage</Link>.
+        </p>
+      )}
     </>
   );
 }

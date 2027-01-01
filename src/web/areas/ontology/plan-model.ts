@@ -344,19 +344,20 @@ export function holdCopy(plan: wfe.OntologyPlan): HoldCopy | null {
           (sum, e, i) => sum + (drafted.has(i) ? 0 : micros(e.usdMicros)),
           0,
         ),
-        from = Math.max(ceiling, spent);
+        from = Math.max(ceiling, spent),
+        raise: HoldAction = {
+          kind: "raise",
+          minUsdMicros: spent + 1,
+          suggestedUsdMicros:
+            remaining > 0 ? from + remaining : Math.ceil(from * 1.5) || 1,
+        };
       return copy(
         SHOWS_COST
           ? `Reached the ${formatUsd(ceiling)} ceiling. A run may pass it by up to one step.`
           : "It has used more AI than this plan was expected to. Continue to draft the rest.",
-        [
-          {
-            kind: "raise",
-            minUsdMicros: spent + 1,
-            suggestedUsdMicros:
-              remaining > 0 ? from + remaining : Math.ceil(from * 1.5) || 1,
-          },
-        ],
+        // Once plans include AI the WFE says no amount to raise it from, and
+        // raises the ceiling itself.
+        [SHOWS_COST || ceiling ? raise : { kind: "continue" }],
       );
     }
     case "driver_gone":

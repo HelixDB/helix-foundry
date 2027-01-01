@@ -4,7 +4,7 @@ import type {
   FoundryUsageResponse,
 } from "../../../shared/wfe";
 import { api } from "../../api";
-import type { PlanSummary } from "./plan";
+import { planDay, type PlanSummary } from "./plan";
 
 // How much of the AI its plan includes the workspace has used, for
 // Settings › Usage, Observability and Plan, beside the fixed limits
@@ -21,6 +21,17 @@ export const usageQuery = (workspaceId: string) => ({
     ),
   staleTime: 15_000,
 });
+
+/**
+ * Whether the WFE says how much AI the workspace has used, or that it can't
+ * be read: neither before the day it decides what runs, nor for a workspace
+ * whose plan ended before it had any, which has no page to say it on.
+ *
+ * @example
+ * saysAiUsed({ limits: {} }); // false
+ */
+export const saysAiUsed = (usage?: FoundryUsageResponse) =>
+  !!usage?.ai || !!usage?.aiUnread;
 
 /** Each kind of work, and what it is. */
 const WORK: Record<FoundryAIWork, { label: string; hint?: string }> = {
@@ -71,25 +82,19 @@ export type AiUsage = {
   shares: { work: FoundryAIWork; label: string; hint?: string; used: string }[];
 };
 
-/** A day as the WFE's refusals write it, in UTC: "14 January". */
-const day = (at: Date) =>
-  at.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    timeZone: "UTC",
-  });
-
 /** When it starts over, or "" when nothing says it will. */
 const resetDay = ({ resetsAt }: FoundryAIAllowance) => {
   const at = new Date(resetsAt || NaN);
-  return Number.isNaN(at.getTime()) ? "" : day(at);
+  return Number.isNaN(at.getTime()) ? "" : planDay(at);
 };
 
-/** Thousandths as a percent. Only 1000 is 100%: 99.9% is "99%". */
-const percent = (permille: number) =>
-  permille > 0 && permille < 10
-    ? "under 1%"
-    : `${permille < 1000 ? Math.min(99, Math.round(permille / 10)) : 100}%`;
+/** Thousandths as a whole percent. Only 1000 is 100: 999 is 99. */
+const whole = (permille: number) =>
+  permille < 1000 ? Math.min(99, Math.round(permille / 10)) : 100;
+
+/** `percent` of `permille` in words: what is used is never "0%". */
+const said = (permille: number, percent: number) =>
+  permille > 0 && permille < 10 ? "under 1%" : `${percent}%`;
 
 /**
  * `ai` in words, with the day its trial ends (the plan's, which `ai` doesn't
@@ -112,29 +117,69 @@ export function aiUsage(
 ): AiUsage {
   const used = Math.min(1000, Math.max(0, ai.usedPermille || 0)),
     trial = ai.period === "FOUNDRY_AI_PERIOD_TRIAL",
-    resets = resetDay(ai);
+    resets = resetDay(ai),
+    shares = (ai.shares || []).map((s) => ({
+      work:
+        s.work && s.work in WORK
+          ? s.work
+          : ("FOUNDRY_AI_WORK_UNSPECIFIED" as const),
+      permille: s.usedPermille || 0,
+      percent: Math.floor((s.usedPermille || 0) / 10),
+    }));
+  // Rounded down, the parts leave a few percent of the whole: one each to
+  // those that lost the most, so they add up to what the bar says.
+  const left =
+    whole(shares.reduce((n, s) => n + s.permille, 0)) -
+    shares.reduce((n, s) => n + s.percent, 0);
+  [...shares]
+    .sort((a, b) => (b.permille % 10) - (a.permille % 10))
+    .slice(0, Math.max(0, left))
+    .forEach((s) => (s.percent += 1));
   return {
     title: trial ? "AI used in your trial" : "AI usage",
     until: trial
       ? trialEndsAt
-        ? `Trial ends ${day(trialEndsAt)}`
+        ? `Trial ends ${planDay(trialEndsAt)}`
         : ""
       : resets && `Resets ${resets}`,
     fill: used / 1000,
-    used: percent(used),
+    used: said(used, whole(used)),
     usedUp: !!ai.usedUp,
     ownKey: !!ai.ownKey,
-    shares: (ai.shares || []).map(({ work, usedPermille }) => {
-      const known = work && work in WORK ? work : "FOUNDRY_AI_WORK_UNSPECIFIED";
-      return {
-        work: known,
-        ...WORK[known],
-        // A kind of work listed used something, were it under a thousandth.
-        used: usedPermille ? percent(usedPermille) : "under 1%",
-      };
-    }),
+    shares: shares.map(({ work, permille, percent }) => ({
+      work,
+      ...WORK[work],
+      // A kind of work listed used something, were it under a thousandth.
+      used: said(permille || 1, percent),
+    })),
   };
 }
+
+// What the WFE's words for it start with (backend/workspace/allowance/words.go,
+// which tests/unit/workspace-usage.test.ts holds these to).
+const USED_FOR_PERIOD = "This workspace has used its AI for this period",
+  USED_IN_TRIAL = "This workspace has used the AI in its trial",
+  HAVE_STOPPED =
+    ", so questions, Founder, loads, drafts and agents have stopped.",
+  // A load's, while something is left: it goes on by itself.
+  TOO_LITTLE = "What is left of this workspace's AI is too little";
+
+/**
+ * Whether `error`, why work failed or waits, is that the workspace's AI ran
+ * out: work is stopped with the same words its refusals have, and no other
+ * sign (allowance.Stopped).
+ *
+ * @example
+ * stoppedByAllowance("This workspace has used the AI in its trial, so …"); // true
+ * stoppedByAllowance("The load reached its spending cap."); // false
+ */
+export const stoppedByAllowance = (error?: string | null) =>
+  [USED_FOR_PERIOD, USED_IN_TRIAL, TOO_LITTLE].some((w) =>
+    error?.startsWith(w),
+  );
+
+/** Whether `error` is that what is left is too little, not that none is. */
+export const tooLittleLeft = (error: string) => error.startsWith(TOO_LITTLE);
 
 /**
  * What a workspace on `plan` whose AI is used up says to `role`: what has
@@ -156,7 +201,7 @@ export function usedUpText(
     resets = resetDay(ai),
     can = [
       trial
-        ? "subscribe"
+        ? "add a card"
         : !tier
           ? "upgrade to Pro"
           : tier === "pro" && "upgrade to Max",
@@ -170,8 +215,8 @@ export function usedUpText(
     ].filter(Boolean);
   return [
     trial
-      ? "This workspace has used the AI in its trial."
-      : "This workspace has used its AI for this period, so questions, Founder, loads, drafts and agents have stopped.",
+      ? `${USED_IN_TRIAL}${HAVE_STOPPED}`
+      : `${USED_FOR_PERIOD}${HAVE_STOPPED}`,
     !trial && resets && `It resets on ${resets}.`,
     `${role === "member" ? "An owner can" : "To go on now,"} ${can.join(" or ")}.`,
   ]

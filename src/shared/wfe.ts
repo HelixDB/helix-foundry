@@ -645,13 +645,17 @@ export type FoundryLimits = {
 export type FoundryUsageResponse = {
   limits?: FoundryLimits;
   ai?: FoundryAIAllowance | null;
+  // The workspace's plan couldn't be read, so how much is used isn't known;
+  // nothing is stopped by it.
+  aiUnread?: boolean;
 };
 
 /**
  * v1FoundryAIAllowance: how much of the AI the workspace's plan includes is
  * used, as a share of it; no amount is ever sent. Unset where nothing limits
- * it: on an install, before the day allowances decide, and while its plan
- * can't be read. What running work still holds isn't in it.
+ * it (on an install, before the day allowances decide), for a workspace whose
+ * plan ended before it had any, and while its plan can't be read
+ * (`aiUnread`). What running work still holds isn't in it.
  */
 export type FoundryAIAllowance = {
   // 0 to 1000, and 1000 only once it is used up.
@@ -669,8 +673,7 @@ export type FoundryAIAllowance = {
   ownKey?: boolean;
 };
 
-/** v1FoundryAIPeriod: UNSPECIFIED is a workspace whose plan ended before it
- * had any. */
+/** v1FoundryAIPeriod: UNSPECIFIED is never sent. */
 export type FoundryAIPeriod =
   | "FOUNDRY_AI_PERIOD_UNSPECIFIED"
   | "FOUNDRY_AI_PERIOD_TRIAL"

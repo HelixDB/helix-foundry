@@ -46,7 +46,7 @@ import {
   SettingsLinked,
   useAiConfigured,
 } from "../workspace/ai-gate";
-import { AllowanceActions } from "../workspace/allowance";
+import { AllowanceStopped } from "../workspace/allowance";
 import { readAgentBundle } from "./model";
 import { Callout, MakeCurrent } from "./parts";
 import {
@@ -1006,16 +1006,21 @@ function HoldCallout({
   const title =
     hold.kind === "pausing"
       ? "Pausing"
-      : hold.kind === "review"
-        ? "Waiting for your review"
-        : hold.kind === "failed" || hold.kind === "refused"
-          ? "The plan stopped"
-          : "Waiting for you";
-  const text = hold.settingsLinked ? (
-    <SettingsLinked text={sentence(hold.text)} />
-  ) : (
-    hold.text
-  );
+      : hold.kind === "allowance"
+        ? "Waiting for more AI"
+        : hold.kind === "review"
+          ? "Waiting for your review"
+          : hold.kind === "failed" || hold.kind === "refused"
+            ? "The plan stopped"
+            : "Waiting for you";
+  const text =
+    hold.kind === "allowance" ? (
+      <AllowanceStopped text={hold.text} resumes />
+    ) : hold.settingsLinked ? (
+      <SettingsLinked text={sentence(hold.text)} />
+    ) : (
+      hold.text
+    );
   const buttons = manages
     ? hold.actions.map((a) => {
         if (a.kind === "review")
@@ -1070,12 +1075,8 @@ function HoldCallout({
         </>
       }
       action={
-        hold.kind === "allowance" ? (
-          <AllowanceActions />
-        ) : (
-          buttons.length > 0 && (
-            <span className="on-plan-hold-actions">{buttons}</span>
-          )
+        buttons.length > 0 && (
+          <span className="on-plan-hold-actions">{buttons}</span>
         )
       }
     >

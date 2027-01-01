@@ -57,9 +57,9 @@ import { ProgressBar, useGenerationProgress } from "./job-progress";
 import { DataFeed, type FeedItem, type FeedStep } from "./ontology-scene";
 import {
   ArrivalNotes,
+  GenerationRetry,
   Callout,
   GenerationBadge,
-  retryText,
   sourcesText,
 } from "./parts";
 import {
@@ -481,13 +481,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
       />
       <div className="on-stack">
         <ArrivalNotes />
-        {retrying && (
-          <Callout
-            icon={RotateCcw}
-            title="An attempt failed. Helix will try again"
-            text={retryText(g, now)}
-          />
-        )}
+        {retrying && <GenerationRetry generation={g} now={now} />}
         {failedCall && (
           // Helix's copy may say where an owner fixes it.
           <Callout
@@ -807,13 +801,7 @@ function ProposalGeneration({
       />
       <div className="on-stack">
         <ArrivalNotes />
-        {isRetrying(g) && (
-          <Callout
-            icon={RotateCcw}
-            title="An attempt failed. Helix will try again"
-            text={retryText(g, now)}
-          />
-        )}
+        {isRetrying(g) && <GenerationRetry generation={g} now={now} />}
         {state.kind === "failed" && (
           <Callout
             icon={TriangleAlert}

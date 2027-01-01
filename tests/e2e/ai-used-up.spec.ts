@@ -1,10 +1,14 @@
 import type { Browser, Locator, Page } from "@playwright/test";
 import { textPdf } from "../../mock/pdf-text";
 import {
+  CONTRACT,
   expect,
   file,
+  makeContractsCurrent,
   mock,
+  postToWfe,
   signIn,
+  startContractsLoad,
   test,
   uploadAndLoadContract,
   uploadInData,
@@ -97,11 +101,17 @@ test("the banner says what stopped, when it resets and what each person can do, 
   });
   await page.reload();
   await expect(banner(page)).toContainText(
-    "This workspace has used the AI in its trial. To go on now, subscribe or add your own model key.",
+    "This workspace has used the AI in its trial, so questions, Founder, loads, drafts and agents have stopped. To go on now, add a card or add your own model key.",
   );
   await expect(banner(page)).not.toContainText("resets");
-  await banner(page).getByRole("link", { name: "Choose a plan" }).click();
+  await banner(page).getByRole("link", { name: "Add a card" }).click();
   await expect(page).toHaveURL(/\/settings\/billing$/);
+  // The plan's page tells the trial the same, and the sidebar doesn't say
+  // that there are days of it left.
+  await expect(page.getByRole("main")).toContainText(
+    "and its AI is used up. Syncing goes on, but questions, Founder, loads, drafts and agents have stopped until you add a card.",
+  );
+  await expect(page.locator(".wk-plan-line")).toHaveCount(0);
 });
 
 test("a question, a message, a draft, a load and a scan's reading are refused where they are asked", async ({
@@ -267,4 +277,183 @@ test("on Max the one thing left is the workspace's own key, which takes the bann
   await expect(banner(page)).toHaveCount(0, { timeout: 15_000 });
   await page.goto("/settings/usage");
   await expect(banner(page)).toHaveCount(0);
+});
+
+test("Settings › Usage goes on saying what stopped and what to do once the banner is put away", async ({
+  page,
+}) => {
+  await usedUp();
+  await signIn(page);
+  await page.goto("/settings/usage");
+  await banner(page).getByRole("button", { name: "Later" }).click();
+  await expect(banner(page)).toHaveCount(0);
+  const main = page.getByRole("main");
+  await expect(main.getByText("All used", { exact: true })).toBeVisible();
+  await expect(main).toContainText(STOPPED);
+  await expect(main).toContainText(RESETS);
+  await main.getByRole("link", { name: "Upgrade" }).click();
+  await expect(page).toHaveURL(/\/settings\/billing$/);
+});
+
+test("nothing says how much AI is used before the day it decides what runs", async ({
+  page,
+}) => {
+  await mock.configure({ aiUsedPermille: 1000, aiAllowanceDecides: false });
+  await signIn(page);
+  await page.goto("/settings/usage");
+  // Its page isn't there: the limits are.
+  await expect(page).toHaveURL(/\/settings\/limits$/);
+  const panel = page.getByRole("complementary", { name: "Settings" });
+  await expect(
+    panel.getByRole("link", { name: "Limits", exact: true }),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("link", { name: "Usage", exact: true }),
+  ).toHaveCount(0);
+  await expect(banner(page)).toHaveCount(0);
+  const main = page.getByRole("main");
+  await page.goto("/settings/billing");
+  await expect(
+    main.getByRole("heading", { name: /Foundry Pro/ }),
+  ).toBeVisible();
+  await expect(main).not.toContainText("AI used");
+  await page.goto("/settings/observability");
+  await expect(main.locator(".wk-obs-stat").first()).toBeVisible();
+  await expect(
+    main.locator(".wk-obs-stat").filter({ hasText: "AI used" }),
+  ).toHaveCount(0);
+  // And nothing is refused for it.
+  await page.goto("/ask/ont_acme_contracts");
+  await tell(page, "What can you do?");
+  await expect(main.getByRole("log", { name: "Conversation" })).toContainText(
+    "What can you do?",
+  );
+  await expect(refusal(main)).toHaveCount(0);
+});
+
+test("a load it stops says what to do, and goes on by itself once there is more", async ({
+  page,
+}) => {
+  await mock.configure({ loadStepMs: 1000 });
+  await signIn(page);
+  await uploadInData(page, [file("contract.md", CONTRACT)]);
+  await makeContractsCurrent(page);
+  await startContractsLoad(page);
+  await expect(page).toHaveURL(/\/loads\/load_/);
+  await usedUp();
+  const stop = page
+    .getByRole("main")
+    .getByRole("status")
+    .filter({ hasText: "It stopped before reading every document" });
+  await expect(stop).toContainText(STOPPED, { timeout: 20_000 });
+  await expect(stop).toContainText("It goes on by itself once there is more.");
+  await expect(
+    stop.getByRole("link", { name: "Add your own key" }),
+  ).toBeVisible();
+
+  await mock.configure({ loadStepMs: 100, aiUsedPermille: 0 });
+  await page.reload();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Loaded" }).first(),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(stop).toHaveCount(0);
+});
+
+test("a draft it stops says what to do then, and that it can be tried again once there is more", async ({
+  page,
+}) => {
+  await mock.configure({ ontologyStepMs: 1500 });
+  await signIn(page);
+  await page.goto(`${O}/generate`);
+  await page.getByLabel("Goal").fill("Billing health");
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  await expect(page).toHaveURL(/\/generations\//);
+  await usedUp();
+  const main = page.getByRole("main");
+  await expect(main).toContainText(STOPPED, { timeout: 20_000 });
+  await expect(
+    refusal(main).getByRole("link", { name: "Add your own key" }),
+  ).toBeVisible();
+  await mock.configure({ aiUsedPermille: 0 });
+  await page.reload();
+  await expect(main).toContainText(
+    "This workspace had used its AI. There is more now, so you can try again.",
+  );
+  await expect(main).not.toContainText("have stopped");
+});
+
+test("an agent's run waits at its Founder step, tells everyone why, and goes on once there is more", async ({
+  page,
+  browser,
+}) => {
+  await mock.configure({ automationStepMs: 1500, agentStepMs: 60 });
+  await signIn(page);
+  const agents = "/v1/workspaces/ws_acme/foundry/automations",
+    node = (id: string, kind: string, config: object, y: number) => ({
+      id,
+      kind,
+      config,
+      position: { x: 0, y },
+    });
+  const make = async (name: string): Promise<string> => {
+    const { automation } = await postToWfe(page, agents, {
+      name,
+      clientToken: `e2e-${name}`,
+      specJson: JSON.stringify({
+        v: 1,
+        nodes: [
+          node("start", "trigger", { kind: "manual" }, 0),
+          node(
+            "ask",
+            "assistant",
+            { instruction: "Does any contract renew this month?", allow: [] },
+            150,
+          ),
+        ],
+        edges: [{ from: "start", to: "ask" }],
+      }),
+    });
+    await postToWfe(page, `${agents}/${automation.id}:approve`, {
+      expectedRevision: automation.revision,
+    });
+    return automation.id;
+  };
+  const id = await make("Renewals"),
+    idle = await make("Overdue");
+  const { run } = await postToWfe(page, `${agents}/${id}:run`, {
+    clientToken: "r1",
+  });
+  await usedUp();
+  const url = `/agents/${id}/runs/${run.id}`,
+    waits = (on: Page) =>
+      on.getByRole("status").filter({ hasText: STOPPED }).first();
+  await page.goto(url);
+  await expect(waits(page)).toContainText(
+    "It goes on by itself once there is more.",
+    { timeout: 20_000 },
+  );
+  // Any member may know why it waits, and who can do something about it.
+  const alan = await as(browser, "alan@example.com");
+  await alan.goto(url);
+  await expect(waits(alan)).toContainText("An owner can upgrade to Max");
+
+  // One started by hand would only wait, and is refused.
+  await page.goto(`/agents/${idle}`);
+  await page.getByRole("button", { name: "Run now" }).click();
+  await expect(refusal(page).first()).toBeVisible();
+
+  await mock.configure({ aiUsedPermille: 0, automationStepMs: 100 });
+  await expect
+    .poll(
+      async () =>
+        (
+          await (
+            await page.request.get(`/papi${agents}/${id}/runs/${run.id}`)
+          ).json()
+        ).run.status,
+      { timeout: 20_000 },
+    )
+    .toBe("succeeded");
+  await page.goto(url);
+  await expect(waits(page)).toHaveCount(0);
 });

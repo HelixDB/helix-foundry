@@ -796,14 +796,10 @@ describe("running a plan", () => {
       { continue: {} },
       ceiling.body.plan.revision,
     );
-    expect(again.body.code).toBe(3);
-    const raised = await run(
-      plan.id,
-      { continue: { maxUsdMicros: "5000000" } },
-      ceiling.body.plan.revision,
-    );
-    expect(raised.status).toBe(200);
-    expect(raised.body.plan.steps).toHaveLength(2);
+    // Without an amount, as nobody is told one, it goes up by half.
+    expect(again.status).toBe(200);
+    expect(again.body.plan).toMatchObject({ maxUsdMicros: "375001" });
+    expect(again.body.plan.steps).toHaveLength(2);
   });
 
   it("drafts each entry in turn, holds for review after the first, and leaves a last version no load takes for review", async () => {
@@ -1119,6 +1115,8 @@ describe("running a plan", () => {
       holdEntry: 1,
       spentUsdMicros: "250000",
     });
+    // Until the AI a plan includes decides, an amount is asked for.
+    Object.assign(config, { aiAllowanceDecides: false });
     expect(
       (await run(plan.id, { continue: {} }, held.revision!)).body.message,
     ).toBe("raise max_usd_micros above what the plan has spent to continue");
@@ -1130,9 +1128,7 @@ describe("running a plan", () => {
           held.revision!,
         )
       ).body.message,
-    ).toBe(
-      "max_usd_micros must exceed what the plan has spent (250000 micro-USD)",
-    );
+    ).toBe("max_usd_micros must exceed what the plan has spent");
     expect(
       (
         await run(

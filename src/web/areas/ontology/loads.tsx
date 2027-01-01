@@ -82,7 +82,12 @@ import { startingOf } from "../explore/reads";
 import { DatabasePaused } from "../explore/starting";
 import { useTenantReads } from "../explore/tenant-reads";
 import { SettingsLinked } from "../workspace/ai-gate";
-import { AllowanceRefusal, isAllowanceUsed } from "../workspace/allowance";
+import {
+  AllowanceRefusal,
+  AllowanceStopped,
+  isAllowanceUsed,
+} from "../workspace/allowance";
+import { stoppedByAllowance } from "../workspace/usage";
 import { usePlanEnded } from "../workspace/plan-ended";
 import {
   enrichmentLoadText,
@@ -2444,7 +2449,13 @@ export function LoadPage({ loadId }: { loadId: string }) {
             icon={CircleGauge}
             tone="muted"
             title="It stopped before reading every document"
-            text={budgetStopText(j)}
+            text={
+              stoppedByAllowance(j.error) ? (
+                <AllowanceStopped text={budgetStopText(j)} resumes />
+              ) : (
+                budgetStopText(j)
+              )
+            }
             action={<ContinueButton load={l} />}
           />
         )}

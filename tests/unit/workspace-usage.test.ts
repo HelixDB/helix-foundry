@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
@@ -10,6 +11,9 @@ import {
 } from "@/web/areas/workspace/limits";
 import {
   aiUsage,
+  saysAiUsed,
+  stoppedByAllowance,
+  tooLittleLeft,
   usageQuery,
   usedUpText,
   workOf,
@@ -133,6 +137,76 @@ describe("aiUsage", () => {
   });
 });
 
+describe("the parts of what is used", () => {
+  it("add up to the percent the bar says", () => {
+    const used = (...parts: number[]) =>
+      aiUsage({
+        usedPermille: parts.reduce((n, p) => n + p, 0),
+        shares: parts.map((usedPermille) => ({
+          work: "FOUNDRY_AI_WORK_LOADS",
+          usedPermille,
+        })),
+      });
+    expect(used(335, 335, 330).shares.map((s) => s.used)).toEqual([
+      "34%",
+      "33%",
+      "33%",
+    ]);
+    for (const parts of [
+      [335, 335, 330],
+      [206, 206, 206],
+      [455, 255, 155, 85, 45],
+      [333, 333, 333],
+    ]) {
+      const { shares, used: whole } = used(...parts);
+      expect(
+        shares.reduce((n, s) => n + parseInt(s.used, 10), 0),
+        `${parts}`,
+      ).toBe(parseInt(whole, 10));
+    }
+  });
+});
+
+describe("saysAiUsed", () => {
+  it("is so once it decides, or can't be read", () => {
+    expect(saysAiUsed()).toBe(false);
+    expect(saysAiUsed({ limits: {}, ai: null })).toBe(false);
+    expect(saysAiUsed({ ai: {} })).toBe(true);
+    expect(saysAiUsed({ aiUnread: true })).toBe(true);
+  });
+});
+
+describe("stoppedByAllowance", () => {
+  // Work that stopped has no sign of why but its words: the backend's are
+  // read from its source, so a change there fails here.
+  const words = readFileSync("backend/workspace/allowance/words.go", "utf8"),
+    constant = (name: string) => {
+      const said = words.match(new RegExp(`\\b${name}\\s*=\\s*"([^"]+)"`))?.[1];
+      expect(said, name).toBeTruthy();
+      return said!;
+    };
+  it("knows the backend's own words, and nothing else's", () => {
+    for (const name of ["usedForPeriod", "usedInTrial"])
+      expect(
+        stoppedByAllowance(constant(name) + constant("haveStopped")),
+        name,
+      ).toBe(true);
+    const little = constant("TooLittleWords");
+    expect(stoppedByAllowance(little)).toBe(true);
+    expect(tooLittleLeft(little)).toBe(true);
+    expect(tooLittleLeft(constant("usedForPeriod"))).toBe(false);
+    for (const other of [
+      undefined,
+      null,
+      "",
+      constant("HeldWords"),
+      "The load reached its spending cap.",
+      "Questions are paused here until 14 January.",
+    ])
+      expect(stoppedByAllowance(other), `${other}`).toBe(false);
+  });
+});
+
 describe("usedUpText", () => {
   const ai = { usedUp: true, resetsAt: "2027-01-14T23:30:00Z" },
     stopped =
@@ -183,10 +257,10 @@ describe("usedUpText", () => {
   it("says a trial's is gone, which never starts over", () => {
     const trial = { state: "trial", endsAt: day } as const;
     expect(usedUpText(ai, trial, "owner")).toBe(
-      "This workspace has used the AI in its trial. To go on now, subscribe or add your own model key.",
+      "This workspace has used the AI in its trial, so questions, Founder, loads, drafts and agents have stopped. To go on now, add a card or add your own model key.",
     );
     expect(usedUpText(ai, trial, "member")).toBe(
-      "This workspace has used the AI in its trial. An owner can subscribe or add a model key.",
+      "This workspace has used the AI in its trial, so questions, Founder, loads, drafts and agents have stopped. An owner can add a card or add a model key.",
     );
   });
 

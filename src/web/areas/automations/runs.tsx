@@ -25,6 +25,8 @@ import {
   cx,
 } from "../../kit";
 import { useWorkspace } from "../../ui";
+import { AllowanceStopped } from "../workspace/allowance";
+import { stoppedByAllowance } from "../workspace/usage";
 import { ActionCard } from "../agent/cards";
 import { agentQueries, threadBusy } from "../agent/queries";
 import {
@@ -237,7 +239,10 @@ export function CancelRun({
   );
 }
 
-/** Why a run failed, was cancelled or skipped, or retries: its owner's and managers' to read. */
+/**
+ * Why a run failed, was cancelled or skipped, or retries, its owner's and
+ * managers' to read; or that it waits for the workspace's AI, everyone's.
+ */
 export function RunNotice({ run }: { run: FoundryAutomationRun }) {
   const why = run.error;
   switch (run.status) {
@@ -260,7 +265,13 @@ export function RunNotice({ run }: { run: FoundryAutomationRun }) {
         </div>
       ) : null;
     case "queued":
-      return (run.attempts || 0) > 0 ? (
+      return stoppedByAllowance(why) ? (
+        <div className="au-callout is-muted" role="status">
+          <p>
+            <AllowanceStopped text={why!} resumes />
+          </p>
+        </div>
+      ) : (run.attempts || 0) > 0 ? (
         <div className="au-callout is-muted" role="status">
           <p>
             Foundry will try it again shortly

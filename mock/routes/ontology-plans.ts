@@ -32,7 +32,12 @@ import {
   onReset,
   LOCAL_TOKEN,
 } from "../state";
-import { aiUsedUp, allowanceRefusal, usedUpWords } from "../allowance";
+import {
+  aiUsedUp,
+  allowanceDecides,
+  allowanceRefusal,
+  usedUpWords,
+} from "../allowance";
 import { aiRefusal, foundryPrecondition } from "./ai";
 import { isScope, ontologyOf } from "./ontologies";
 import {
@@ -845,13 +850,19 @@ function resume(
   if (c.maxUsdMicros !== undefined && !(Number(c.maxUsdMicros) > spent))
     return fail(
       "INVALID_ARGUMENT",
-      `max_usd_micros must exceed what the plan has spent (${spent} micro-USD)`,
+      "max_usd_micros must exceed what the plan has spent",
     );
-  if (reason === "ceiling" && c.maxUsdMicros === undefined)
-    return fail(
-      "INVALID_ARGUMENT",
-      "raise max_usd_micros above what the plan has spent to continue",
-    );
+  let { maxUsdMicros } = c;
+  if (reason === "ceiling" && maxUsdMicros === undefined) {
+    if (!allowanceDecides())
+      return fail(
+        "INVALID_ARGUMENT",
+        "raise max_usd_micros above what the plan has spent to continue",
+      );
+    // Nobody is told what it spent: half as much again.
+    const ceiling = Math.max(Number(p.maxUsdMicros || 0), spent);
+    maxUsdMicros = String(ceiling + Math.floor(ceiling / 2) + 1);
+  }
   if (
     reason === "exports_wanted" &&
     c.exports !== "ONTOLOGY_PLAN_EXPORTS_SKIP" &&
@@ -875,7 +886,7 @@ function resume(
         : p.acknowledged,
     // Continue is the resume: a pause asked for while a step ran is cleared.
     pauseRequested: false,
-    maxUsdMicros: c.maxUsdMicros ?? p.maxUsdMicros,
+    maxUsdMicros: maxUsdMicros ?? p.maxUsdMicros,
   };
   if (generationLive(p.ontologyId!))
     return fail("FAILED_PRECONDITION", DRAFT_LIVE_MESSAGE);

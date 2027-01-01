@@ -147,13 +147,13 @@ describe("endingText", () => {
     const ending = { state: "ending", tier: "max" } as const,
       periodEnd = new Date(2020, 0, 31, 12);
     expect(endingText({ ...ending, periodEnd, next: null })).toBe(
-      "Max stays on until Jan 31, 2020. After that Foundry stops working on new data. You can still read everything.",
+      "Max stays on until 31 January. After that Foundry stops working on new data. You can still read everything.",
     );
     expect(endingText({ ...ending, periodEnd: null, next: "free" })).toBe(
       "Max stays on until the end of this period. After that its faster syncs stop, and everything stays readable.",
     );
     expect(endingText({ ...ending, periodEnd, next: "pro" })).toBe(
-      "Max stays on until Jan 31, 2020. After that it switches to Pro.",
+      "Max stays on until 31 January. After that it switches to Pro.",
     );
   });
 });
@@ -298,14 +298,14 @@ describe("a trial and its end", () => {
     const at = new Date(2020, 2, 3, 12);
     expect(endedNotice({ kind: "trialOver", at }, owner)).toEqual({
       title: "Foundry has stopped working on new data",
-      text: `Your free trial ended on Mar 3, 2020. ${stays}`,
+      text: `Your free trial ended on 3 March. ${stays}`,
     });
     expect(endedNotice({ kind: "trialOver", at: null }, member).text).toBe(
       `${stays} Ask an owner or admin of Acme to add a card.`,
     );
     expect(endedNotice({ kind: "paidOver", at }, admin)).toEqual({
       title: "Foundry has stopped working on new data",
-      text: `Your Foundry plan ended on Mar 3, 2020. ${stays}`,
+      text: `Your Foundry plan ended on 3 March. ${stays}`,
     });
     expect(endedNotice({ kind: "paidOver", at: null }, owner).text).toBe(stays);
     // The same for every reader: a second owner never had it.

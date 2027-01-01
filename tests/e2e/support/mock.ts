@@ -275,6 +275,9 @@ export const mock = {
     // How much of the AI its plan includes every workspace has used, in
     // thousandths (mock/allowance.ts): 1000 is used up, null can't be read.
     aiUsedPermille?: number | null;
+    // false: the day what plans include decides hasn't come, and nothing says
+    // how much is used.
+    aiAllowanceDecides?: boolean;
     // Settings › AI models: how long a save's test takes, and a test that
     // runs out of time.
     aiProbeMs?: number;

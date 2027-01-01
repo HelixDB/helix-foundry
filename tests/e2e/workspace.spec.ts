@@ -51,7 +51,7 @@ test("Settings › Usage shows one bar, when it resets and each kind of work's p
   await expect(
     usage.getByRole("table", { name: "AI used by each kind of work" }),
   ).toContainText(
-    /Loads.*29%Questions.*16%Founder.*9%Drafts.*5%Agents.*3%Checks.*under 1%/,
+    /Loads.*29%Questions.*15%Founder.*9%Drafts.*5%Agents.*3%Checks.*under 1%/,
   );
   expect(await dollars(page)).toEqual([]);
   expect(await usage.evaluate((m) => m.scrollWidth - m.clientWidth)).toBe(0);
@@ -455,7 +455,7 @@ test("upgrades to Pro through checkout, cancels and resumes", async ({
   await page.getByRole("button", { name: "Cancel Pro" }).click();
   const confirm = page.getByRole("dialog", { name: "Cancel Foundry Pro?" });
   await expect(confirm).toContainText(
-    /Pro stays on until \S+ \d+.*\. After that its faster syncs stop, and everything stays readable\./,
+    /Pro stays on until \d{1,2} [A-Z][a-z]+\. After that its faster syncs stop, and everything stays readable\./,
   );
   await confirm.getByRole("button", { name: "Cancel Pro" }).click();
   await expect(confirm).toBeHidden();
@@ -575,7 +575,7 @@ test("switches Pro to Max and back, and cancels and resumes Max", async ({
   await page.getByRole("button", { name: "Switch to Pro" }).click();
   const down = page.getByRole("dialog", { name: "Switch to Foundry Pro?" });
   await expect(down).toContainText(
-    /Acme moves from Max at \$500 a month to Pro at \$100 a month, on \S+ \d+/,
+    /Acme moves from Max at \$500 a month to Pro at \$100 a month, on \d{1,2} [A-Z][a-z]+\./,
   );
   await down.getByRole("button", { name: "Switch to Pro" }).click();
   // Max is paid for to the end of its period, and Pro follows.

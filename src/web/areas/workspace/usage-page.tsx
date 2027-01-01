@@ -5,14 +5,19 @@ import { cx } from "../../kit/util";
 import { LoadFailed, useWorkspace } from "../../ui";
 import { Meter } from "./meter";
 import { planQuery, planSummary } from "./plan";
-import { aiUsage, usageQuery } from "./usage";
+import { AllowanceActions, useAllowance } from "./allowance";
+import { aiUsage, saysAiUsed, usageQuery } from "./usage";
+import { paths } from "../../paths";
+import { Navigate } from "react-router-dom";
 
 /**
  * Settings › Usage (hosted): how much of the AI its plan includes the
  * workspace has used, as one bar with its percent and the day it starts
  * over, then the part each kind of work used, as a plain table. Never an
- * amount: the WFE sends none. A plan that can't be read says so calmly, as
- * nothing is stopped by it.
+ * amount: the WFE sends none. Once it is used up, what has stopped and what
+ * the reader can do is said here too, however the banner was put away. A plan
+ * that can't be read says so calmly, as nothing is stopped by it; where there
+ * is nothing to say at all (saysAiUsed) this is no page, and Limits opens.
  */
 export function UsagePage() {
   const { id } = useWorkspace(),
@@ -20,7 +25,10 @@ export function UsagePage() {
     plan = planSummary(useQuery(planQuery(id)).data),
     ai =
       usage.data?.ai &&
-      aiUsage(usage.data.ai, plan.state === "trial" ? plan.endsAt : null);
+      aiUsage(usage.data.ai, plan.state === "trial" ? plan.endsAt : null),
+    { words } = useAllowance();
+  if (usage.data && !saysAiUsed(usage.data))
+    return <Navigate to={paths.settings("limits")} replace />;
   if (!ai)
     return (
       <Panel title="AI usage">
@@ -49,13 +57,21 @@ export function UsagePage() {
         <Meter
           label={ai.title}
           fill={ai.fill}
-          level={ai.usedUp ? "full" : "room"}
+          level={ai.usedUp && !ai.ownKey ? "full" : "room"}
           said={ai.usedUp ? "All used" : `${ai.used} used`}
         />
-        <strong className={cx("wk-usage-used", ai.usedUp && "is-full")}>
+        <strong
+          className={cx("wk-usage-used", ai.usedUp && !ai.ownKey && "is-full")}
+        >
           {ai.usedUp ? "All used" : `${ai.used} used`}
         </strong>
       </div>
+      {words && (
+        <div className="wk-allowance">
+          <p>{words}</p>
+          <AllowanceActions />
+        </div>
+      )}
       {ai.ownKey && (
         <p className="wk-note">
           Work now runs on your own model key and isn’t counted here.
