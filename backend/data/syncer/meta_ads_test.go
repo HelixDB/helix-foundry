@@ -533,18 +533,26 @@ func TestMetaAdsProductLimitSyncs(t *testing.T) {
 			t.Fatalf("sync-3 = (%+v, %v)", res, err)
 		}
 	})
-	// Nothing stored would say the cursor covers a followed table that never
-	// synced, so its first full read meeting the limit fails the sync for
-	// good, naming the way out; the tables read before it are kept.
-	t.Run("pro: a first full read that meets the limit pauses the connector", func(t *testing.T) {
+	// A table that never synced is left out, naming the way out, and isn't
+	// read again before its next daily read.
+	t.Run("pro: a first full read that meets the limit leaves the table out", func(t *testing.T) {
 		b := &metaAdsBusiness{spend: map[string]string{metaAdsDay(-1): "1.50"}, products: 1000}
 		f := metaAdsFixture(t, "pro", settings, b)
 		f.syncer.MaxRows = 100_000
 		_, err := f.syncer.Run(context.Background(), newSync("sync-1"))
-		if fl := failure(t, err); !fl.Permanent || fl.TablesFailed || !strings.HasPrefix(fl.Message, capped+metaAdsDay(-1)) {
+		if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || !strings.HasPrefix(fl.Message, capped+metaAdsDay(-1)) {
 			t.Fatalf("failure = %+v", fl)
 		}
-		if f.store.tables["ad_insights_product_daily"] != nil || f.store.tables["ad_insights_daily"] == nil {
+		b.took()
+		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || res.Mode != model.ConnectorSyncChanges ||
+			!strings.HasPrefix(fl.Message, capped+metaAdsDay(-1)) || !strings.Contains(fl.Message, "(left out until it is read again, from ") {
+			t.Fatalf("mode = %s, failure = %+v", res.Mode, fl)
+		}
+		if slices.ContainsFunc(b.took(), func(r string) bool { return strings.HasPrefix(r, "product_id|") }) {
+			t.Fatal("read the product table again")
+		}
+		if !slices.Equal(slices.Sorted(maps.Keys(f.store.tables)), metaAdsTableNames) {
 			t.Fatalf("tables = %v", slices.Sorted(maps.Keys(f.store.tables)))
 		}
 	})

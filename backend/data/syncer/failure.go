@@ -141,22 +141,26 @@ var longAgo = time.Unix(0, 0).UTC()
 // as one last read longAgo, since nil would call it short (owes). A pushed
 // table, which only nil has read in full (readMode), is never short.
 //
-// A followed table with no snapshot can't fail alone: nothing stored would
-// say the cursor covers it, so every later sync would read it in full again,
-// and for many kinds the whole connector (readMode). It fails the sync for
-// good, as every table failing does, until the owner changes the connection.
-// One whose full reads the kind spaces isn't followed until it has a
-// snapshot, so it can.
+// A followed table with no snapshot has no row to record that read in, so
+// the cursor keeps it (connector.FullReadTry): the table is left out, neither
+// followed nor read, and named by each sync (leftOut), until a reconcile
+// interval later. One whose read may pass fails the sync, which is retried,
+// and so does a pushed kind's, whose rows no later read brings back. One
+// whose full reads the kind spaces isn't followed until it has a snapshot.
 func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 	if slices.ContainsFunc(r.failed, func(g *tableFailure) bool { return g.table == f.table }) {
 		return nil
 	}
 	r.failed = append(r.failed, f)
 	p := r.previous[f.table]
+	_, pushed := r.kind.(connector.Pushed)
 	if p == nil && r.followed[f.table] {
-		failure := r.tablesFailure(true)
-		failure.Permanent = !f.passing()
-		return failure
+		if pushed || f.passing() || r.tries == nil {
+			failure := r.tablesFailure(true)
+			failure.Permanent = !f.passing()
+			return failure
+		}
+		r.tries[f.table] = connector.FullReadTry{At: r.s.now(), Why: f.message}
 	}
 	if f.cause == tableOverInFull && r.spacer != nil && !r.followed[f.table] && r.spacer.FullReadEvery(f.table) > 0 {
 		r.tries[f.table] = connector.FullReadTry{At: r.s.now(), Soon: f.passing() && !r.tried[f.table].Soon}
@@ -167,7 +171,6 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 		return nil
 	}
 	r.keep(p)
-	_, pushed := r.kind.(connector.Pushed)
 	var at *time.Time
 	switch {
 	case f.cause == tableOverInFull && !r.owes(f.table):
@@ -182,6 +185,20 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 		return published(err, "set table "+f.table+"'s reconcile")
 	}
 	return nil
+}
+
+// leftOut reports a table never stored whose full read failed within the
+// last reconcile interval, and names it, with why, among those that failed:
+// a connection that holds nothing of a table never reads as whole. A table
+// whose full reads the kind spaces waits unnamed (waits).
+func (r *run) leftOut(table string) bool {
+	if r.previous[table] != nil || r.spacer != nil && r.spacer.FullReadEvery(table) > 0 || !r.waits(table) {
+		return false
+	}
+	try := r.tried[table]
+	message := fmt.Sprintf("%s (left out until it is read again, from %s)", try.Why, try.At.Add(r.reconcileEvery).Format(time.DateOnly))
+	r.failed = append(r.failed, &tableFailure{table: table, cause: tableOverInFull, message: message, err: errors.New(message)})
+	return true
 }
 
 // otherScope reports a stored table whose rows were last read in full under
