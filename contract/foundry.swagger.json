@@ -12793,7 +12793,7 @@
         "FOUNDRY_AI_PERIOD_MONTH"
       ],
       "default": "FOUNDRY_AI_PERIOD_UNSPECIFIED",
-      "description": "FoundryAIPeriod is what an allowance lasts.\n\n - FOUNDRY_AI_PERIOD_UNSPECIFIED: A workspace whose plan ended before it had any.\n - FOUNDRY_AI_PERIOD_TRIAL: The workspace's trial, once for all of it.\n - FOUNDRY_AI_PERIOD_BILLING: The billing period of the plan it pays for.\n - FOUNDRY_AI_PERIOD_MONTH: A calendar month, UTC."
+      "description": "FoundryAIPeriod is what an allowance lasts.\n\n - FOUNDRY_AI_PERIOD_UNSPECIFIED: Never sent.\n - FOUNDRY_AI_PERIOD_TRIAL: The workspace's trial, once for all of it.\n - FOUNDRY_AI_PERIOD_BILLING: The billing period of the plan it pays for.\n - FOUNDRY_AI_PERIOD_MONTH: A calendar month, UTC."
     },
     "v1FoundryAIProbeState": {
       "type": "string",
@@ -14264,7 +14264,7 @@
         },
         "error": {
           "type": "string",
-          "description": "Why it failed, was cancelled or skipped, or why its last attempt failed\nwhile it is queued to try again (unset while an attempt claimed from the\nqueue runs, and while it then waits on a step). Only its automation's\nowner, and owners and admins, see it; another member, how far it went\nand what it cost."
+          "description": "Why it failed, was cancelled or skipped, or, while it is queued, why its\nlast attempt failed or why the step it is at can't run yet (the\nworkspace's AI is used up, or its model is away), unset while an attempt\nclaimed from the queue runs. Only its automation's owner, and owners and\nadmins, see it; another member, how far it went and what it cost, and\nthat it waits for the workspace's AI."
         },
         "triggerEventJson": {
           "type": "string",
@@ -19093,7 +19093,11 @@
         },
         "ai": {
           "$ref": "#/definitions/v1FoundryAIAllowance",
-          "description": "Where the workspace stands with the AI its plan includes. Unset where\nnothing limits it: on an install, before the day allowances decide\n(billing.autumn.foundry.allowance_from), and while its plan can't be\nread."
+          "description": "Where the workspace stands with the AI its plan includes. Unset where\nthere is nothing to say: on an install, before the day allowances decide\n(billing.autumn.foundry.allowance_from), and for a workspace whose plan\nended before it had any. Unset too while ai_unread."
+        },
+        "aiUnread": {
+          "type": "boolean",
+          "description": "The workspace's plan can't be read now, so neither can ai, and nothing\nis stopped by it meanwhile."
         }
       }
     },

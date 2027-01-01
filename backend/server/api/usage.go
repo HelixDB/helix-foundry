@@ -35,7 +35,8 @@ import (
 // checked the caller may read the workspace. Loads' and questions' spend
 // also comes by UTC day (ListFoundryUsageDays), and the response carries
 // the fixed limits every workspace has (foundryLimits), and where it stands
-// with the AI its plan includes (aiAllowance).
+// with the AI its plan includes (aiAllowance). What each task cost leaves
+// only until that decides, and on an install (costless).
 func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundryUsageRequest) (*foundryv1.FoundryUsageResponse, error) {
 	ws := req.GetWorkspaceId()
 	if ws == "" {
@@ -118,24 +119,26 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 	if deep != nil {
 		usage.Tasks = append(usage.Tasks, deep)
 	}
-	allowed, err := s.aiAllowance(ctx, ws)
-	if err != nil {
-		return nil, err
+	out := &foundryv1.FoundryUsageResponse{Usage: usage, Limits: foundryLimits(&cfg, s.deps.Cfg.Host)}
+	// By the Status its refusals go by, so the two never disagree. A plan that
+	// gives no AI is one that ended before it had any.
+	stands, err := s.deps.Allowance.Status(ctx, ws)
+	switch {
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "read how much AI the workspace has used: %v", err)
+	case stands == nil:
+		out.AiUnread = s.deps.Cfg.Billing.AllowanceDecides(now)
+	case stands.Allowance.Micros > 0:
+		if out.Ai, err = s.aiAllowance(ctx, ws, stands); err != nil {
+			return nil, err
+		}
 	}
-	return &foundryv1.FoundryUsageResponse{Usage: usage, Limits: foundryLimits(&cfg, s.deps.Cfg.Host), Ai: allowed}, nil
+	return out, nil
 }
 
-// aiAllowance is where the workspace stands with the AI its plan includes, by
-// the Status its refusals go by, so the two never disagree; nil where nothing
-// limits it.
-func (s *Service) aiAllowance(ctx context.Context, workspaceID string) (*foundryv1.FoundryAIAllowance, error) {
-	stands, err := s.deps.Allowance.Status(ctx, workspaceID)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "read how much AI the workspace has used: %v", err)
-	}
-	if stands == nil {
-		return nil, nil
-	}
+// aiAllowance is how the workspace stands with the AI its plan includes, as a
+// page shows it: a share of it, and never an amount.
+func (s *Service) aiAllowance(ctx context.Context, workspaceID string, stands *allowance.Status) (*foundryv1.FoundryAIAllowance, error) {
 	resolver := &ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI, Plans: s.deps.AIPlans}
 	choice, err := resolver.Choice(ctx, workspaceID)
 	// A provider of its own that is paused or unreadable runs nothing.

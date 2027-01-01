@@ -349,21 +349,30 @@ func TestUsageSaysHowMuchAIIsUsed(t *testing.T) {
 	now := time.Now()
 	end := now.Add(48 * time.Hour).UTC().Truncate(time.Second)
 	pro := &foundryplan.Plan{Code: "pro", DisplayName: "Pro", AutumnPlanID: "foundry-pro", Rank: 1, AIAllowanceMicros: 1_000_000}
+	free := &foundryplan.Plan{Code: "free", DisplayName: "Free", AIAllowanceMicros: 1_000_000}
 	paid := foundryplan.Status{Plan: pro, State: foundryplan.Paid{Start: now.Add(-time.Hour), End: end}}
 	billing := allowancetest.Billing()
 	billing.TrialAIAllowanceUSD = 2
-	// read is the allowance of a workspace on current that spent sums, its
-	// setting key, or the default's with none.
-	read := func(t *testing.T, billing config.Billing, current foundryplan.Status, sums aiSums, key *onOwnKey) (*foundryv1.FoundryAIAllowance, error) {
-		t.Helper()
+	// usageOf is the usage of a workspace whose plan plans reads, that spent
+	// sums, its setting key, or the default's with none.
+	usageOf := func(billing config.Billing, plans *stubFoundryPlans, sums aiSums, key *onOwnKey) (*foundryv1.FoundryUsageResponse, error) {
 		svc := usageService(&usageStore{})
-		svc.deps.AIPlans = ai.NewPlans(&stubFoundryPlans{status: current})
+		cfg := *svc.deps.Cfg
+		cfg.Billing = billing
+		svc.deps.Cfg, svc.deps.AIPlans = &cfg, ai.NewPlans(plans)
 		svc.deps.AI, svc.deps.Allowance = hostedAI(t), allowance.NewMeter(billing, sums, svc.deps.AIPlans)
 		svc.deps.DB = onOwnKey{Store: svc.deps.DB, err: foundrystore.ErrNotFound}
 		if key != nil {
 			svc.deps.DB = onOwnKey{Store: &usageStore{}, key: key.key, err: key.err}
 		}
-		out, err := svc.GetFoundryUsage(ctx, &foundryv1.GetFoundryUsageRequest{WorkspaceId: "ws-1"})
+		return svc.GetFoundryUsage(ctx, &foundryv1.GetFoundryUsageRequest{WorkspaceId: "ws-1"})
+	}
+	read := func(t *testing.T, billing config.Billing, current foundryplan.Status, sums aiSums, key *onOwnKey) (*foundryv1.FoundryAIAllowance, error) {
+		t.Helper()
+		out, err := usageOf(billing, &stubFoundryPlans{status: current}, sums, key)
+		if out.GetAiUnread() {
+			t.Error("a plan that reads is no unread one")
+		}
 		return out.GetAi(), err
 	}
 	must := func(t *testing.T, current foundryplan.Status, spent map[foundrymodel.AIWork]int64) *foundryv1.FoundryAIAllowance {
@@ -464,16 +473,36 @@ func TestUsageSaysHowMuchAIIsUsed(t *testing.T) {
 			"the plan nobody buys": {foundryplan.Included{}, foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_MONTH, 500, true},
 			"a trial that is over": {foundryplan.Ended{Start: now.Add(-time.Hour), End: now, Why: foundryplan.TrialOver{}}, foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_TRIAL, 250, false},
 			"a plan that is over":  {foundryplan.Ended{Start: now.Add(-time.Hour), End: now, Why: foundryplan.PaidOver{}}, foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_BILLING, 500, false},
-			"never given a trial":  {foundryplan.Ended{Start: now, End: now, Why: foundryplan.PersonHadTrial{}}, foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_UNSPECIFIED, 1000, false},
 		} {
 			got := must(t, foundryplan.Status{Plan: pro, State: c.state}, map[foundrymodel.AIWork]int64{foundrymodel.AIWorkLoad: 500_000})
 			if got.GetPeriod() != c.period || got.GetUsedPermille() != c.permille || (got.GetResetsAt() != nil) != c.resets {
 				t.Errorf("%s = %v", name, got)
 			}
 		}
-		none := must(t, foundryplan.Status{Plan: pro, State: foundryplan.Ended{Why: foundryplan.PersonHadTrial{}}}, nil)
-		if len(none.GetShares()) != 0 || !none.GetUsedUp() {
-			t.Errorf("no AI and nothing spent = %v", none)
+	})
+
+	// A workspace refused a trial never had any AI to have used: 100% of
+	// nothing would be a bar that means nothing.
+	t.Run("says nothing of AI it was never given", func(t *testing.T) {
+		never := foundryplan.Status{Plan: pro, State: foundryplan.Ended{Start: now, End: now, Why: foundryplan.PersonHadTrial{}}}
+		if got, err := read(t, billing, never, aiSums{}, nil); err != nil || got != nil {
+			t.Errorf("ai = (%v, %v)", got, err)
+		}
+	})
+
+	// A plan that can't be read stops nothing and has no bar, which is said
+	// apart from a deployment where nothing limits it.
+	t.Run("says when it can't be read", func(t *testing.T) {
+		later := billing
+		later.AllowanceFrom = now.Add(time.Hour)
+		for name, c := range map[string]struct {
+			billing config.Billing
+			unread  bool
+		}{"once it decides": {billing, true}, "before the day": {later, false}} {
+			got, err := usageOf(c.billing, &stubFoundryPlans{err: errors.New("the billing provider is away")}, aiSums{}, nil)
+			if err != nil || got.GetAi() != nil || got.GetAiUnread() != c.unread {
+				t.Errorf("%s = (%v, %v)", name, got, err)
+			}
 		}
 	})
 
@@ -486,7 +515,7 @@ func TestUsageSaysHowMuchAIIsUsed(t *testing.T) {
 		}{
 			"Helix's":                     {paid, nil, false},
 			"its own":                     {paid, &onOwnKey{key: savedClaude(t, aiKeyring(t), "cfg-1", ownKey)}, true},
-			"its own, paused off a plan":  {held("free"), &onOwnKey{key: savedClaude(t, aiKeyring(t), "cfg-1", ownKey)}, false},
+			"its own, paused off a plan":  {foundryplan.Status{Plan: free, State: foundryplan.Included{}}, &onOwnKey{key: savedClaude(t, aiKeyring(t), "cfg-1", ownKey)}, false},
 			"its own, settings no reader": {paid, &onOwnKey{key: &foundrymodel.FoundryAIConfig{ID: "cfg-1", Settings: []byte("{")}}, false},
 		} {
 			if got, err := read(t, billing, c.current, half, c.key); err != nil || got == nil || got.GetOwnKey() != c.own {

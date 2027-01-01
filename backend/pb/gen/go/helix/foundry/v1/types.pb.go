@@ -1567,7 +1567,7 @@ func (FoundryUsageTask) EnumDescriptor() ([]byte, []int) {
 type FoundryAIPeriod int32
 
 const (
-	// A workspace whose plan ended before it had any.
+	// Never sent.
 	FoundryAIPeriod_FOUNDRY_AI_PERIOD_UNSPECIFIED FoundryAIPeriod = 0
 	// The workspace's trial, once for all of it.
 	FoundryAIPeriod_FOUNDRY_AI_PERIOD_TRIAL FoundryAIPeriod = 1
@@ -30572,11 +30572,12 @@ type FoundryAutomationRun struct {
 	// queued, running, succeeded, failed, cancelled or skipped (never
 	// started: error says why).
 	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	// Why it failed, was cancelled or skipped, or why its last attempt failed
-	// while it is queued to try again (unset while an attempt claimed from the
-	// queue runs, and while it then waits on a step). Only its automation's
-	// owner, and owners and admins, see it; another member, how far it went
-	// and what it cost.
+	// Why it failed, was cancelled or skipped, or, while it is queued, why its
+	// last attempt failed or why the step it is at can't run yet (the
+	// workspace's AI is used up, or its model is away), unset while an attempt
+	// claimed from the queue runs. Only its automation's owner, and owners and
+	// admins, see it; another member, how far it went and what it cost, and
+	// that it waits for the workspace's AI.
 	Error string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
 	// What fired it: {"kind": the trigger's kind or "manual", "at", and the
 	// ids of the work it found (sync_id, load_id, generation_id,
