@@ -3662,7 +3662,9 @@ export type PlanState =
  * maxUsdMicros. `driver_gone`: the person driving it can no longer manage
  * it. `refused`: the next step can't be built (`holdDetail` the WFE's
  * words). `too_large`: the ontology is too large for one more scoped step.
- * `paused`: someone paused it.
+ * `paused`: someone paused it. `allowance`: the workspace has used the AI its
+ * plan includes (`holdDetail` the WFE's words); the one hold that waits for no
+ * one, since the run goes on by itself once there is more.
  */
 export type HoldReason =
   | "review"
@@ -3673,7 +3675,8 @@ export type HoldReason =
   | "driver_gone"
   | "refused"
   | "too_large"
-  | "paused";
+  | "paused"
+  | "allowance";
 
 /**
  * v1OntologyPlan (OntologyPlan): a subgraph plan of an ontology. A hold

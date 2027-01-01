@@ -16,7 +16,7 @@ import (
 const foundryGraphJobColumns = `id, workspace_id, ontology_id, version_id, load_id, kind, status, phase, client_token, lease_owner,
        lease_until, attempts, next_attempt_at, error, report, chunks_done, documents_done, documents_total, usd_micros,
        input_tokens, output_tokens, requested_by_user_id, created_at, started_at, finished_at, sources,
-       indexes_pending_since, subgraphs, remap_from_version_id, graph_touched_at, last_progress_at,
+       indexes_pending_since, subgraphs, remap_from_version_id, graph_touched_at, last_progress_at, awaits_allowance,
        COALESCE(JSON_EXTRACT(report, '$.continuable') = CAST('true' AS JSON), FALSE)`
 
 // insertFoundryGraphJob inserts job as queued. The caller holds the
@@ -651,6 +651,8 @@ func (s *mysqlDB) FinishFoundryGraphJob(ctx context.Context, jobID, workerID str
 		return "", fmt.Errorf("foundry graph job outcome %q holds sets back, which only a budget stop does", outcome.Status)
 	case outcome.GraphUntouched && (outcome.RetryAt != nil || outcome.IngestDone || outcome.Status != model.FoundryGraphJobFailed):
 		return "", fmt.Errorf("foundry graph job outcome %q is untouched, which only a failure before Ingest is", outcome.Status)
+	case outcome.AwaitsAllowance && (outcome.RetryAt != nil || outcome.Status != model.FoundryGraphJobBudgetExhausted):
+		return "", fmt.Errorf("foundry graph job outcome %q awaits the allowance, which only a budget stop does", outcome.Status)
 	case outcome.Continuable && (outcome.RetryAt != nil || outcome.Status != model.FoundryGraphJobFailed):
 		return "", fmt.Errorf("foundry graph job outcome %q is continuable, which only a failure is", outcome.Status)
 	case outcome.RetryAt != nil:
@@ -764,8 +766,8 @@ WHERE load_id=? AND (kind='prop' AND applied_status IN ('pending', 'carried', 'r
 			}
 		}
 		finish = model.FoundryGraphJobEnded
-		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_load_jobs SET status=?, active_key=NULL, finished_at=NOW(6), `+
-			attempt+` WHERE id=?`, append(append([]any{string(outcome.Status)}, attemptArgs...), jobID)...); err != nil {
+		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_load_jobs SET status=?, awaits_allowance=?, active_key=NULL, finished_at=NOW(6), `+
+			attempt+` WHERE id=?`, append(append([]any{string(outcome.Status), outcome.AwaitsAllowance}, attemptArgs...), jobID)...); err != nil {
 			return err
 		}
 		if outcome.Continuable && job.Kind == model.FoundryGraphJobLoad {
@@ -1073,7 +1075,7 @@ func scanFoundryGraphJob(scanner rowScanner) (*model.FoundryGraphJob, error) {
 		&leaseOwner, &leaseUntil, &job.Attempts, &job.NextAttemptAt, &errText, &report, &p.ChunksDone, &p.DocumentsDone,
 		&p.DocumentsTotal, &spend.USDMicros, &spend.InputTokens, &spend.OutputTokens, &requestedBy, &job.CreatedAt, &startedAt,
 		&finishedAt, &sources, &indexesPendingSince, &subgraphs, &remapFrom, &graphTouchedAt, &lastProgressAt,
-		&job.Continuable,
+		&job.AwaitsAllowance, &job.Continuable,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ErrNotFound

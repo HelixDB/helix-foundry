@@ -1390,7 +1390,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	g := &gateway{store: store}
 	task := &Task{
-		cfg: cfg.Foundry.Graph, queue: store, boosts: store, workerID: "w1", closeFn: func() error { return nil },
+		deps: Deps{Cfg: &cfg}, cfg: cfg.Foundry.Graph, queue: store, boosts: store, workerID: "w1", closeFn: func() error { return nil },
 		now: func() time.Time { return time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC) }, refreshLag: &observed{},
 		slots: make(chan struct{}, 1),
 	}

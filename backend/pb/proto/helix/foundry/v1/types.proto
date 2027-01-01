@@ -1833,9 +1833,10 @@ message OntologyPlan {
   optional int64 max_usd_micros = 10;
   bool load_when_done = 11;
   // Why it holds, set exactly while state is holding: review, failed,
-  // capped, exports_wanted, ceiling, driver_gone, refused, too_large or
-  // paused; the entry it is about, and what to say (a failed step's error,
-  // a refusal's words), which may be empty.
+  // capped, exports_wanted, ceiling, driver_gone, refused, too_large, paused
+  // or allowance (the AI its plan includes is used up: it goes on by itself
+  // once there is more); the entry it is about, and what to say (a failed
+  // step's error, a refusal's words), which may be empty.
   string hold_reason = 12;
   int32 hold_entry = 13;
   string hold_detail = 14;

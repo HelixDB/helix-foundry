@@ -119,14 +119,18 @@ type Syncer struct {
 	// (config.FoundryGraphConfig.MonthBudget).
 	MonthBudget func(now time.Time) model.FoundryGraphBudget
 	// Allowances are, by connector kind, what work no person started may
-	// spend in a UTC month extracting the sets a kind's streams keep
-	// (config.FoundryConfig.SetAllowances). A sync of such a kind pauses a
-	// stream while its set's allowance or the workspace's is spent, or the
-	// month's graph budget leaves such work nothing: it writes and removes
+	// spend in now's UTC month extracting the sets a kind's streams keep
+	// (config.Foundry.SetAllowances). A sync of such a kind pauses a
+	// stream while its set's allowance or the workspace's is spent, the
+	// month's graph budget leaves such work nothing, or the workspace's AI
+	// is used up (AIUsedUp): it writes and removes
 	// none of the stream's documents, and the first sync with room again
 	// reads in full. Their documents fan out as work no person started
 	// (model.FoundryDocumentFanOut.SystemOnly). A kind it leaves out has none.
-	Allowances map[string]model.FoundrySetAllowance
+	Allowances func(now time.Time) map[string]model.FoundrySetAllowance
+	// AIUsedUp reports whether the workspace has used the AI its plan
+	// includes, which new work would run on (allowance.Meter.NewWork).
+	AIUsedUp func(ctx context.Context, workspaceID string) (bool, error)
 }
 
 // sourceSnapshots counts the full reads of a connector.SnapshotKind that

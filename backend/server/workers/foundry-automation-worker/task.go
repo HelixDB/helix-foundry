@@ -99,6 +99,9 @@ const (
 	// writeTimeout bounds recording a step's or a run's end, even while the
 	// worker stops.
 	writeTimeout = 15 * time.Second
+	// allowanceWait is how often a run tries a step again that its workspace's
+	// AI, used up, holds back.
+	allowanceWait = 10 * time.Minute
 	// maxThreadTitle bounds the run's thread's title.
 	maxThreadTitle = 200
 )
@@ -126,6 +129,7 @@ type Store interface {
 	ListFoundryAutomationRunNodes(ctx context.Context, runID string) ([]*model.FoundryAutomationRunNode, error)
 	GetFoundryAutomation(ctx context.Context, workspaceID, id string) (*model.FoundryAutomation, error)
 	StartFoundryAutomationNode(ctx context.Context, runID, workerID, nodeID string, status model.FoundryAutomationNodeStatus) error
+	PutBackFoundryAutomationNode(ctx context.Context, runID, workerID, nodeID string) error
 	StartFoundryAutomationAssistant(ctx context.Context, runID, workerID, nodeID string, thread *model.FoundryAgentThread, turn *model.FoundryAgentTurn) error
 	EndFoundryAutomationNode(ctx context.Context, runID, workerID, nodeID string, end model.FoundryAutomationNodeEnd) error
 	AwaitFoundryAutomationJob(ctx context.Context, runID, workerID, nodeID string, job model.FoundryAutomationJob, output json.RawMessage) error
@@ -989,7 +993,9 @@ func (t *Task) reported(ctx context.Context, turn *model.FoundryAgentTurn) (out 
 // runAction runs an action step once, as the owner approved it: its payload
 // resolved from what its target is now, its step marked executing first. A
 // sync or a load it started is recorded on the step, which then waits for it
-// (pause); a publish ends the step.
+// (pause); a publish ends the step. One refused because the workspace has used
+// its AI did nothing: its step is taken back and the run waits to start it
+// again, which is no failure.
 func (t *Task) runAction(ctx context.Context, st *runState, nodeID string, a automation.Action) (pause time.Duration, err error) {
 	ws := st.run.WorkspaceID
 	payload := map[string]any{}
@@ -1066,6 +1072,11 @@ func (t *Task) runAction(ctx context.Context, st *runState, nodeID string, a aut
 	case integration.ExecutedUnknown:
 		return 0, t.fail(ctx, st, nodeID, "It may or may not have run: Foundry lost its answer ("+agent.ToolErrorText(done.Err)+").")
 	case integration.ExecutedFailed:
+		if code, _, _ := integration.ToolErrorDetails(done.Err); code == integration.AIAllowanceUsed {
+			writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+			defer cancel()
+			return allowanceWait, t.db.PutBackFoundryAutomationNode(writeCtx, st.run.ID, t.workerID, nodeID)
+		}
 		return 0, t.fail(ctx, st, nodeID, sentence(agent.ToolErrorText(done.Err)))
 	}
 	return 0, t.fail(ctx, st, nodeID, "It ended in a way Foundry doesn't know.")

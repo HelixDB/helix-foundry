@@ -188,6 +188,34 @@ func (m *Meter) Status(ctx context.Context, workspaceID string) (*Status, error)
 	return s, nil
 }
 
+// Choices says whose key a workspace's new work runs on; ai.Resolver is one.
+type Choices interface {
+	Choice(ctx context.Context, workspaceID string) (ai.Resolved, error)
+}
+
+// NewWork is Status for work about to be queued, before it is known what it
+// costs: nil where nothing limits it, as Status, and where it wouldn't run on
+// Helix's key: on another, or on none while a workspace's own provider is
+// paused, which refuses it for its own reason. It is what refuses a person
+// before anything is queued, and what tells work that waits for the allowance
+// to go on.
+func (m *Meter) NewWork(ctx context.Context, choices Choices, workspaceID string) (*Status, error) {
+	s, err := m.Status(ctx, workspaceID)
+	if err != nil || s == nil {
+		return nil, err
+	}
+	resolved, err := choices.Choice(ctx, workspaceID)
+	switch {
+	case errors.Is(err, ai.ErrNotConfigured) || errors.Is(err, ai.ErrProRequired):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case resolved.Source.Payer() != model.AIPayerHelix:
+		return nil, nil
+	}
+	return s, nil
+}
+
 // decide has ask answer for workspaceID's plan and allowance, and reports
 // whether anything limits the workspace; ask isn't heard where nothing does.
 // A plan read within the last minute may admit, but a refusal on one is asked
@@ -195,7 +223,7 @@ func (m *Meter) Status(ctx context.Context, workspaceID string) (*Status, error)
 // once, whichever process they meet.
 func (m *Meter) decide(ctx context.Context, workspaceID string, ask func(plan.Status, plan.Allowance) (refused bool, err error)) (limited bool, err error) {
 	now := m.now()
-	if from := m.billing.AllowanceFrom; from.IsZero() || now.Before(from) || !m.plans.Sells() {
+	if !m.billing.AllowanceDecides(now) || !m.plans.Sells() {
 		return false, nil
 	}
 	held, kept := m.plans.Kept(workspaceID)

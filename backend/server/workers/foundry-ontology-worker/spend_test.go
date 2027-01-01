@@ -51,6 +51,35 @@ func TestDraftSpend(t *testing.T) {
 			}
 		})
 	}
+	// Past the allowance, a draft that goes on from a turn already paid for,
+	// and a plan's step, wait for more instead, as often as it takes.
+	ledger.Refuse(store.ErrAIUsedUp)
+	for name, goesOn := range map[string]*model.OntologyGeneration{
+		"a continued turn": {ID: "g2", WorkspaceID: "ws-1", TurnState: []byte(`{"draft":{"rev":3}}`)},
+		"a plan's step":    {ID: "g3", WorkspaceID: "ws-1", Input: model.OntologyGenerationInput{Plan: &model.OntologyPlanStep{PlanID: "p1"}}},
+	} {
+		_, err := pay(ctx, goesOn, model.AIPayerHelix)
+		var failure *drafting.Failure
+		if !errors.As(err, &failure) || failure.Permanent || !failure.Uncounted || failure.After != allowanceRetry {
+			t.Fatalf("%s: failure = %+v", name, failure)
+		}
+	}
+	ledger.Refuse(nil)
+
+	// A draft under way asks whether another of its turns may start: not once
+	// the workspace's AI is used up, and always on a key of its own.
+	spend, err = pay(ctx, gen, model.AIPayerHelix)
+	if err != nil || spend.UsedUp(ctx) {
+		t.Fatalf("used up with some left: %v", err)
+	}
+	spend.Record(ctx, allowancetest.Allowance)
+	if !spend.UsedUp(ctx) {
+		t.Fatal("it may go on with nothing left")
+	}
+	if own, err := pay(ctx, gen, model.AIPayerWorkspace); err != nil || own.UsedUp(ctx) {
+		t.Fatalf("a workspace's own key is used up: %v", err)
+	}
+
 	ledger.Fail(errors.New("the store is away"))
 	_, err = pay(ctx, gen, model.AIPayerHelix)
 	var failure *drafting.Failure

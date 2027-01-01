@@ -31,6 +31,8 @@ import (
 	"github.com/helixdb/helix-foundry/backend/slack"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 const Name = "foundry-sync-worker"
@@ -77,6 +79,8 @@ type syncQueue interface {
 	ListFoundryRereads(ctx context.Context, classes []string, afterID string, limit int) ([]*model.FoundryOntology, error)
 	QueueFoundryReread(ctx context.Context, workspaceID, ontologyID string, classes []string, job *model.FoundryGraphJob,
 		budget model.FoundryGraphBudget, now time.Time) (bool, error)
+	ListFoundryAllowanceWaits(ctx context.Context, afterID string, limit int) ([]*model.FoundryOntology, error)
+	QueueFoundryAllowanceWake(ctx context.Context, workspaceID, ontologyID, jobID string, budget model.FoundryGraphBudget) (bool, error)
 	ListStrandedConnectorCursors(ctx context.Context, kinds []string, limit int) ([]*model.Connector, error)
 	ListCancelledFirstReads(ctx context.Context, kinds []string, within time.Duration, limit int) ([]*model.Connector, error)
 	ListFoundryDocumentPurges(ctx context.Context, before time.Time, limit int) ([]*model.FoundryDocumentPurge, error)
@@ -194,6 +198,11 @@ type Task struct {
 	// 0 for ever).
 	audit          auditSweeper
 	auditRetention time.Duration
+	// meter says where a workspace's AI allowance stands, which loads that
+	// wait for it and API sources' documents go by, and models whose key its
+	// new work runs on.
+	meter  *allowance.Meter
+	models allowance.Choices
 }
 
 func New(d Deps) (*Task, error) {
@@ -234,6 +243,11 @@ func New(d Deps) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
+	resolver, err := ai.NewResolver(d.Cfg, d.DB, d.Plans)
+	if err != nil {
+		return nil, err
+	}
+	meter := allowance.NewMeter(d.Cfg.Billing, d.DB, resolver.Plans)
 	s := &syncer.Syncer{
 		DB:               d.DB,
 		Catalog:          catalog,
@@ -248,11 +262,15 @@ func New(d Deps) (*Task, error) {
 		MaxPDFBytes:      d.Cfg.Foundry.Documents.MaxPDFBytes,
 		MaxPerStream:     d.Cfg.Foundry.Documents.MaxPerStream,
 		PurgeGrace:       d.Cfg.Foundry.Sync.ReplacedSnapshotGrace,
-		MonthBudget:      d.Cfg.Foundry.Graph.MonthBudget,
-		Allowances:       d.Cfg.Foundry.SetAllowances(),
-		Plans:            d.Plans,
-		Accounts:         d.Accounts,
-		SlackApps:        slackApps,
+		MonthBudget:      func(now time.Time) model.FoundryGraphBudget { return d.Cfg.FoundryAt(now).Graph.MonthBudget(now) },
+		Allowances:       func(now time.Time) map[string]model.FoundrySetAllowance { return d.Cfg.FoundryAt(now).SetAllowances() },
+		AIUsedUp: func(ctx context.Context, workspaceID string) (bool, error) {
+			s, err := meter.NewWork(ctx, resolver, workspaceID)
+			return s != nil && s.UsedUp != nil, err
+		},
+		Plans:     d.Plans,
+		Accounts:  d.Accounts,
+		SlackApps: slackApps,
 	}
 	return &Task{
 		deps: d, cfg: d.Cfg.Foundry.Sync, queue: d.DB, runner: s,
@@ -262,6 +280,7 @@ func New(d Deps) (*Task, error) {
 		persistWait: time.Second, accounts: d.DB, broker: d.Accounts,
 		slots: make(chan struct{}, d.Cfg.Foundry.Sync.Concurrency),
 		audit: d.DB, auditRetention: d.Cfg.Foundry.Audit.Retention,
+		meter: meter, models: resolver,
 	}, nil
 }
 
@@ -276,7 +295,7 @@ func (t *Task) Start(ctx context.Context) error {
 		for _, tick := range []struct {
 			every time.Duration
 			fn    func(context.Context)
-		}{{t.cfg.SchedulePoll, t.schedule}, {t.cfg.SchedulePoll, t.keepAccounts}, {t.cfg.RefreshPoll, t.refresh}, {t.cfg.RefreshPoll, t.reread}, {sweepEvery, t.sweep},
+		}{{t.cfg.SchedulePoll, t.schedule}, {t.cfg.SchedulePoll, t.keepAccounts}, {t.cfg.RefreshPoll, t.refresh}, {t.cfg.RefreshPoll, t.reread}, {t.cfg.RefreshPoll, t.goOn}, {sweepEvery, t.sweep},
 			{sweepEvery, t.purgeEvents}, {sweepEvery, t.sweepGateway}, {releaseEvery, t.release}, {auditSweepEvery, t.sweepAudit}} {
 			side.Add(1)
 			go func() {

@@ -122,11 +122,14 @@ type advisor struct {
 	// workspace's AI allowance.
 	meter *allowance.Meter
 	// plans gates a hosted workspace; local installs sell none and need none.
-	plans    soldPlans
-	local    bool
-	models   func(r ai.Resolved, catalog *ai.Catalog, role ai.Role) (llm.Binding, error)
-	catalog  *ai.Catalog
-	cfg      config.ReviewAdviceConfig
+	plans   soldPlans
+	local   bool
+	models  func(r ai.Resolved, catalog *ai.Catalog, role ai.Role) (llm.Binding, error)
+	catalog *ai.Catalog
+	cfg     config.ReviewAdviceConfig
+	// billing says when the workspace's AI allowance decides in place of
+	// cfg's month.
+	billing  config.Billing
 	workerID string
 	now      func() time.Time
 	// readGap is the least time between two reads of one database;
@@ -439,7 +442,7 @@ func (a *advisor) ask(ctx context.Context, c model.FoundryReviewAdviceClaim, b a
 	prompt := int64((len(system)+len(user)+len(reviewadvice.ToolSchema))/adviceCharsPerToken + 1)
 	room := b.Room(reviewadvice.MaxOutputTokens)
 	worst := adviceCalls * b.Pricer.Micros(llm.Usage{In: prompt, Out: int64(room)})
-	if !a.cfg.MonthlyMicros().Allows(spent + worst) {
+	if !a.billing.AllowanceDecides(now) && !a.cfg.MonthlyMicros().Allows(spent+worst) {
 		next := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		a.finish(ctx, c, model.FoundryReviewAdviceBudget, next.Sub(now))
 		return false

@@ -344,5 +344,7 @@ export function liveHoldLine(plan: wfe.FoundryOntologyLivePlan): string | null {
       return "This ontology is too large to draft one more subgraph in a step.";
     case "paused":
       return "Paused.";
+    case "allowance":
+      return "This workspace has used its AI for this period.";
   }
 }

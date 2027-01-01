@@ -75,7 +75,7 @@ type suggester struct {
 	catalog *ai.Catalog
 	// meter admits each write, held at the most its calls can cost.
 	meter    *allowance.Meter
-	monthly  model.Cap
+	monthly  func(now time.Time) model.Cap
 	workerID string
 	now      func() time.Time
 	// writers is how many writes run at once; retryWait the first wait
@@ -156,7 +156,7 @@ func (s *suggester) write(ctx context.Context, row *model.FoundryAutomationSugge
 	}
 	prompt := int64((len(system)+len(user)+len(suggest.ToolSchema))/charsPerToken + 1)
 	worst := suggestionCalls * binding.Pricer.Micros(llm.Usage{In: prompt, Out: int64(req.MaxOutput)})
-	if !s.monthly.Allows(spent + worst) {
+	if !s.monthly(s.now()).Allows(spent + worst) {
 		s.finish(ctx, row, model.FoundryAutomationSuggestionsEnd{Failure: "Founder's monthly budget is spent"})
 		return
 	}

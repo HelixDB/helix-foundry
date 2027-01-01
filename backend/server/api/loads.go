@@ -33,7 +33,8 @@ import (
 //  2. The version must be one engine.LoadRefusal accepts: one of the
 //     ontology's agent drafts, finished (done) and drafted by a generation,
 //     whose tables the load reads.
-//  3. The workspace's month must have budget left.
+//  3. The workspace's month must have budget left, and, for a version that
+//     reads documents, its plan's AI (FOUNDRY_AI_ALLOWANCE_USED).
 //  4. A live delete gives way to it; a live load or extract is
 //     FailedPrecondition.
 //  5. A staged load (req.staged) is written beside the current load and
@@ -66,6 +67,9 @@ func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFo
 		return nil, status.Error(codes.FailedPrecondition, refusal)
 	}
 	if err := s.loadBudgetLeft(ctx, o.WorkspaceID); err != nil {
+		return nil, err
+	}
+	if err := s.requireLoadAllowance(ctx, v); err != nil {
 		return nil, err
 	}
 	token := req.GetClientToken()
@@ -101,10 +105,17 @@ func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFo
 	return s.foundryLoadResponse(ctx, o, loadID)
 }
 
+// graphBudget is what loads may cost a workspace this month, which is no cap
+// once the AI its plan includes decides (config.Config.FoundryAt).
+func (s *Service) graphBudget() foundrymodel.FoundryGraphBudget {
+	now := time.Now()
+	return s.deps.Cfg.FoundryAt(now).Graph.MonthBudget(now)
+}
+
 // loadBudgetLeft refuses a load once the workspace has spent its month's
 // budget of them.
 func (s *Service) loadBudgetLeft(ctx context.Context, workspaceID string) error {
-	budget := s.deps.Cfg.Foundry.Graph.MonthBudget(time.Now())
+	budget := s.graphBudget()
 	spent, err := s.deps.DB.SumFoundryGraphJobSpend(ctx, workspaceID, budget.Since)
 	if err != nil {
 		return status.Errorf(codes.Internal, "sum graph spend: %v", err)
@@ -113,6 +124,33 @@ func (s *Service) loadBudgetLeft(ctx context.Context, workspaceID string) error 
 		return status.Errorf(codes.FailedPrecondition, "the workspace has spent this month's $%.2f of loads", float64(budget.CapMicros)/1e6)
 	}
 	return nil
+}
+
+// requireLoadAllowance refuses, as requireAllowance, a load of v that would
+// read documents with a model. One that only writes tables costs no AI, so it
+// is never refused.
+func (s *Service) requireLoadAllowance(ctx context.Context, v *foundrymodel.OntologyVersion) error {
+	refused := s.requireAllowance(ctx, v.WorkspaceID)
+	if refused == nil {
+		return nil
+	}
+	scope, err := s.ontologyVersionScope(ctx, v)
+	if err != nil {
+		return err
+	}
+	routes, err := s.documentRoutes(ctx, v.OntologyID, v.ID)
+	if err != nil {
+		return status.Errorf(codes.Internal, "read ontology version %s: %v", v.ID, err)
+	}
+	read := slices.DeleteFunc(slices.Clone(scope), func(set string) bool { return !routes.Routes(set) })
+	documents, err := s.deps.DB.CountReadableFoundryTextDocuments(ctx, v.WorkspaceID, read)
+	if err != nil {
+		return status.Errorf(codes.Internal, "count the documents a load reads: %v", err)
+	}
+	if documents == 0 {
+		return nil
+	}
+	return refused
 }
 
 // replayedFoundryLoad answers a create whose client token already queued
@@ -443,7 +481,7 @@ func (s *Service) SetCurrentFoundryLoad(ctx context.Context, req *foundryv1.SetC
 		extract.RequestedByUserID, resend.RequestedByUserID = &userID, &userID
 	}
 	if _, err := s.deps.DB.SetCurrentFoundryLoad(ctx, o.WorkspaceID, o.ID, req.GetId(), extract, resend,
-		s.deps.Cfg.Foundry.Graph.MonthBudget(time.Now())); err != nil {
+		s.graphBudget()); err != nil {
 		return nil, foundryLoadError("set the current load", err)
 	}
 	o, err = s.liveFoundryOntology(ctx, o.WorkspaceID, o.ID)
@@ -538,6 +576,9 @@ func (s *Service) RetryFoundryLoad(ctx context.Context, req *foundryv1.RetryFoun
 	if err := s.loadBudgetLeft(ctx, o.WorkspaceID); err != nil {
 		return nil, err
 	}
+	if err := s.requireLoadAllowance(ctx, v); err != nil {
+		return nil, err
+	}
 	job := &foundrymodel.FoundryGraphJob{ID: id.New(), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, LoadID: load.ID, ClientToken: &token}
 	if userID := actor(ctx).UserID; userID != "" {
 		job.RequestedByUserID = &userID
@@ -622,7 +663,7 @@ func (s *Service) foundryRereads(ctx context.Context, o *foundrymodel.FoundryOnt
 	if o.CurrentLoadID == nil || unread[*o.CurrentLoadID].Failures() == 0 {
 		return false, nil
 	}
-	budget := s.deps.Cfg.Foundry.Graph.MonthBudget(time.Now())
+	budget := s.graphBudget()
 	spent, err := s.deps.DB.SumFoundryGraphJobSpend(ctx, o.WorkspaceID, budget.Since)
 	if err != nil {
 		return false, status.Errorf(codes.Internal, "sum graph spend: %v", err)

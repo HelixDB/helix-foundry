@@ -136,6 +136,9 @@ func (s *Service) askFoundryQuestion(ctx context.Context, req *foundryv1.AskFoun
 	case !errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Errorf(codes.Internal, "look up question: %v", err)
 	}
+	if err := s.requireAllowance(ctx, o.WorkspaceID); err != nil {
+		return nil, err
+	}
 	loadID := req.GetLoadId()
 	if granted, ok := granteeLoad(ctx); ok {
 		// A grantee asks only the load its grants were checked against.
@@ -332,8 +335,8 @@ func questionScopeToProto(scope foundrymodel.QuestionScope) *foundryv1.FoundryQu
 // asks through, has the workspace's, its spend counted in the workspace's
 // as any grantee's.
 func (s *Service) foundryQuestionLimits(ctx context.Context, workspaceID string, asker *access.Principal) (foundrymodel.FoundryQuestionLimits, error) {
-	a := s.deps.Cfg.Foundry.Ask
 	now := time.Now().UTC()
+	a := s.deps.Cfg.FoundryAt(now).Ask
 	limits := foundrymodel.FoundryQuestionLimits{
 		Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), CapMicros: a.MonthlyMicros(),
 		PerHour: a.PerHour, Running: a.MaxRunning, GranteePerHour: a.GranteePerHour, GranteeCapMicros: a.GranteeMonthlyMicros(),

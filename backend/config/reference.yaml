@@ -1123,9 +1123,10 @@ billing:
       return_url: ""
       # AllowanceFrom is the moment workspaces' AI allowances start to decide
       # what runs on Helix's model key; what was spent before it counts toward
-      # none. With it set, the trial and every plan need their amount. Unset,
-      # what work costs is only recorded and the monthly budgets under foundry
-      # decide. An install never sets it.
+      # none. With it set, the trial and every plan need their amount. Until
+      # then, and unset, what work costs is only recorded and the monthly
+      # budgets under foundry decide; from then those bind nothing
+      # (Config.FoundryAt). An install never sets it.
       allowance_from: null
       # TrialAIAllowanceUSD is what a workspace's AI work may come to over its
       # whole trial, whichever plan it tries.

@@ -167,6 +167,7 @@ type ReadStore interface {
 	GetActiveOntologyGeneration(ctx context.Context, ontologyID string) (*model.OntologyGeneration, error)
 	ListDueFoundryRefreshes(ctx context.Context, afterDue time.Time, afterID string, limit int) ([]*model.FoundryOntology, error)
 	ListFoundryRereads(ctx context.Context, classes []string, afterID string, limit int) ([]*model.FoundryOntology, error)
+	ListFoundryAllowanceWaits(ctx context.Context, afterID string, limit int) ([]*model.FoundryOntology, error)
 	GetOntologyGeneration(ctx context.Context, ontologyID, id string) (*model.OntologyGeneration, error)
 	CountOntologyGenerationsAhead(ctx context.Context, gen *model.OntologyGeneration, lane model.OntologyGenerationLane) (int, error)
 	ListOntologyGenerations(ctx context.Context, ontologyID string, limit int) ([]*model.OntologyGeneration, error)
@@ -180,6 +181,7 @@ type ReadStore interface {
 	ListOntologyRateSamples(ctx context.Context, workspaceID string, limit int) ([]model.OntologyRateSample, error)
 	ListOntologyStepRateSamples(ctx context.Context, workspaceID string, limit int) ([]model.OntologyRateSample, error)
 	ListRunningPlans(ctx context.Context, limit int) ([]*model.OntologyPlan, error)
+	ListAllowanceHeldPlans(ctx context.Context, afterID string, limit int) ([]*model.OntologyPlan, error)
 	ListSubgraphReviews(ctx context.Context, ontologyID string) ([]model.OntologySubgraphReview, error)
 
 	ListFoundryLoadDecisions(ctx context.Context, loadID, afterID string, documentIDs []string, limit int) ([]*model.FoundryReviewDecision, error)
@@ -630,6 +632,7 @@ type Store interface {
 	ListFoundryRebuilds(ctx context.Context, before time.Time, afterID string, limit int) ([]*model.FoundryOntology, error)
 	QueueFoundryReread(ctx context.Context, workspaceID, ontologyID string, classes []string, job *model.FoundryGraphJob,
 		budget model.FoundryGraphBudget, now time.Time) (bool, error)
+	QueueFoundryAllowanceWake(ctx context.Context, workspaceID, ontologyID, jobID string, budget model.FoundryGraphBudget) (bool, error)
 	OweFoundryRefreshes(ctx context.Context, workspaceID, connectorID, syncID string, tables []string, refreshEvery time.Duration) error
 	SetFoundryOntologyAutoRefresh(ctx context.Context, workspaceID, id string, on bool) error
 	SetFoundryGraphJobSources(ctx context.Context, id, workerID string, sources []model.FoundryLoadSource) error
@@ -948,6 +951,7 @@ type Store interface {
 	ClaimFoundryAutomationRun(ctx context.Context, workerID string, lease time.Duration) (*model.FoundryAutomationRun, error)
 	RenewFoundryAutomationRunLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	StartFoundryAutomationNode(ctx context.Context, runID, workerID, nodeID string, status model.FoundryAutomationNodeStatus) error
+	PutBackFoundryAutomationNode(ctx context.Context, runID, workerID, nodeID string) error
 	StartFoundryAutomationAssistant(ctx context.Context, runID, workerID, nodeID string, thread *model.FoundryAgentThread, turn *model.FoundryAgentTurn) error
 	EndFoundryAutomationNode(ctx context.Context, runID, workerID, nodeID string, end model.FoundryAutomationNodeEnd) error
 	AwaitFoundryAutomationJob(ctx context.Context, runID, workerID, nodeID string, job model.FoundryAutomationJob, output json.RawMessage) error

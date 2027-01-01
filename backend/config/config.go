@@ -307,6 +307,29 @@ func (c *Config) Validate(roles Roles) error {
 	return nil
 }
 
+// FoundryAt is the foundry block as it holds at now: itself, or, once the AI
+// each plan includes decides what runs (Billing.AllowanceDecides), without
+// monthly budgets. What bounds one run, an hour or what runs at once stays.
+func (c *Config) FoundryAt(now time.Time) Foundry {
+	if c.Billing.AllowanceDecides(now) {
+		return c.Foundry.WithoutMonthlyBudgets()
+	}
+	return c.Foundry
+}
+
+// WithoutMonthlyBudgets is f with no cap on what any kind of AI work may
+// cost a workspace, or one of its sets or grantees, in a month.
+func (f Foundry) WithoutMonthlyBudgets() Foundry {
+	for _, usd := range []*float64{
+		&f.Agent.MonthlyUSD, &f.Ask.MonthlyUSD, &f.Ask.GranteeMonthlyUSD, &f.Automations.MonthlyUSD, &f.Documents.DeepRead.MonthlyUSD,
+		&f.Events.MaxSystemUSDPerSourceMonth, &f.Events.MaxSystemUSDPerWorkspaceMonth, &f.Graph.MonthlyUSD, &f.Onboarding.Research.MonthlyUSD,
+		&f.Ontology.PlanAdvice.MonthlyUSD, &f.Reviews.Advise.MonthlyUSD, &f.Workflows.Assess.MonthlyUSD,
+	} {
+		*usd = noCapUSD
+	}
+	return f
+}
+
 // noCapUSD is a monthly budget in dollars that is no cap, as model.NoCap is
 // for a count.
 const noCapUSD = float64(model.NoCap)
@@ -551,7 +574,7 @@ func (c *Config) validateRoles(roles Roles) error {
 	}
 	// The API reads and saves the setting; the workers and foundry-read
 	// make the model calls.
-	if roles.modelCalls() || roles.API {
+	if roles.modelCalls() || roles.API || roles.SyncWorker {
 		if err := f.AI.validate(c.Host.Local, roles.modelCalls()); err != nil {
 			return err
 		}

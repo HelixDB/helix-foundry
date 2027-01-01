@@ -36,13 +36,14 @@ const extractGrantMicros = 2_000_000
 // send extracts documents into the job's load, spending at most maxUSD, under
 // requestID, its result kept in the job's report as call. An Extract that is
 // granted less than that (sendOnce) and runs out is followed by another of the
-// documents it didn't end, numbered after it, until they have all ended, the
-// whole of maxUSD was granted, or a grant smaller than it asked for ended
-// none. One that ended none of what it was granted asks for twice as much, as
-// a document may need more than a grant.
+// documents it didn't end, numbered after it, until they have all ended or the
+// whole of maxUSD was granted. One that ended none of what it was granted asks
+// for twice as much, as a document may need more than a grant.
 //
-// Exhausted means the run ended with its budget spent, what it did not finish
-// waiting. Any other end is the attempt's failure.
+// Exhausted means the run ended with maxUSD spent, what it did not finish
+// waiting. Any other end is the attempt's failure: one short of documents for
+// the workspace's AI (used up, or a grant smaller than it asked for that ended
+// none) is a failure.Allowance.
 func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def engine.Definition, binding graphproxy.Binding,
 	target engine.HelixTarget, ontologyVersion model.LoadLabel, requestID, call string, documents []engine.ExtractDocument, remove []string,
 	maxUSD float64, providers []string, a *attempt) (exhausted bool, err error) {
@@ -53,8 +54,12 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def engin
 			return false, err
 		}
 		none := len(ran.rest) == len(documents)
-		if len(ran.rest) == 0 || ran.granted == left || ran.spent >= left || none && ran.granted < ask {
+		if len(ran.rest) == 0 || ran.granted == left || ran.spent >= left {
 			return true, nil
+		}
+		if none && ran.granted < ask {
+			return false, &failure{Budget: true, Allowance: true,
+				Message: "What is left of this workspace's AI is too little for the next document. Helix goes on once there is more."}
 		}
 		if none {
 			ask *= 2
@@ -133,7 +138,7 @@ func (r *runner) sendOnce(ctx context.Context, job *model.FoundryGraphJob, def e
 		case allowance.Held:
 			return ran, &failure{Message: allowance.HeldWords, Busy: true}
 		case allowance.UsedUp:
-			usedUp = &failure{Budget: true, Message: opened.Words(allowance.ReaderMember)}
+			usedUp = &failure{Budget: true, Allowance: true, Message: opened.Words(allowance.ReaderMember)}
 		case allowance.Admitted:
 			spend, ran.granted = opened.Spend, opened.GrantMicros
 			defer func() { spend.Close(ctx, ran.spent) }()

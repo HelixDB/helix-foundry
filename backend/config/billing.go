@@ -20,9 +20,10 @@ type Billing struct {
 	ReturnURL string `koanf:"return_url"`
 	// AllowanceFrom is the moment workspaces' AI allowances start to decide
 	// what runs on Helix's model key; what was spent before it counts toward
-	// none. With it set, the trial and every plan need their amount. Unset,
-	// what work costs is only recorded and the monthly budgets under foundry
-	// decide. An install never sets it.
+	// none. With it set, the trial and every plan need their amount. Until
+	// then, and unset, what work costs is only recorded and the monthly
+	// budgets under foundry decide; from then those bind nothing
+	// (Config.FoundryAt). An install never sets it.
 	AllowanceFrom time.Time `koanf:"allowance_from"`
 	// TrialAIAllowanceUSD is what a workspace's AI work may come to over its
 	// whole trial, whichever plan it tries.
@@ -84,6 +85,12 @@ func DefaultPlans() []PlanConfig {
 // Enabled reports whether any Foundry plan is sold.
 func (c Billing) Enabled() bool {
 	return slices.ContainsFunc(c.Plans, func(p PlanConfig) bool { return p.AutumnPlanID != "" })
+}
+
+// AllowanceDecides reports whether, at now, workspaces' AI allowances decide
+// what runs on Helix's model key: plans are sold, and AllowanceFrom has come.
+func (c Billing) AllowanceDecides(now time.Time) bool {
+	return !c.AllowanceFrom.IsZero() && !now.Before(c.AllowanceFrom) && c.Enabled()
 }
 
 func (c Billing) validate() error {

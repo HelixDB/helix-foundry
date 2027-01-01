@@ -120,11 +120,14 @@ type drafter interface {
 }
 
 // Spend is an attempt's row of the ledger of AI work, by its running total in
-// micro-USD; *allowance.Spend is one.
+// micro-USD.
 type Spend interface {
 	Record(ctx context.Context, usdMicros int64)
 	// Close ends the row, written even when ctx has ended.
 	Close(ctx context.Context, usdMicros int64)
+	// UsedUp reports whether another attempt would be refused for what the
+	// workspace has spent, what was Recorded here included.
+	UsedUp(ctx context.Context) bool
 }
 
 // DocumentStore reads an uploaded document's original, or the text its read
@@ -307,7 +310,8 @@ func LoadRefusal(v *model.OntologyVersion) (string, error) {
 // with time (unavailable, rate limited, timed out, malformed) returns its
 // state with where to resume it, and no version, to be continued
 // (Progress.Continues: at most MaxContinues times, with a tenth of the
-// caps left; after a model failure, in modelContinueWait). Past that, a
+// caps left; after a model failure, in modelContinueWait). Past that, or
+// with the workspace's AI used up (Spend.UsedUp), as at the spending cap, a
 // budget_exhausted draft is stored as it stopped, its state kept for a
 // later generation to continue, and a model failure fails the attempt as
 // before.
@@ -570,6 +574,11 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	case StatusDone:
 	case StatusBudgetExhausted:
 		stop := progress.Stop(turn.Usage)
+		// What the turn spent counts toward whether another may start.
+		spend.Record(ctx, result.SpentUSDMicros)
+		if spend.UsedUp(ctx) {
+			stop = model.GenerationStopUSD
+		}
 		if stopped(stop) {
 			return result, nil
 		}

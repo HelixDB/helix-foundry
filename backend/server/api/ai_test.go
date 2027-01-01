@@ -29,6 +29,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // ownKey is a workspace's own key: it must reach no response, error, log
@@ -209,7 +210,7 @@ func aiKeyring(t *testing.T) *secretbox.Keyring {
 func aiService(t *testing.T, cfg *config.Config, plan string) (*Service, *aiStore) {
 	t.Helper()
 	store := &aiStore{}
-	s := &Service{deps: &runtimeDeps{Cfg: cfg, DB: store, People: aiPeople{}, AI: deployment(t, cfg), ConnectorKeys: aiKeyring(t), AIResolver: fakeDNS(t)}}
+	s := &Service{deps: &runtimeDeps{Cfg: cfg, DB: store, People: aiPeople{}, AI: deployment(t, cfg), Allowance: (&allowancetest.Ledger{}).Meter(), ConnectorKeys: aiKeyring(t), AIResolver: fakeDNS(t)}}
 	if !cfg.Host.Local {
 		onPlans(s, &stubFoundryPlans{status: held(plan)})
 	}

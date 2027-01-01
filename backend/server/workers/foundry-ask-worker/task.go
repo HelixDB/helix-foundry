@@ -159,7 +159,7 @@ func New(d Deps) (*Task, error) {
 		},
 		probeEvery: probe.PollInterval,
 		assessor: &assessor{
-			db: d.DB, agent: agent, ai: resolver, meter: meter, cfg: d.Cfg.Foundry.Workflows.Assess, owner: workerID, now: time.Now,
+			db: d.DB, agent: agent, ai: resolver, meter: meter, cfg: d.Cfg.Foundry.Workflows.Assess, billing: d.Cfg.Billing, owner: workerID, now: time.Now,
 			month: func(now time.Time) time.Time { return d.Cfg.Foundry.Graph.MonthBudget(now).Since },
 		},
 	}, nil
@@ -214,11 +214,12 @@ func (t *Task) Stop(ctx context.Context) error {
 // claim is how this worker claims, under foundry.ask's limits this month.
 func (t *Task) claim() model.FoundryQuestionClaim {
 	now := t.now().UTC()
+	ask := t.deps.Cfg.FoundryAt(now).Ask
 	return model.FoundryQuestionClaim{
 		Lease: t.cfg.Lease, Defer: t.cfg.Defer,
 		Limits: model.FoundryQuestionLimits{
-			Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), CapMicros: t.cfg.MonthlyMicros(),
-			PerHour: t.cfg.PerHour, Running: t.cfg.MaxRunning, Unmetered: t.free,
+			Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), CapMicros: ask.MonthlyMicros(),
+			PerHour: ask.PerHour, Running: ask.MaxRunning, Unmetered: t.free,
 		},
 	}
 }

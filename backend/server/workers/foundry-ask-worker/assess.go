@@ -72,6 +72,9 @@ type assessor struct {
 	// workspace's AI allowance.
 	meter *allowance.Meter
 	cfg   config.WorkflowAssessConfig
+	// billing says when the AI a plan includes decides in place of the
+	// month's budget.
+	billing config.Billing
 	// month is the start of the month a moment is in, as budgets count it.
 	month func(time.Time) time.Time
 	owner string
@@ -147,7 +150,7 @@ func (a *assessor) attempt(ctx context.Context, claimed *model.FoundryWorkflowAs
 	if err != nil {
 		return a.retry(claimed, 0, "the month's spend couldn't be read; Helix will retry")
 	}
-	if !a.cfg.MonthlyMicros().Allows(spent + a.cfg.MaxMicros()) {
+	if !a.billing.AllowanceDecides(a.now()) && !a.cfg.MonthlyMicros().Allows(spent+a.cfg.MaxMicros()) {
 		return model.FoundryWorkflowAssessmentOutcome{Status: model.FoundryWorkflowAssessmentSkipped,
 			Error: fmt.Sprintf("this workspace's $%.2f of run assessments for the month is spent", a.cfg.MonthlyUSD)}
 	}

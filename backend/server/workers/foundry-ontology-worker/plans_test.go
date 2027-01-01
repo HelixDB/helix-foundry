@@ -24,7 +24,10 @@ type noPlans struct {
 }
 
 func (noPlans) ListRunningPlans(context.Context, int) ([]*model.OntologyPlan, error) { return nil, nil }
-func (noPlans) ExpireOntologyPlans(context.Context, time.Time) (int, error)          { return 0, nil }
+func (noPlans) ListAllowanceHeldPlans(context.Context, string, int) ([]*model.OntologyPlan, error) {
+	return nil, nil
+}
+func (noPlans) ExpireOntologyPlans(context.Context, time.Time) (int, error) { return 0, nil }
 func (p noPlans) ListOntologyRateSamples(context.Context, string, int) ([]model.OntologyRateSample, error) {
 	return p.samples, nil
 }

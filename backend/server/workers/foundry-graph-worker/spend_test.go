@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -133,6 +134,7 @@ func TestLoadGrantsMoreToADocumentThatNeedsIt(t *testing.T) {
 	h.agent.extract = needs(15)
 	outcome := h.run(t, loadJob())
 	assert.Equal(t, model.FoundryGraphJobBudgetExhausted, outcome.Status)
+	assert.False(t, outcome.AwaitsAllowance, "its own cap waits for a person")
 	assert.Equal(t, []float64{2, 4, 8, 6}, asked(h))
 	assert.Zero(t, outcome.Progress.DocumentsDone)
 	assert.Equal(t, 4, outcome.Progress.DocumentsTotal)
@@ -142,7 +144,10 @@ func TestLoadGrantsMoreToADocumentThatNeedsIt(t *testing.T) {
 	h = newHarness(t)
 	h.ledger.Leave(500_000)
 	h.agent.extract = needs(7)
-	assert.Equal(t, model.FoundryGraphJobBudgetExhausted, h.run(t, loadJob()).Status)
+	outcome = h.run(t, loadJob())
+	assert.Equal(t, model.FoundryGraphJobBudgetExhausted, outcome.Status)
+	assert.True(t, outcome.AwaitsAllowance, "it goes on once there is more")
+	assert.Contains(t, outcome.Error, "too little for the next document")
 	assert.Equal(t, []float64{0.5}, asked(h))
 }
 
@@ -195,6 +200,7 @@ func TestLoadWithTheAllowanceUsedUp(t *testing.T) {
 	outcome := h.run(t, loadJob())
 	assert.Equal(t, model.FoundryGraphJobBudgetExhausted, outcome.Status)
 	assert.Contains(t, outcome.Error, "This workspace has used its AI for this period")
+	assert.True(t, outcome.AwaitsAllowance)
 	requests := h.extractRequests(t)
 	require.Len(t, requests, 1)
 	assert.Zero(t, requests[0].Limits.MaxUSD)
@@ -301,4 +307,35 @@ func TestGrantsRemoveOnlyWhatTheyStillSend(t *testing.T) {
 	requests := h.extractRequests(t)
 	require.Len(t, requests, 2)
 	assert.True(t, slices.Equal(requests[1].Remove, []string{"doc-c"}), "%v", requests[1].Remove)
+}
+
+// Until the day the allowance decides, the month's caps do, exactly as they
+// did; from then they bind nothing, a job's own cap stays, and what runs next
+// has no month either.
+func TestMonthlyCapsEndWhenTheAllowanceDecides(t *testing.T) {
+	for name, tc := range map[string]struct {
+		from    time.Duration
+		status  model.FoundryGraphJobStatus
+		maxUSD  float64
+		capNext model.Cap
+	}{
+		"the day before": {24 * time.Hour, model.FoundryGraphJobBudgetExhausted, 0, 100_000_000},
+		"the day after":  {-24 * time.Hour, model.FoundryGraphJobSucceeded, 2, model.NoCap},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			billing := allowancetest.Billing()
+			billing.AllowanceFrom = h.task.now().Add(tc.from)
+			h.task.runner.cfg.Billing, h.task.runner.now = billing, h.task.now
+			h.store.spent = 100_000_000
+			h.agent.extract = extractCosting(1500)
+			outcome := h.run(t, loadJob())
+			assert.Equal(t, tc.status, outcome.Status)
+			assert.False(t, outcome.AwaitsAllowance)
+			assert.Equal(t, tc.capNext, outcome.Next.Budget.CapMicros)
+			requests := h.extractRequests(t)
+			require.Len(t, requests, 1)
+			assert.Equal(t, tc.maxUSD, requests[0].Limits.MaxUSD)
+		})
+	}
 }

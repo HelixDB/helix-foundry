@@ -497,6 +497,25 @@ describe("holdCopy", () => {
     });
   });
 
+  // The run goes on by itself once there is more, so there is nothing to
+  // press.
+  it("says the workspace has used its AI, and offers nothing", () => {
+    expect(
+      holdCopy(
+        holding("allowance", {
+          holdEntry: 1,
+          holdDetail: "It resets on 1 March.",
+        }),
+      ),
+    ).toMatchObject({
+      kind: "allowance",
+      text: "It resets on 1 March.",
+      actions: [],
+    });
+    expect(holdCopy(holding("allowance", { holdEntry: 1 }))?.text).toBe(
+      "This workspace has used its AI for this period.",
+    );
+  });
   it("says a paused plan is paused, and offers Continue", () => {
     expect(holdCopy(holding("paused", { holdEntry: 1 }))).toMatchObject({
       kind: "paused",

@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
@@ -159,6 +160,9 @@ func (s *Service) ProposeOntologyPlan(ctx context.Context, req *foundryv1.Propos
 	if err := s.requireAI(ctx, ws); err != nil {
 		return nil, err
 	}
+	if err := s.requireAllowance(ctx, ws); err != nil {
+		return nil, err
+	}
 	if utf8.RuneCountInString(req.GetGoal()) > maxOntologyGoalChars {
 		return nil, status.Errorf(codes.InvalidArgument, "goal is longer than %d characters", maxOntologyGoalChars)
 	}
@@ -222,6 +226,9 @@ func (s *Service) ProposeOntologySubgraphs(ctx context.Context, req *foundryv1.P
 		return nil, err
 	}
 	if err := s.requireAI(ctx, ws); err != nil {
+		return nil, err
+	}
+	if err := s.requireAllowance(ctx, ws); err != nil {
 		return nil, err
 	}
 	v, err := s.loadOntologyVersion(ctx, o.ID, req.GetVersionId())
@@ -441,8 +448,9 @@ func (s *Service) UpdateOntologyPlan(ctx context.Context, req *foundryv1.UpdateO
 //   - cancel (proposed, running or holding): the plan ends cancelled, and
 //     its live step is cancelled after.
 //
-// Confirm and continue need foundry.ontology.split_subgraphs; pause and
-// cancel don't, so a plan made while it was on can always be ended.
+// Confirm and continue need foundry.ontology.split_subgraphs, and the AI the
+// workspace's plan includes not used up (FOUNDRY_AI_ALLOWANCE_USED); pause
+// and cancel don't, so a plan made while it was on can always be ended.
 func (s *Service) RunOntologyPlan(ctx context.Context, req *foundryv1.RunOntologyPlanRequest) (*foundryv1.OntologyPlanResponse, error) {
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
@@ -470,6 +478,11 @@ func (s *Service) RunOntologyPlan(ctx context.Context, req *foundryv1.RunOntolog
 	}
 	if int(req.GetRevision()) != plan.Revision {
 		return nil, foundryPrecondition(ws, reasonPlanStale, planStaleMessage)
+	}
+	if drives {
+		if err := s.requireAllowance(ctx, ws); err != nil {
+			return nil, err
+		}
 	}
 	switch action := req.GetAction().(type) {
 	case *foundryv1.RunOntologyPlanRequest_Confirm:
@@ -940,7 +953,7 @@ func (s *Service) AdviseOntologyPlan(ctx context.Context, req *foundryv1.AdviseO
 	}
 	call := calls.Advice(m.binding, goal, inventory)
 	row := &foundrymodel.FoundryCompanyResearch{ID: id.New(), WorkspaceID: ws, UserID: userID, Kind: foundrymodel.FoundryCompanyResearchPlanAdvice}
-	spend, err := s.startResearch(ctx, row, m, call.Worst(), s.deps.Cfg.Foundry.Ontology.PlanAdvice)
+	spend, err := s.startResearch(ctx, row, m, call.Worst(), s.deps.Cfg.FoundryAt(time.Now()).Ontology.PlanAdvice)
 	if err != nil {
 		return oneDraft, nil
 	}

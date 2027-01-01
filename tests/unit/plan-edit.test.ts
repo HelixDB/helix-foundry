@@ -444,6 +444,9 @@ describe("a plan where it isn't the page", () => {
       "This ontology is too large to draft one more subgraph in a step.",
     );
     expect(hold("paused")).toBe("Paused.");
+    expect(hold("allowance")).toBe(
+      "This workspace has used its AI for this period.",
+    );
     // Nothing waits while it is proposed or running.
     expect(liveHoldLine({ id: "p", state: "running" })).toBeNull();
     expect(liveHoldLine({ id: "p", state: "proposed" })).toBeNull();

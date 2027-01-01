@@ -93,6 +93,23 @@ func (s *mysqlDB) StartFoundryAutomationNode(ctx context.Context, runID, workerI
 	})
 }
 
+// PutBackFoundryAutomationNode takes back the start of an executing step of
+// the run workerID holds, whose call was refused before it did anything, so
+// the run starts it again later. ErrNotFound means workerID lost the run, and
+// ErrConflict that the step isn't executing.
+func (s *mysqlDB) PutBackFoundryAutomationNode(ctx context.Context, runID, workerID, nodeID string) error {
+	return s.withTx(ctx, func(tx *mysqlDB) error {
+		if err := tx.ownFoundryAutomationRun(ctx, runID, workerID); err != nil {
+			return err
+		}
+		err := execOrNotFound(ctx, tx.db, `DELETE FROM foundry_automation_run_nodes WHERE run_id=? AND node_id=? AND status='executing'`, runID, nodeID)
+		if errors.Is(err, ErrNotFound) {
+			return ErrConflict
+		}
+		return err
+	})
+}
+
 // StartFoundryAutomationAssistant starts an Assistant step of the run
 // workerID holds: turn, queued in the run's thread (thread, new, when the run
 // has none yet), and the step running, waiting on it. A step that started

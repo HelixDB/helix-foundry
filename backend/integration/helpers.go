@@ -40,6 +40,10 @@ var readOnlyAnnotations = func() *mcp.ToolAnnotations {
 	}
 }()
 
+// AIAllowanceUsed is the stable code of a refusal because the Workspace has used the AI its plan
+// includes: nothing was done, and the same call may pass once there is more.
+const AIAllowanceUsed = "foundry_ai_allowance_used"
+
 type stableToolError string
 
 func (e stableToolError) Error() string { return string(e) }
@@ -53,6 +57,7 @@ const (
 	errCodeFoundryProRequired stableToolError = "foundry_pro_required"
 	errCodeFoundryPlanEnded   stableToolError = "foundry_plan_ended"
 	errCodeAccountNeedsSignIn stableToolError = "account_needs_sign_in"
+	errCodeAIAllowanceUsed    stableToolError = AIAllowanceUsed
 	errCodeResourceExhausted  stableToolError = "resource_exhausted"
 	errCodeAlreadyExists      stableToolError = "already_exists"
 	errCodeRequestTimeout     stableToolError = "request_timeout"
@@ -114,6 +119,8 @@ func stableErrorCode(err error) stableToolError {
 				return errCodeFoundryProRequired
 			case "FOUNDRY_PLAN_ENDED":
 				return errCodeFoundryPlanEnded
+			case "FOUNDRY_AI_ALLOWANCE_USED":
+				return errCodeAIAllowanceUsed
 			case "ACCOUNT_NEEDS_SIGN_IN":
 				// A connector signed in at its provider whose account needs signing in again.
 				return errCodeAccountNeedsSignIn

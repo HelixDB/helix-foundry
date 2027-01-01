@@ -187,7 +187,7 @@ func New(d Deps) (*Task, error) {
 	t.reviews = newIndexer(d.DB, d.Databases, t.runner.gateway, workerID, reviewLeaseFor(cfg.HelixTimeoutSecs))
 	t.advice = &advisor{
 		db: d.DB, dbs: d.Databases, gateway: t.runner.gateway, ai: resolver, meter: meter, plans: resolver.Plans, local: d.Cfg.Host.Local,
-		models: llm.NewFor, catalog: catalog, cfg: d.Cfg.Foundry.Reviews.Advise, workerID: workerID, now: time.Now,
+		models: llm.NewFor, catalog: catalog, cfg: d.Cfg.Foundry.Reviews.Advise, billing: d.Cfg.Billing, workerID: workerID, now: time.Now,
 		readGap: reviewReadGap, retryWait: adviceRetryWait,
 	}
 	return t, nil
@@ -387,7 +387,7 @@ func (t *Task) finish(ctx context.Context, job *model.FoundryGraphJob, outcome m
 	defer cancel()
 	outcome.Next = model.FoundryGraphNext{
 		ExtractID: id.New(), DeleteID: id.New(), RefreshID: id.New(), ResendID: id.New(), RetainLoads: t.cfg.RetainLoads,
-		Budget:        t.cfg.MonthBudget(t.now()),
+		Budget:        t.deps.Cfg.FoundryAt(t.now()).Graph.MonthBudget(t.now()),
 		RebuildBefore: t.now().Add(-t.cfg.RebuildEvery),
 	}
 	finish, err := t.queue.FinishFoundryGraphJob(finishCtx, job.ID, t.workerID, outcome)
@@ -525,7 +525,7 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 	switch {
 	case f.Budget:
 		outcome.Status, outcome.Error, outcome.HeldSets = model.FoundryGraphJobBudgetExhausted, f.Message, a.held
-		outcome.ModelUnread = f.Model
+		outcome.ModelUnread, outcome.AwaitsAllowance = f.Model, f.Allowance
 	case f.Permanent:
 		outcome.Status, outcome.Error, outcome.Continuable = model.FoundryGraphJobFailed, f.Message, f.Continuable
 	case stopping:

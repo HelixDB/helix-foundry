@@ -16,6 +16,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -217,7 +218,7 @@ func ontologyService(t *testing.T) (*Service, *ontologyStore) {
 		"ont-1": {ID: "ont-1", WorkspaceID: "ws-1", Name: "Billing", ProjectID: "proj-1", TenantID: "tenant-1"},
 		"ont-2": {ID: "ont-2", WorkspaceID: "ws-2", Name: "Other", ProjectID: "proj-2", TenantID: "tenant-2"},
 	}}
-	return &Service{deps: &runtimeDeps{DB: store, AI: hostedAI(t), Cfg: &config.Config{}}}, store
+	return &Service{deps: &runtimeDeps{DB: store, AI: hostedAI(t), Allowance: (&allowancetest.Ledger{}).Meter(), Cfg: &config.Config{}}}, store
 }
 
 func definition(t *testing.T, table string) *structpb.Struct {

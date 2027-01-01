@@ -21243,7 +21243,7 @@
         },
         "holdReason": {
           "type": "string",
-          "description": "Why it holds, set exactly while state is holding: review, failed,\ncapped, exports_wanted, ceiling, driver_gone, refused, too_large or\npaused; the entry it is about, and what to say (a failed step's error,\na refusal's words), which may be empty."
+          "description": "Why it holds, set exactly while state is holding: review, failed,\ncapped, exports_wanted, ceiling, driver_gone, refused, too_large, paused\nor allowance (the AI its plan includes is used up: it goes on by itself\nonce there is more); the entry it is about, and what to say (a failed\nstep's error, a refusal's words), which may be empty."
         },
         "holdEntry": {
           "type": "integer",

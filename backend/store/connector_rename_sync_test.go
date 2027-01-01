@@ -56,6 +56,7 @@ func newTableSyncs(t *testing.T, kind string, settings json.RawMessage, secret s
 		Keys: keys, PlanCatalog: planCatalog, Refresh: db, Snapshots: bucket, MaxRows: 100, MaxBytes: 1 << 20, TempDir: t.TempDir(),
 		Documents: bucket, MaxDocumentBytes: 1 << 20, MaxPDFBytes: 3 << 20, MaxPerStream: 1000, PurgeGrace: time.Hour,
 		MonthBudget: func(time.Time) model.FoundryGraphBudget { return noBudget },
+		Allowances:  func(time.Time) map[string]model.FoundrySetAllowance { return nil },
 	}}
 }
 

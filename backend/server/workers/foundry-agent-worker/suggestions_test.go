@@ -214,7 +214,7 @@ func newSuggester(db *suggestionDB, m llm.Model) (*suggester, *[]ai.Role) {
 			*roles = append(*roles, role)
 			return llm.Binding{Model: m, Pricer: llm.Pricer{Input: 1000, Output: 2000}}, nil
 		},
-		meter: db.ledger.Meter(), monthly: 1_000_000, workerID: "w1", now: time.Now, writers: 1, retryWait: time.Millisecond,
+		meter: db.ledger.Meter(), monthly: func(time.Time) model.Cap { return 1_000_000 }, workerID: "w1", now: time.Now, writers: 1, retryWait: time.Millisecond,
 	}, roles
 }
 
@@ -384,20 +384,20 @@ func TestSuggestionsStayWithinTheAssistantsBudget(t *testing.T) {
 	s, _ := newSuggester(db, m)
 	// The worst case is three calls of the prompt and 4,000 tokens out:
 	// over 24,000 micros at these prices.
-	db.spent = s.monthly.Left(24_000)
+	db.spent = s.monthly(s.now()).Left(24_000)
 	s.drain(context.Background())
 	assert.Empty(t, m.requests, "no call that might not fit")
 	assert.Equal(t, model.FoundryAutomationSuggestionsEnd{Failure: "Founder's monthly budget is spent"}, db.ended["ver-1"])
 
 	db, m = newSuggestionDB("ver-1"), &scriptedModel{answers: []answer{toolCall(goodAnswer)}}
 	s, _ = newSuggester(db, m)
-	db.spent = s.monthly.Left(100_000)
+	db.spent = s.monthly(s.now()).Left(100_000)
 	s.drain(context.Background())
 	assert.NotEmpty(t, db.ended["ver-1"].Suggestions, "room for the worst case")
 
 	db, m = newSuggestionDB("ver-1"), &scriptedModel{answers: []answer{toolCall(goodAnswer)}}
 	s, _ = newSuggester(db, m)
-	s.monthly, db.spent = model.NoCap, 1_000_000_000_000
+	s.monthly, db.spent = func(time.Time) model.Cap { return model.NoCap }, 1_000_000_000_000
 	s.drain(context.Background())
 	assert.NotEmpty(t, db.ended["ver-1"].Suggestions, "any month with no cap")
 }
@@ -419,7 +419,7 @@ func TestSuggestionsLeaveRoomForThinking(t *testing.T) {
 			b.Model = m
 			return b, nil
 		}
-		db.spent = s.monthly.Left(left)
+		db.spent = s.monthly(s.now()).Left(left)
 		s.drain(context.Background())
 		return m
 	}

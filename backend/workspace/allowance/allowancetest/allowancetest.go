@@ -42,9 +42,17 @@ type Ledger struct {
 	left *int64
 }
 
+// Billing is a deployment that sells Pro, where the AI each plan includes has
+// long decided what runs.
+func Billing() config.Billing {
+	b := config.Billing{Plans: config.DefaultPlans(), AllowanceFrom: time.Unix(0, 0)}
+	b.Plans[1].AutumnPlanID = "foundry-pro"
+	return b
+}
+
 // Meter meters by l a workspace whose plan includes AI.
 func (l *Ledger) Meter() *allowance.Meter {
-	return allowance.NewMeter(config.Billing{Plans: config.DefaultPlans(), AllowanceFrom: time.Unix(0, 0)}, l, ai.NewPlans(pro{}))
+	return allowance.NewMeter(Billing(), l, ai.NewPlans(pro{}))
 }
 
 // Refuse has the ledger refuse work on Helix's key with err
@@ -61,6 +69,13 @@ func (l *Ledger) Fail(err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.all = err
+}
+
+// Use has the workspace spend micros of its Allowance on questions.
+func (l *Ledger) Use(micros int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.runs = append(l.runs, &Run{AISpend: model.AISpend{Work: model.AIWorkQuestion, Payer: model.AIPayerHelix}, Reports: []int64{micros}, Closed: true})
 }
 
 // Leave has a Partial attempt granted no more than micros from now on.
@@ -137,11 +152,21 @@ func (l *Ledger) SumFoundryAISpend(context.Context, string, time.Time) (map[mode
 	return out, nil
 }
 
+// Key is whose key a workspace's new work runs on (allowance.Choices).
+type Key ai.Source
+
+func (k Key) Choice(context.Context, string) (ai.Resolved, error) {
+	return ai.Resolved{Source: ai.Source(k)}, nil
+}
+
+// Allowance is what the plan of a Meter's workspaces includes.
+const Allowance = 1_000_000
+
 // pro has every workspace on a plan with an allowance.
 type pro struct{}
 
 func (pro) Status(context.Context, string) (plan.Status, error) {
 	now := time.Now()
-	return plan.Status{Plan: &plan.Plan{Code: "pro", DisplayName: "Pro", AutumnPlanID: "foundry-pro", Rank: 1, AIAllowanceMicros: 1_000_000},
+	return plan.Status{Plan: &plan.Plan{Code: "pro", DisplayName: "Pro", AutumnPlanID: "foundry-pro", Rank: 1, AIAllowanceMicros: Allowance},
 		State: plan.Paid{Start: now.Add(-time.Hour), End: now.Add(time.Hour)}}, nil
 }

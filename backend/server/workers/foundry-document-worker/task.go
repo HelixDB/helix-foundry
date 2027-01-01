@@ -85,9 +85,9 @@ type Task struct {
 	deps  Deps
 	cfg   config.DocumentWorkerConfig
 	queue readQueue
-	// graph is foundry.graph, whose month's budget the extracts a PDF's read
-	// wakes count against (MonthBudget).
-	graph config.GraphConfig
+	// graphBudget is the month's budget the extracts a PDF's read wakes count
+	// against (config.Config.FoundryAt, GraphConfig.MonthBudget).
+	graphBudget func(now time.Time) model.FoundryGraphBudget
 	// readers read each kind it reads; it claims documents of those kinds
 	// only.
 	readers map[model.FoundryReadKind]read.Reader
@@ -111,7 +111,8 @@ func New(d Deps) (*Task, error) {
 	cfg := d.Cfg.Foundry.Documents
 	pdfium := read.NewPDFium(read.PDFMemoryLimit)
 	t := &Task{
-		deps: d, cfg: cfg.Worker, queue: d.DB, store: store, now: time.Now, tempDir: tempDir, graph: d.Cfg.Foundry.Graph,
+		deps: d, cfg: cfg.Worker, queue: d.DB, store: store, now: time.Now, tempDir: tempDir,
+		graphBudget: func(now time.Time) model.FoundryGraphBudget { return d.Cfg.FoundryAt(now).Graph.MonthBudget(now) },
 		readers: map[model.FoundryReadKind]read.Reader{
 			model.FoundryReadTable: &read.Tables{Store: store, TempDir: tempDir, Limits: read.DocumentLimits},
 			model.FoundryReadPDF: &read.PDFs{Store: store, PDFium: pdfium,
@@ -211,7 +212,7 @@ func (t *Task) mediaTypes() []model.FoundryMediaType {
 // wake is what a PDF's read that ends hands the loads waiting for it: an id
 // per extract, and this month's budget.
 func (t *Task) wake() model.FoundryFileReadWake {
-	return model.FoundryFileReadWake{NewJobID: id.New, Budget: t.graph.MonthBudget(t.now())}
+	return model.FoundryFileReadWake{NewJobID: id.New, Budget: t.graphBudget(t.now())}
 }
 
 // drain reads due documents until none is left.

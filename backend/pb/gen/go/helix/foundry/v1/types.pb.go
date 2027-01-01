@@ -12510,9 +12510,10 @@ type OntologyPlan struct {
 	MaxUsdMicros *int64 `protobuf:"varint,10,opt,name=max_usd_micros,json=maxUsdMicros,proto3,oneof" json:"max_usd_micros,omitempty"`
 	LoadWhenDone bool   `protobuf:"varint,11,opt,name=load_when_done,json=loadWhenDone,proto3" json:"load_when_done,omitempty"`
 	// Why it holds, set exactly while state is holding: review, failed,
-	// capped, exports_wanted, ceiling, driver_gone, refused, too_large or
-	// paused; the entry it is about, and what to say (a failed step's error,
-	// a refusal's words), which may be empty.
+	// capped, exports_wanted, ceiling, driver_gone, refused, too_large, paused
+	// or allowance (the AI its plan includes is used up: it goes on by itself
+	// once there is more); the entry it is about, and what to say (a failed
+	// step's error, a refusal's words), which may be empty.
 	HoldReason string                `protobuf:"bytes,12,opt,name=hold_reason,json=holdReason,proto3" json:"hold_reason,omitempty"`
 	HoldEntry  int32                 `protobuf:"varint,13,opt,name=hold_entry,json=holdEntry,proto3" json:"hold_entry,omitempty"`
 	HoldDetail string                `protobuf:"bytes,14,opt,name=hold_detail,json=holdDetail,proto3" json:"hold_detail,omitempty"`

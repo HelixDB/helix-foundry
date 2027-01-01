@@ -32,10 +32,11 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 	if ws == "" {
 		return nil, status.Error(codes.InvalidArgument, "workspace_id is required")
 	}
-	cfg := s.deps.Cfg.Foundry
-	// One month for every sum, so a read across midnight UTC on the 1st
-	// can't mix two.
-	month := cfg.Graph.MonthBudget(time.Now())
+	// One moment for every sum, so a read across midnight UTC on the 1st
+	// can't mix two months.
+	now := time.Now()
+	cfg := s.deps.Cfg.FoundryAt(now)
+	month := cfg.Graph.MonthBudget(now)
 	loads, err := s.deps.DB.SumFoundryGraphJobSpend(ctx, ws, month.Since)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sum loads spend: %v", err)
@@ -95,7 +96,7 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 		TotalUsdMicros: loads + questions.SpentMicros + assessments + advice + deepSpent,
 		Tasks: []*foundryv1.FoundryUsageEntry{
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_LOADS, SpentUsdMicros: loads, CapUsdMicros: month.CapMicros.Limit()},
-			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_API_SOURCES, SpentUsdMicros: sources, CapUsdMicros: &sourcesCap},
+			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_API_SOURCES, SpentUsdMicros: sources, CapUsdMicros: sourcesCap.Limit()},
 			{
 				Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_QUESTIONS, SpentUsdMicros: questions.SpentMicros,
 				ReservedUsdMicros: questions.ReservedMicros, CapUsdMicros: cfg.Ask.MonthlyMicros().Limit(),
@@ -108,7 +109,7 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 	if deep != nil {
 		usage.Tasks = append(usage.Tasks, deep)
 	}
-	return &foundryv1.FoundryUsageResponse{Usage: usage, Limits: foundryLimits(s.deps.Cfg)}, nil
+	return &foundryv1.FoundryUsageResponse{Usage: usage, Limits: foundryLimits(&cfg, s.deps.Cfg.Host)}, nil
 }
 
 // usageDayTasks are the tasks whose spend splits by day.
@@ -117,11 +118,10 @@ var usageDayTasks = map[foundrymodel.FoundryUsageDayTask]foundryv1.FoundryUsageT
 	foundrymodel.FoundryUsageDayQuestions: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_QUESTIONS,
 }
 
-// foundryLimits are the fixed limits c holds every workspace to, each read
-// where the check that enforces it reads it; 0 is no limit, so a client never
-// reads model.NoCap.
-func foundryLimits(c *config.Config) *foundryv1.FoundryLimits {
-	cfg := &c.Foundry
+// foundryLimits are the fixed limits cfg and host hold every workspace to,
+// each read where the check that enforces it reads it; 0 is no limit, so a
+// client never reads model.NoCap.
+func foundryLimits(cfg *config.Foundry, host config.Host) *foundryv1.FoundryLimits {
 	return &foundryv1.FoundryLimits{
 		LoadMaxUsdMicros:                 int64(math.Round(cfg.Graph.MaxJobUSD * 1e6)),
 		QuestionMaxUsdMicros:             cfg.Ask.MaxMicros(),
@@ -131,7 +131,7 @@ func foundryLimits(c *config.Config) *foundryv1.FoundryLimits {
 		PdfDocumentMaxBytes:              cfg.Documents.MaxPDFBytes,
 		PdfMaxPages:                      int32(cfg.Documents.Worker.MaxPages),
 		UploadedDocuments:                int32(max(cfg.Documents.MaxPerWorkspace, 0)),
-		DocumentSets:                     int32(max(c.Host.Hold(maxDocumentSets), 0)),
+		DocumentSets:                     int32(max(host.Hold(maxDocumentSets), 0)),
 		ConnectorSetDocuments:            int32(cfg.Documents.MaxPerStream),
 		SyncedTableMaxRows:               cfg.Sync.MaxRowsPerTable,
 		SyncedTableMaxBytes:              cfg.Sync.MaxTableBytes,

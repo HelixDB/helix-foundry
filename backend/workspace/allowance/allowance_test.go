@@ -3,6 +3,7 @@ package allowance
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -144,6 +145,50 @@ func TestMeterLimits(t *testing.T) {
 				SpentMicros: l.spent, ByWork: map[model.AIWork]int64{model.AIWorkQuestion: l.spent, model.AIWorkLoad: 0}, UsedUp: &refused}
 			if err != nil || !reflect.DeepEqual(s, want) {
 				t.Fatalf("Status = %+v, %v; want %+v", s, err, want)
+			}
+		})
+	}
+}
+
+// choice is the key a workspace's new work runs on, or that it can't be read.
+type choice struct {
+	source ai.Source
+	err    error
+}
+
+func (c choice) Choice(context.Context, string) (ai.Resolved, error) {
+	return ai.Resolved{Source: c.source}, c.err
+}
+
+// Work about to be queued stands where its workspace does, unless it would
+// run on another key than Helix's or nothing limits the workspace, whose key
+// isn't even read.
+func TestMeterNewWork(t *testing.T) {
+	b, catalog := selling(t)
+	paid := plan.Status{Plan: catalog.Get("pro"), State: plan.Paid{Start: start, End: end}}
+	used := &ledger{spent: 10_000_000}
+	away := errors.New("away")
+	for name, c := range map[string]struct {
+		at      time.Time
+		ledger  *ledger
+		choice  choice
+		stands  bool
+		usedUp  bool
+		wantErr error
+	}{
+		"used up":                       {at: now, ledger: used, choice: choice{source: ai.SourceHelix}, stands: true, usedUp: true},
+		"with some left":                {at: now, ledger: &ledger{spent: 9_999_999}, choice: choice{source: ai.SourceHelix}, stands: true},
+		"used up, on its own key":       {at: now, ledger: used, choice: choice{source: ai.SourceWorkspace}},
+		"used up, its own key paused":   {at: now, ledger: used, choice: choice{err: ai.ErrProRequired}},
+		"used up, no provider at all":   {at: now, ledger: used, choice: choice{err: fmt.Errorf("resolve: %w", ai.ErrNotConfigured)}},
+		"used up, before the switch":    {at: from.Add(-time.Second), ledger: used, choice: choice{err: away}},
+		"its spend can't be read":       {at: now, ledger: &ledger{err: away}, choice: choice{source: ai.SourceHelix}, wantErr: away},
+		"whose key it is can't be read": {at: now, ledger: used, choice: choice{err: away}, wantErr: away},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, err := meter(b, c.ledger, &host{status: paid}, c.at).NewWork(t.Context(), c.choice, "w")
+			if !errors.Is(err, c.wantErr) || (s != nil) != c.stands || s != nil && (s.UsedUp != nil) != c.usedUp {
+				t.Fatalf("NewWork = %+v, %v", s, err)
 			}
 		})
 	}
@@ -304,7 +349,7 @@ func TestUpgrade(t *testing.T) {
 		"Pro":                  {func(*config.Billing) {}, "Pro"},
 		"Pro isn't sold":       {func(b *config.Billing) { b.Plans[1].AutumnPlanID = "" }, "Max"},
 		"Pro includes no more": {func(b *config.Billing) { b.Plans[1].AIAllowanceUSD = 2 }, "Max"},
-		"none sold":            {func(b *config.Billing) { b.Plans[1].AutumnPlanID, b.Plans[2].AutumnPlanID = "", "" }, ""},
+		"none includes more":   {func(b *config.Billing) { b.Plans[1].AIAllowanceUSD, b.Plans[2].AutumnPlanID = 2, "" }, ""},
 	} {
 		edited := b
 		edited.Plans = append([]config.PlanConfig(nil), b.Plans...)

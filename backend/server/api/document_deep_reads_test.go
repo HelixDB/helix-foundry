@@ -11,6 +11,7 @@ import (
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // deepReadStore holds one PDF of ws-1 and the month's deep read spend,
@@ -63,7 +64,7 @@ func deepReadService(t *testing.T, store *deepReadStore) *Service {
 	cfg := aiConfig(modeCloud, false)
 	cfg.Foundry.Documents.DeepRead.Enabled = true
 	cfg.Foundry.Documents.DeepRead.MonthlyUSD = 10
-	return &Service{deps: &runtimeDeps{Cfg: cfg, DB: store, AI: hostedAI(t)}}
+	return &Service{deps: &runtimeDeps{Cfg: cfg, DB: store, AI: hostedAI(t), Allowance: (&allowancetest.Ledger{}).Meter()}}
 }
 
 func TestFoundryDeepReadQuote(t *testing.T) {

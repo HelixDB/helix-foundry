@@ -18,7 +18,9 @@ type memLedger struct {
 	mu sync.Mutex
 	// refused, when set, is every attempt's answer.
 	refused error
-	rows    []*memSpend
+	// usedUp is what a row says of the workspace's AI.
+	usedUp bool
+	rows   []*memSpend
 }
 
 // memSpend is an attempt's row: whose key it is on and what it reported.
@@ -42,6 +44,7 @@ func (l *memLedger) pay(_ context.Context, _ *model.OntologyGeneration, payer mo
 
 func (s *memSpend) Record(_ context.Context, usdMicros int64) { s.report(usdMicros, false) }
 func (s *memSpend) Close(_ context.Context, usdMicros int64)  { s.report(usdMicros, true) }
+func (s *memSpend) UsedUp(context.Context) bool               { return s.ledger.usedUp }
 
 func (s *memSpend) report(usdMicros int64, closed bool) {
 	s.ledger.mu.Lock()

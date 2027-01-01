@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1699,10 +1700,87 @@ func TestMonthlyMicros(t *testing.T) {
 func TestSetAllowances(t *testing.T) {
 	f := Defaults().Foundry
 	got := f.SetAllowances()
-	want := model.FoundrySetAllowance{SetMicros: int64(f.Events.MaxSystemUSDPerSourceMonth * 1e6),
-		WorkspaceMicros: int64(f.Events.MaxSystemUSDPerWorkspaceMonth * 1e6)}
+	want := model.FoundrySetAllowance{SetMicros: model.Cap(f.Events.MaxSystemUSDPerSourceMonth * 1e6),
+		WorkspaceMicros: model.Cap(f.Events.MaxSystemUSDPerWorkspaceMonth * 1e6)}
 	if len(got) != 2 || got[model.ConnectorKindEvents] != want || got[model.ConnectorKindClay] != want || want.SetMicros == 0 {
 		t.Fatalf("SetAllowances = %+v", got)
+	}
+}
+
+// From the moment the AI a plan includes decides, no kind of AI work has a
+// month's cap, and everything else is as it was; until then, and where no
+// plan is sold, every cap is.
+func TestFoundryAt(t *testing.T) {
+	from := time.Date(2027, 3, 1, 9, 0, 0, 0, time.UTC)
+	selling := Defaults()
+	selling.Billing.Plans = DefaultPlans()
+	selling.Billing.Plans[len(selling.Billing.Plans)-1].AutumnPlanID = "foundry-max"
+	for name, c := range map[string]struct {
+		billing func(*Billing)
+		at      time.Time
+		decides bool
+	}{
+		"before the date":          {func(b *Billing) { b.AllowanceFrom = from }, from.Add(-time.Nanosecond), false},
+		"at the date":              {func(b *Billing) { b.AllowanceFrom = from }, from, true},
+		"after the date":           {func(b *Billing) { b.AllowanceFrom = from }, from.Add(time.Hour), true},
+		"no date":                  {func(*Billing) {}, from, false},
+		"a date, and nothing sold": {func(b *Billing) { b.AllowanceFrom, b.Plans = from, DefaultPlans() }, from, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := selling
+			c.billing(&cfg.Billing)
+			if got := cfg.Billing.AllowanceDecides(c.at); got != c.decides {
+				t.Fatalf("AllowanceDecides = %v", got)
+			}
+			want := cfg.Foundry
+			if c.decides {
+				want = want.WithoutMonthlyBudgets()
+			}
+			if got := cfg.FoundryAt(c.at); !reflect.DeepEqual(got, want) {
+				t.Fatalf("FoundryAt = %+v", got)
+			}
+		})
+	}
+	if reflect.DeepEqual(selling.Foundry, selling.Foundry.WithoutMonthlyBudgets()) {
+		t.Fatal("WithoutMonthlyBudgets changed nothing")
+	}
+}
+
+// WithoutMonthlyBudgets lifts every budget a month has, those added since
+// too, and leaves every other setting alone.
+func TestWithoutMonthlyBudgets(t *testing.T) {
+	lifted := 0
+	var walk func(path string, before, after reflect.Value)
+	walk = func(path string, before, after reflect.Value) {
+		if before.Kind() == reflect.Struct {
+			for i := range before.NumField() {
+				if f := before.Type().Field(i); f.IsExported() {
+					walk(path+"."+f.Name, before.Field(i), after.Field(i))
+				}
+			}
+			return
+		}
+		month := strings.Contains(path, "USD") && strings.Contains(path, "Month")
+		if month {
+			lifted++
+			if after.Float() != noCapUSD {
+				t.Errorf("%s = %v, want no cap", path, after)
+			}
+		} else if !reflect.DeepEqual(before.Interface(), after.Interface()) {
+			t.Errorf("%s changed from %v to %v", path, before, after)
+		}
+	}
+	f := Defaults().Foundry
+	walk("Foundry", reflect.ValueOf(f), reflect.ValueOf(f.WithoutMonthlyBudgets()))
+	if lifted != 12 {
+		t.Errorf("%d monthly budgets, want 12", lifted)
+	}
+	// The kinds with an allowance of their own keep one that binds nothing,
+	// so their sets are still told apart.
+	for kind, a := range f.WithoutMonthlyBudgets().SetAllowances() {
+		if a.SetMicros != model.NoCap || a.WorkspaceMicros != model.NoCap {
+			t.Errorf("%s = %+v", kind, a)
+		}
 	}
 }
 

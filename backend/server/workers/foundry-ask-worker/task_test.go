@@ -661,7 +661,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = proxy.Close() })
-	task := &Task{
+	task := &Task{deps: Deps{Cfg: &cfg},
 		cfg: cfg.Foundry.Ask, queue: store, boosts: store, workerID: "w1", closeFn: func() error { return nil }, slots: make(chan struct{}, cfg.Foundry.Ask.Concurrency),
 		now: func() time.Time { return time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC) },
 		runner: &runner{db: store, dbs: store, people: emails{}, boosts: store, agent: startAgent(t, agent), ai: resolver, meter: ledger.Meter(), cfg: &cfg, workerID: "w1", proxy: proxy,

@@ -329,7 +329,7 @@ func (r *runner) partition(ctx context.Context, job *model.FoundryGraphJob, pend
 	if err != nil {
 		return nil, nil, retry("could not read the document sets' spend; Helix will retry", err)
 	}
-	allowances := r.cfg.Foundry.SetAllowances()
+	allowances := r.cfg.FoundryAt(r.now()).SetAllowances()
 	limited := map[string]*allowanceSet{}
 	for _, id := range setIDs {
 		owned, isOwned := spend[id]
@@ -379,7 +379,9 @@ func (r *runner) partition(ctx context.Context, job *model.FoundryGraphJob, pend
 
 // budget is what an Extract of the attempt may spend, in dollars: what is
 // left of the job's cap, less what the attempt recorded, and of the
-// workspace's month, whichever is less. A job no person started (a refresh,
+// workspace's month, whichever is less. Once the workspace's AI allowance
+// decides (config.Billing.AllowanceDecides) the month has no cap, and
+// sendOnce asks the allowance. A job no person started (a refresh,
 // or an extract no one asked for) has the month less a job's cap
 // (model.FoundryGraphBudget.CapFor), which a person's work keeps. It is the
 // attempt's grant of the month (monthGrants) until the attempt's next budget
@@ -392,8 +394,8 @@ func (r *runner) partition(ctx context.Context, job *model.FoundryGraphJob, pend
 // run's end, where the engine sweeps what an earlier attempt committed.
 func (r *runner) budget(ctx context.Context, job *model.FoundryGraphJob, a *attempt) (maxUSD float64, spent *failure, err error) {
 	a.letGo()
-	g := r.cfg.Foundry.Graph
 	for {
+		g := r.cfg.FoundryAt(r.now()).Graph
 		month := g.MonthBudget(r.now())
 		monthSpent, err := r.db.SumFoundryGraphJobSpend(ctx, job.WorkspaceID, month.Since)
 		if err != nil {

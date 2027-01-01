@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -285,6 +286,14 @@ func (s *memStore) StartFoundryAutomationNode(_ context.Context, runID, _, nodeI
 	return nil
 }
 
+func (s *memStore) PutBackFoundryAutomationNode(_ context.Context, runID, _, nodeID string) error {
+	if n := s.node(runID, nodeID); n == nil || n.Status != model.FoundryAutomationNodeExecuting {
+		return foundrystore.ErrConflict
+	}
+	delete(s.nodes[runID], nodeID)
+	return nil
+}
+
 func (s *memStore) StartFoundryAutomationAssistant(_ context.Context, runID, _, nodeID string, thread *model.FoundryAgentThread, turn *model.FoundryAgentTurn) error {
 	if s.node(runID, nodeID) != nil {
 		return foundrystore.ErrConflict
@@ -447,6 +456,9 @@ func (a *actions) SyncConnector(context.Context, *foundryv1.SyncConnectorRequest
 func (a *actions) CreateFoundryLoad(_ context.Context, r *foundryv1.CreateFoundryLoadRequest, _ ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error) {
 	a.loads++
 	a.loaded = r.GetVersionId()
+	if a.err != nil {
+		return nil, a.err
+	}
 	return &foundryv1.FoundryLoadResponse{Load: &foundryv1.FoundryLoad{Id: "load1"}}, nil
 }
 
@@ -833,6 +845,32 @@ func TestAnActionRunsAtMostOnce(t *testing.T) {
 	f.actions.err = status.Error(codes.Unavailable, "gone")
 	f.task.advance(context.Background(), run)
 	assert.Contains(t, *f.db.nodes[run.ID]["sync"].Error, "may or may not have run")
+}
+
+// A load refused because the workspace has used its AI did nothing: the step
+// is taken back and the run waits, which is no failure, until there is more.
+func TestAnActionWaitsForTheWorkspacesAI(t *testing.T) {
+	f := newFixture(t)
+	f.db.ontologies["ont1"] = &model.FoundryOntology{ID: "ont1", WorkspaceID: ws, CurrentVersionID: ptr("ver7")}
+	run := f.queue(spec(`[{"from":"start","to":"load"}]`, node("start", "trigger", `{"kind":"manual"}`),
+		node("load", "action", `{"operation":"create_load","ontology_id":"ont1"}`)))
+	used, err := status.New(codes.FailedPrecondition, "This workspace has used its AI.").
+		WithDetails(&errdetails.ErrorInfo{Reason: "FOUNDRY_AI_ALLOWANCE_USED"})
+	require.NoError(t, err)
+	f.actions.err = used.Err()
+	f.task.advance(context.Background(), run)
+	assert.Equal(t, model.FoundryAutomationNodeStatus(""), f.status(run.ID, "load"), "as if it hadn't started")
+	assert.Equal(t, f.task.now().Add(allowanceWait), f.db.yielded[run.ID])
+	assert.Empty(t, f.db.retried)
+	assert.NotContains(t, f.db.finished, run.ID)
+
+	f.actions.err = nil
+	delete(f.db.yielded, run.ID)
+	f.task.advance(context.Background(), run)
+	assert.Equal(t, model.FoundryAutomationNodeRunning, f.status(run.ID, "load"))
+	f.endLoad("load1", model.FoundryLoadReady)
+	f.task.advance(context.Background(), run)
+	assert.Equal(t, model.FoundryAutomationRunSucceeded, f.db.finished[run.ID].Status)
 }
 
 func TestAnOwnerWhoLostAccessPausesIt(t *testing.T) {

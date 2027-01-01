@@ -94,16 +94,17 @@ type runner interface {
 type Task struct {
 	deps Deps
 	cfg  config.AssistantConfig
-	// automations is foundry.automations: its budget and running cap bound
-	// automations' turns.
-	automations config.AutomationsConfig
-	queue       turnQueue
-	runner      runner
-	workerID    string
-	now         func() time.Time
-	worker      kit.Worker
-	slots       chan struct{}
-	running     sync.WaitGroup
+	// limits is the foundry block as it holds at a moment
+	// (config.Config.FoundryAt): foundry.agent's budget and caps bound
+	// people's turns, and foundry.automations' automations'.
+	limits   func(now time.Time) config.Foundry
+	queue    turnQueue
+	runner   runner
+	workerID string
+	now      func() time.Time
+	worker   kit.Worker
+	slots    chan struct{}
+	running  sync.WaitGroup
 	// suggestions writes suggestions for new automations, beside the turns.
 	suggestions *suggester
 	// titles titles a chat once its first turn ends done.
@@ -133,7 +134,7 @@ type titler interface {
 
 func New(d Deps) (*Task, error) {
 	cfg := d.Cfg.Foundry.Agent
-	t := &Task{deps: d, cfg: cfg, automations: d.Cfg.Foundry.Automations, workerID: id.NewWorkerID(), now: time.Now,
+	t := &Task{deps: d, cfg: cfg, limits: d.Cfg.FoundryAt, workerID: id.NewWorkerID(), now: time.Now,
 		slots: make(chan struct{}, max(cfg.Concurrency, 1))}
 	if d.DB != nil {
 		// Whether or not Founder or Gmail is on: what they left is still due.
@@ -155,9 +156,10 @@ func New(d Deps) (*Task, error) {
 	}
 	t.queue, t.held = d.DB, d.DB
 	meter := allowance.NewMeter(d.Cfg.Billing, d.DB, resolver.Plans)
-	t.suggestions = &suggester{db: d.DB, ai: resolver, models: llm.NewFor, catalog: catalog, meter: meter, monthly: cfg.MonthlyMicros(),
+	monthly := func(now time.Time) model.Cap { return d.Cfg.FoundryAt(now).Agent.MonthlyMicros() }
+	t.suggestions = &suggester{db: d.DB, ai: resolver, models: llm.NewFor, catalog: catalog, meter: meter, monthly: monthly,
 		workerID: t.workerID, now: time.Now, writers: suggestionWriters, retryWait: suggestionRetryWait}
-	t.titles = &agent.Titler{DB: d.DB, AI: resolver, Models: llm.NewFor, Catalog: catalog, Meter: meter, Monthly: cfg.MonthlyMicros(), Now: time.Now}
+	t.titles = &agent.Titler{DB: d.DB, AI: resolver, Models: llm.NewFor, Catalog: catalog, Meter: meter, Monthly: monthly, Now: time.Now}
 	runner := &agent.Runner{
 		DB: d.DB, Sessions: d.Sessions, AI: resolver, Models: llm.New, Catalog: catalog, Meter: meter, Keys: resolver.Keyring, Databases: d.Databases,
 		Cfg: cfg, WorkerID: t.workerID, Now: time.Now, ProposalTTL: d.Cfg.Foundry.Slack.Bot.ProposalTTL,
@@ -234,10 +236,11 @@ func (t *Task) Stop(ctx context.Context) error {
 func (t *Task) claim() model.FoundryAgentClaim {
 	now := t.now().UTC()
 	since := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	automations := t.automations
+	foundry := t.limits(now)
+	agents, automations := foundry.Agent, foundry.Automations
 	return model.FoundryAgentClaim{
 		Runtime: model.FoundryAgentRuntimeAPI, Lease: t.cfg.Lease, Defer: t.cfg.Defer,
-		Limits:      model.FoundryAgentLimits{Since: since, CapMicros: t.cfg.MonthlyMicros(), PerHour: t.cfg.PerHour, Running: t.cfg.MaxRunning},
+		Limits:      model.FoundryAgentLimits{Since: since, CapMicros: agents.MonthlyMicros(), PerHour: agents.PerHour, Running: agents.MaxRunning},
 		Automations: model.FoundryAgentLimits{Since: since, CapMicros: automations.MonthlyMicros(), Running: automations.MaxRunning},
 	}
 }
@@ -316,7 +319,7 @@ func (t *Task) process(ctx context.Context, turn *model.FoundryAgentTurn) {
 // fail settles an attempt that failed: for good when its failure is
 // permanent or its attempts are spent, after it says why; else a retry, which
 // gives its attempt back when the worker is stopping or the failure is
-// Uncounted. The error of a turn whose
+// Uncounted, after the failure's own wait when it has one. The error of a turn whose
 // thread read mail is logged by its class (agent.LogError).
 func (t *Task) fail(ctx context.Context, turn *model.FoundryAgentTurn, a *agent.Attempt, spent model.FoundryAgentTurnOutcome, err error, stopping bool) {
 	var f *agent.Failure
@@ -327,7 +330,7 @@ func (t *Task) fail(ctx context.Context, turn *model.FoundryAgentTurn, a *agent.
 		err = agent.LogError(err)
 	}
 	log.From(ctx).Warn("agent turn attempt failed", "permanent", f.Permanent, "stopping", stopping, "err", err)
-	retryAt := t.now().Add(t.cfg.RetryBackoff)
+	retryAt := t.now().Add(cmp.Or(f.After, t.cfg.RetryBackoff))
 	switch {
 	case f.Permanent:
 		t.end(ctx, turn, spent, f.Message)

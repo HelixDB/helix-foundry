@@ -175,8 +175,15 @@ type Failure struct {
 	Message   string
 	Permanent bool
 	Uncounted bool
-	Err       error
+	// After is how long an Uncounted attempt waits to be retried; 0 is
+	// foundry.agent.retry_backoff.
+	After time.Duration
+	Err   error
 }
+
+// allowanceRetry is how often an agent's step that waits for its workspace's
+// AI is tried again.
+const allowanceRetry = 10 * time.Minute
 
 func (f *Failure) Error() string {
 	if f.Err != nil {
@@ -723,6 +730,10 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	}
 	switch open := open.(type) {
 	case allowance.UsedUp:
+		if step != nil {
+			// Its run waits with it, which is no failure of the agent's.
+			return out, &Failure{Message: open.Words(allowance.ReaderMember), Uncounted: true, After: allowanceRetry}
+		}
 		reader := allowance.ReaderMember
 		if !reach.wholeView() {
 			reader = allowance.ReaderRestricted

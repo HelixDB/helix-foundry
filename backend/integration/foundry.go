@@ -519,7 +519,7 @@ func (s *Service) AuthorizeFoundry(ctx context.Context, identity *Identity, req 
 func FoundryError(err error) error {
 	switch code := stableErrorCode(err); code {
 	case errCodeInvalidArguments, errCodeFailedPrecondition, errCodeFoundryProRequired, errCodeFoundryPlanEnded, errCodeAccountNeedsSignIn,
-		errCodeResourceExhausted, errCodeAlreadyExists:
+		errCodeAIAllowanceUsed, errCodeResourceExhausted, errCodeAlreadyExists:
 		if st, ok := status.FromError(err); ok {
 			detailed := detailedToolError{code: code, message: st.Message()}
 			for _, detail := range st.Details() {

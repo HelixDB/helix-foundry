@@ -101,6 +101,16 @@ func TestATurnWithinTheAllowance(t *testing.T) {
 	assert.True(t, f.Permanent)
 	assert.Contains(t, f.Message, "Questions are paused here", "a restricted member isn't told how the workspace is doing")
 
+	// An agent's step waits for more instead, its attempt given back: its run
+	// waits with it and hasn't failed.
+	h = newHarness(t, say("Hi."))
+	h.ledger.Refuse(foundrystore.ErrAIUsedUp)
+	_, err := h.runner.Run(context.Background(), automationTurn(h, ""))
+	require.ErrorAs(t, err, &f)
+	assert.True(t, f.Uncounted && !f.Permanent)
+	assert.Equal(t, allowanceRetry, f.After)
+	assert.Empty(t, h.model.requests)
+
 	h = newHarness(t, say("Hi."))
 	h.ledger.Refuse(foundrystore.ErrAIHeld)
 	assert.Equal(t, &Failure{Message: allowance.HeldWords, Uncounted: true}, refused(t, h))

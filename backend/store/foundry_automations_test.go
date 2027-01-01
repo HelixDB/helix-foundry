@@ -523,6 +523,11 @@ func TestFoundryAutomationRunSteps(t *testing.T) {
 	require.Error(t, f.db.StartFoundryAutomationNode(ctx, run.ID, "w1", "sync", model.FoundryAutomationNodeSucceeded))
 	require.NoError(t, f.db.StartFoundryAutomationNode(ctx, run.ID, "w1", "sync", model.FoundryAutomationNodeExecuting))
 	require.ErrorIs(t, f.db.StartFoundryAutomationNode(ctx, run.ID, "w1", "sync", model.FoundryAutomationNodeExecuting), store.ErrConflict)
+	// A call refused before it did anything gives its step back to start again.
+	require.ErrorIs(t, f.db.PutBackFoundryAutomationNode(ctx, run.ID, "w2", "sync"), store.ErrNotFound)
+	require.NoError(t, f.db.PutBackFoundryAutomationNode(ctx, run.ID, "w1", "sync"))
+	require.ErrorIs(t, f.db.PutBackFoundryAutomationNode(ctx, run.ID, "w1", "sync"), store.ErrConflict, "nothing to put back")
+	require.NoError(t, f.db.StartFoundryAutomationNode(ctx, run.ID, "w1", "sync", model.FoundryAutomationNodeExecuting))
 	require.NoError(t, f.db.EndFoundryAutomationNode(ctx, run.ID, "w1", "sync", model.FoundryAutomationNodeEnd{
 		Status: model.FoundryAutomationNodeSucceeded, Output: json.RawMessage(`{"result": {"ok": true}}`)}))
 	require.ErrorIs(t, f.db.EndFoundryAutomationNode(ctx, run.ID, "w1", "sync", model.FoundryAutomationNodeEnd{Status: model.FoundryAutomationNodeSucceeded}),

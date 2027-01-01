@@ -390,6 +390,11 @@ export function holdCopy(plan: wfe.OntologyPlan): HoldCopy | null {
       );
     case "paused":
       return copy("Paused.", [{ kind: "continue" }]);
+    case "allowance":
+      return copy(
+        plan.holdDetail || "This workspace has used its AI for this period.",
+        [],
+      );
   }
 }
 

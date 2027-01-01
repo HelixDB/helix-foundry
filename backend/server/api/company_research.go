@@ -15,7 +15,6 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/config"
-	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/onboarding/companyresearch"
 	"github.com/helixdb/helix-foundry/backend/onboarding/companyresearch/calls"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
@@ -72,7 +71,7 @@ func (s *Service) ResearchFoundryCompany(ctx context.Context, req *foundryv1.Res
 	if err != nil {
 		return nil, err
 	}
-	cfg := s.deps.Cfg.Foundry.Onboarding.Research
+	cfg := s.deps.Cfg.FoundryAt(time.Now()).Onboarding.Research
 	if err := researchRefusal(ws, cfg, s.deps.DB.CheckFoundryCompanyResearchHour(ctx, userID, cfg.PerUserPerHour)); err != nil {
 		return nil, err
 	}
@@ -159,7 +158,7 @@ func (s *Service) DraftFoundryGoal(ctx context.Context, req *foundryv1.DraftFoun
 	}
 	call := calls.Goal(m.binding, stored.Domain, research, answers, req.GetData())
 	row := &foundrymodel.FoundryCompanyResearch{ID: id.New(), WorkspaceID: ws, UserID: userID, Kind: foundrymodel.FoundryCompanyResearchGoal, Domain: stored.Domain}
-	spend, err := s.startResearch(ctx, row, m, call.Worst(), s.deps.Cfg.Foundry.Onboarding.Research)
+	spend, err := s.startResearch(ctx, row, m, call.Worst(), s.deps.Cfg.FoundryAt(time.Now()).Onboarding.Research)
 	if err != nil {
 		return nil, err
 	}
@@ -236,17 +235,7 @@ func (s *Service) startResearch(ctx context.Context, row *foundrymodel.FoundryCo
 	case allowance.Held:
 		return nil, status.Error(codes.Unavailable, "work that is running holds what is left of this workspace’s AI: try again in a few minutes")
 	case allowance.UsedUp:
-		reader := allowance.ReaderAdmin
-		if s.deps.People != nil {
-			if person, err := s.deps.People.Member(ctx, row.WorkspaceID, row.UserID); err == nil && person.Role == ports.RoleOwner {
-				reader = allowance.ReaderOwner
-			}
-		}
-		metadata := map[string]string{"workspace_id": row.WorkspaceID}
-		if opened.ResetsAt != nil {
-			metadata["resets_at"] = opened.ResetsAt.UTC().Format(time.RFC3339)
-		}
-		return nil, refusal(codes.FailedPrecondition, foundryDomain, "FOUNDRY_AI_ALLOWANCE_USED", opened.Words(reader), metadata)
+		return nil, s.allowanceUsed(ctx, row.WorkspaceID, opened)
 	case allowance.Admitted:
 		spend = opened.Spend
 	}
