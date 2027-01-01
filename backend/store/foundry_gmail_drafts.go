@@ -16,7 +16,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
-// The emails Founder drafts for a person (migrations/20270210950000_foundry_
+// The emails Founder drafts for a person (migrations/20270211100000_foundry_
 // gmail_drafts.sql). Founder's turn writes one, its person's message or Send
 // changes it, and a Send holds it while Google is asked: every write names the
 // status it moves from, and what an email says is sealed by its caller, from

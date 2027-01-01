@@ -550,7 +550,7 @@ A binary from before migration `20270210400000` doesn't know the mark and would 
 
 A binary from before migration `20270210500000` but after that one knows the mark, not Google's question: it refuses a read Google asks about, takes no answer to a turn that asked, and never sweeps `foundry_gmail_approvals`. Before rolling back only that far, `DELETE FROM foundry_gmail_approvals;` once the older binaries are the only ones running: people ask again.
 
-A binary from before migration `20270210950000` but after those knows no drafts and never erases them: turn `foundry.gmail.send` off, wait 2 minutes for any Send, and `DELETE FROM foundry_gmail_drafts;` once the older binaries are the only ones running. Sign-ins that let Foundry send stay, read only in effect; one such a binary renews may only read, though its row still says `sends`: the next binary finds that in the scope Google gives at the first Send, clears it, and the card asks for sending again.
+A binary from before migration `20270211100000` but after those knows no drafts and never erases them: turn `foundry.gmail.send` off, wait 2 minutes for any Send, and `DELETE FROM foundry_gmail_drafts;` once the older binaries are the only ones running. Sign-ins that let Foundry send stay, read only in effect; one such a binary renews may only read, though its row still says `sends`: the next binary finds that in the scope Google gives at the first Send, clears it, and the card asks for sending again.
 
 ### Setting up the Slack apps
 
