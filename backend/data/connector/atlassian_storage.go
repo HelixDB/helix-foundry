@@ -1,12 +1,14 @@
 package connector
 
 import (
+	"bytes"
 	"cmp"
 	"html"
 	"regexp"
 	"strings"
 
 	"github.com/JohannesKaufmann/html-to-markdown/v2/converter"
+	"github.com/JohannesKaufmann/html-to-markdown/v2/marker"
 	"github.com/JohannesKaufmann/html-to-markdown/v2/plugin/base"
 	"github.com/JohannesKaufmann/html-to-markdown/v2/plugin/commonmark"
 	"github.com/JohannesKaufmann/html-to-markdown/v2/plugin/strikethrough"
@@ -28,6 +30,8 @@ import (
 //   - a task list is a Markdown task list, of "[ ]" and "[x]" items;
 //   - an image and a placeholder, which have no text, are left out;
 //   - a date is its day;
+//   - a table Markdown can't hold (a list in a cell, say) is a row a line,
+//     its cells joined by " | ";
 //   - any other macro or element keeps its body's text and drops its
 //     parameters.
 //
@@ -72,8 +76,51 @@ func confluenceMarkdown(storage, site string) (string, error) {
 	confluenceRewrite(doc)
 	conv := converter.NewConverter(converter.WithPlugins(base.NewBasePlugin(), commonmark.NewCommonmarkPlugin(),
 		table.NewTablePlugin(), strikethrough.NewStrikethroughPlugin()))
+	// Ahead of the table plugin's own fallback, which runs cells together.
+	conv.Register.Renderer(confluenceRow, converter.PriorityEarly)
 	out, err := conv.ConvertNode(doc, converter.WithDomain(site))
 	return confluenceTaskMarks.Replace(confluenceEmptyQuote.ReplaceAllString(string(out), "$1")), err
+}
+
+// confluenceRow writes a row of a table the table plugin gave up on; the rows
+// of a Markdown table never come here.
+func confluenceRow(ctx converter.Context, w converter.Writer, n *xhtml.Node) converter.RenderStatus {
+	if n.Data != "tr" {
+		return converter.RenderTryNext
+	}
+	var cells []string
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Data != "td" && c.Data != "th" {
+			continue
+		}
+		var b bytes.Buffer
+		ctx.RenderNodes(ctx, &b, c)
+		cell := strings.TrimSpace(b.String())
+		// A code block or a table inside the cell needs its own lines.
+		if confluenceOwnLines(c) {
+			cell = "\n\n" + cell + "\n\n"
+		} else {
+			// A pipe is marked so it is no cell's end. Text still carries the
+			// converter's escape byte before one; a list's no longer does.
+			cell = strings.ReplaceAll(strings.Join(strings.Fields(cell), " "), string(marker.MarkerEscaping)+"|", "|")
+			cell = strings.ReplaceAll(cell, "|", `\|`)
+		}
+		cells = append(cells, cell)
+	}
+	if line := strings.Join(cells, " | "); strings.Trim(line, " |") != "" {
+		_, _ = w.WriteString("\n\n" + line + "\n\n")
+	}
+	return converter.RenderSuccess
+}
+
+// confluenceOwnLines reports whether n holds a code block or a table.
+func confluenceOwnLines(n *xhtml.Node) bool {
+	for c := range n.Descendants() {
+		if c.Type == xhtml.ElementNode && (c.Data == "pre" || c.Data == "table") {
+			return true
+		}
+	}
+	return false
 }
 
 // confluenceRewrite replaces every ac:, ri: and time element under n with the

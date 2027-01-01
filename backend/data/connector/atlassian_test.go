@@ -564,12 +564,12 @@ func TestAtlassianSync(t *testing.T) {
 			t.Fatalf("space = %v", space)
 		}
 		// Documents newest first; the blank page has none.
-		if fmt.Sprint(docs.offers) != "[pages p3 2|1 pages p2 2|4 pages p1 2|2]" || fmt.Sprint(docs.drops) != "[p3]" || len(docs.puts) != 2 {
+		if fmt.Sprint(docs.offers) != "[pages p3 3|1 pages p2 3|4 pages p1 3|2]" || fmt.Sprint(docs.drops) != "[p3]" || len(docs.puts) != 2 {
 			t.Fatalf("offers = %v, drops = %v, puts = %d", docs.offers, docs.drops, len(docs.puts))
 		}
 		runbook := docs.puts[0]
 		wantText := "# Runbook\n\n## Deploy\n\n```bash\nmake deploy && echo \"<done>\"\n```\n"
-		if runbook.ExternalID != "p2" || runbook.Version != "2|4" || string(runbook.Text) != wantText || runbook.Title != "Runbook" ||
+		if runbook.ExternalID != "p2" || runbook.Version != "3|4" || string(runbook.Text) != wantText || runbook.Title != "Runbook" ||
 			runbook.URL != "https://acme.atlassian.net/wiki/spaces/DOCS/pages/p2/Page" || !runbook.At.Equal(time.Date(2026, 10, 8, 10, 0, 0, 0, time.UTC)) {
 			t.Fatalf("runbook = %+v, text %q", runbook, runbook.Text)
 		}
@@ -607,7 +607,7 @@ func TestAtlassianSync(t *testing.T) {
 	t.Run("asks for no body the stream doesn't want", func(t *testing.T) {
 		fake := newAtlassianFake()
 		k, src := atlassianTest(t, fake, atlassianBoth)
-		docs := &googleDocs{held: map[string]string{"pages p1": "2|2", "pages p2": "2|4", "pages p3": "2|1"}}
+		docs := &googleDocs{held: map[string]string{"pages p1": "3|2", "pages p2": "3|4", "pages p3": "3|1"}}
 		if _, err := atlassianSync(t, k, src, docs, "pages"); err != nil {
 			t.Fatal(err)
 		}
@@ -918,7 +918,7 @@ func TestAtlassianChanges(t *testing.T) {
 		k, src := atlassianTest(t, fake, atlassianBoth)
 		since := time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
 		cursor, _ := atlassianCursorAt(since, tables)
-		w := &atlassianChanges{googleDocs: googleDocs{held: map[string]string{"pages p2": "2|3"}}}
+		w := &atlassianChanges{googleDocs: googleDocs{held: map[string]string{"pages p2": "3|3"}}}
 		next, err := k.Changes(context.Background(), src, tables, cursor, w)
 		if err != nil {
 			t.Fatal(err)
@@ -946,7 +946,7 @@ func TestAtlassianChanges(t *testing.T) {
 		if !slices.Equal(w.log, want) {
 			t.Fatalf("log = %q", w.log)
 		}
-		if fmt.Sprint(w.offers) != "[pages p3 2|1 pages p2 2|4]" || len(w.puts) != 1 || w.puts[0].ExternalID != "p2" || fmt.Sprint(w.drops) != "[p3]" {
+		if fmt.Sprint(w.offers) != "[pages p3 3|1 pages p2 3|4]" || len(w.puts) != 1 || w.puts[0].ExternalID != "p2" || fmt.Sprint(w.drops) != "[p3]" {
 			t.Fatalf("offers = %v, puts = %v, drops = %v", w.offers, w.puts, w.drops)
 		}
 		// The trash's list, then two of the edits' list, which stops at the cursor.

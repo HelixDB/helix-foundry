@@ -74,6 +74,14 @@ func TestConfluenceMarkdown(t *testing.T) {
 			`<table><tbody><tr><th>Name</th><th>Plan</th></tr><tr><td>Acme</td><td><ac:structured-macro ac:name="status">` +
 				`<ac:parameter ac:name="title">GOLD</ac:parameter></ac:structured-macro></td></tr></tbody></table>`,
 			"| Name | Plan |\n|------|------|\n| Acme | GOLD |"},
+		"a table Markdown can't hold keeps a row a line": {
+			`<table><tbody><tr><th>Item</th><th>Price</th><th>Sizes</th></tr>` +
+				`<tr><td>Bolt</td><td></td><td><ul><li>M4</li><li>M5 | M6</li></ul></td></tr></tbody></table>`,
+			"Item | Price | Sizes\n\nBolt |  | - M4 - M5 \\| M6"},
+		"a table in a cell keeps its lines": {
+			`<table><tbody><tr><td>A</td><td><table><tbody><tr><th align="left">K</th></tr><tr><td>1</td></tr></tbody></table></td></tr>` +
+				`<tr><td>B</td><td><table><tbody><tr><td>x</td><td><ul><li>y</li></ul></td></tr><tr><td>z</td><td></td></tr></tbody></table></td></tr></tbody></table>`,
+			"A | \n\n| K |\n|:--|\n| 1 |\n\nB | \n\nx | - y\n\nz |"},
 		"an ADF panel and its fallback": {
 			`<ac:adf-extension><ac:adf-node type="panel"><ac:adf-attribute key="panel-type">note</ac:adf-attribute><ac:adf-content>` +
 				`<p>Noted.</p></ac:adf-content></ac:adf-node><ac:adf-fallback><div><p>Noted.</p></div></ac:adf-fallback></ac:adf-extension>` +

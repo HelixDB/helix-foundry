@@ -682,7 +682,7 @@ describe("Slack's, Notion's, Attio's, HubSpot's and Google Workspace's documents
       mediaType: "text/markdown",
       source: {
         externalId: "98000",
-        version: "2|1",
+        version: "3|1",
         url: "https://acme.atlassian.net/wiki/spaces/DOCS/pages/98000",
         at: "2026-10-28T09:00:00.000Z",
       },
