@@ -31,18 +31,41 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      GOTESTSUM_VERSION: v1.13.0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - id: go
-        uses: ./.github/actions/setup-go
       # MySQL on 3307 (and with GTIDs on 3309), PostgreSQL on 5433, SQL
       # Server on 1434, Vitess on 33577 (vtgate's gRPC on 33575), ClickHouse
       # on 8124, MongoDB on 27018 and Mailpit's SMTP on 1025 (STARTTLS and
-      # AUTH on 1026), where the tests look for them.
-      - run: docker compose -f compose.test.yaml up -d --wait
+      # AUTH on 1026), where the tests look for them. They start in the
+      # background, while Go is set up and the tests compile.
+      - name: Start the test databases
+        run: |
+          {
+            code=0
+            docker compose -f compose.test.yaml up -d --quiet-pull --wait || code=$?
+            echo "$code" > "$RUNNER_TEMP/databases.exit"
+          } > "$RUNNER_TEMP/databases.log" 2>&1 &
+      - id: go
+        uses: ./.github/actions/setup-go
+      # Compiles every package and its tests into the build cache. Nothing is
+      # linked: go test links again whatever was linked before.
+      - name: Compile the tests
+        run: |
+          go install "gotest.tools/gotestsum@$GOTESTSUM_VERSION"
+          go list -test -export ./... > /dev/null
+      - name: Wait for the test databases
+        timeout-minutes: 10
+        run: |
+          until [ -s "$RUNNER_TEMP/databases.exit" ]; do sleep 1; done
+          cat "$RUNNER_TEMP/databases.log"
+          exit "$(cat "$RUNNER_TEMP/databases.exit")"
       # -count=1: the build cache also holds test results, and go test can't
       # see that a database they came from has changed.
-      - run: go test -count=1 -timeout 80m ./...
+      - name: Test
+        id: test
+        run: '"$(go env GOPATH)/bin/gotestsum" --format pkgname --hide-summary skipped --jsonfile "$RUNNER_TEMP/tests.json" -- -count=1 -timeout 80m ./...'
         env:
           HELIX_TEST_ROOT_DSN: root:helix@tcp(127.0.0.1:3307)/
           HELIX_TEST_SQLSERVER: 127.0.0.1:1434
@@ -53,6 +76,22 @@ jobs:
           FOUNDRY_TEST_MAILPIT: http://127.0.0.1:8025
           FOUNDRY_TEST_SMTP_STARTTLS: localhost:1026
           FOUNDRY_TEST_MAILPIT_STARTTLS: http://127.0.0.1:8026
+      # So that a test that grows slow is seen: a package once went from 3 to
+      # 25 minutes in two weeks unnoticed.
+      - name: List the slowest tests
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: |
+          jq -r 'select(.Test and (.Test | contains("/") | not) and (.Action == "pass" or .Action == "fail"))
+              | [.Elapsed, .Test, (.Package | ltrimstr("github.com/helixdb/helix-foundry/backend/"))] | @tsv' \
+            "$RUNNER_TEMP/tests.json" | sort -rn > "$RUNNER_TEMP/times.tsv"
+          {
+            echo "### The ten slowest Go tests"
+            echo
+            echo "| Seconds | Test | Package |"
+            echo "| ---: | --- | --- |"
+            head -10 "$RUNNER_TEMP/times.tsv" | awk -F '\t' '{ print "| " $1 " | " $2 " | " $3 " |" }'
+          } >> "$GITHUB_STEP_SUMMARY"
+          awk -F '\t' '$1 > 60 { print "::warning title=Slow test::" $2 " (" $3 ") took " $1 " s" }' "$RUNNER_TEMP/times.tsv"
       # What this run read and wrote, for the next ones (setup-go's action). Go
       # marks what it reads from the build cache at most once an hour, so a file
       # unmarked for longer than that and this whole job is no longer used;
