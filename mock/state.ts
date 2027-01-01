@@ -70,6 +70,11 @@ export const stats = {
 // (src/shared/deployment.ts): that bearer token is Ada, access tokens are
 // refused, and every workspace has every feature, as with no billing.
 export const LOCAL_TOKEN = process.env.MOCK_LOCAL_TOKEN || null;
+/**
+ * A usage limit of the hosted deployment: none on an install, local or team
+ * (the backend's model.NoCap, `defaults()` in cmd/foundry/config.go).
+ */
+export const hostedLimit = (n: number) => (LOCAL_TOKEN ? Infinity : n);
 
 // MOCK_TEAM (with MOCK_LOCAL_TOKEN, the site token) makes it a team install's
 // API instead (src/shared/deployment.ts): as a local one, every workspace has

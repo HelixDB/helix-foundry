@@ -11,7 +11,8 @@ import (
 
 // Workflows' caps, which the API and the store's checks hold.
 const (
-	// FoundryWorkflowsMax is how many workflows an ontology may have.
+	// FoundryWorkflowsMax is how many workflows an ontology may have
+	// hosted (config.Host.Hold).
 	FoundryWorkflowsMax = 100
 	// FoundryWorkflowNameMax and FoundryWorkflowDescriptionMax are in
 	// characters.

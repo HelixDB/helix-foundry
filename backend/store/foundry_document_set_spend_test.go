@@ -57,7 +57,7 @@ func TestRecordFoundryDocumentSetSpend(t *testing.T) {
 	claimed := func(t *testing.T, db store.Store) (*model.FoundryGraphJob, func(doc string, usd int64, keepExisting bool) error) {
 		t.Helper()
 		ctx := context.Background()
-		job, err := db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
+		job, err := db.ClaimFoundryGraphJob(ctx, "w1", time.Minute, 100)
 		require.NoError(t, err)
 		require.NotNil(t, job)
 		return job, func(doc string, usd int64, keepExisting bool) error {

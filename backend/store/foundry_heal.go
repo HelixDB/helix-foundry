@@ -120,7 +120,8 @@ WHERE ontology_id=? AND status='complete' ORDER BY created_at DESC, id DESC LIMI
 }
 
 // DueFoundryHealOntologies is up to limit live ontologies, of live
-// workspaces, whose current load is ready or partial, of an agent bundle,
+// workspaces that may start work (Workspaces.Stopped), whose current load is
+// ready or partial, of an agent bundle,
 // with no graph job live on them (an extract, apply or delete would change
 // the pages under the audit) and no run held, and due by the load's newest
 // run: none; a complete one that started every ago or more (nightly); an
@@ -136,6 +137,7 @@ func (s *mysqlDB) DueFoundryHealOntologies(ctx context.Context, every, retryAfte
 JOIN foundry_ontologies o ON o.current_load_id = l.id AND o.id = l.ontology_id
 JOIN `+s.workspaces.Table()+` w ON w.id = o.workspace_id
 WHERE o.deleted_at IS NULL AND w.deleted_at IS NULL AND w.status NOT IN ('deleting', 'deleted')
+  AND NOT `+s.workspaces.Stopped("o.workspace_id")+`
   AND l.status IN ('ready', 'partial') AND v.format = ?
   AND NOT EXISTS (SELECT 1 FROM foundry_load_jobs j WHERE j.ontology_id = o.id AND j.active_key IS NOT NULL)
   AND NOT EXISTS (SELECT 1 FROM foundry_heal_runs r WHERE r.ontology_id = o.id AND r.active_key IS NOT NULL AND r.lease_until > NOW(6))

@@ -101,7 +101,7 @@ func (s *Service) ReloadFoundryLoad(ctx context.Context, req *foundryv1.ReloadFo
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sum graph spend: %v", err)
 	}
-	if spent >= budget.CapMicros {
+	if budget.CapMicros.Left(spent) <= 0 {
 		return nil, status.Errorf(codes.FailedPrecondition, "the workspace has spent this month's $%.2f of loads", float64(budget.CapMicros)/1e6)
 	}
 	gen, gone, err := s.reloadSources(ctx, target)

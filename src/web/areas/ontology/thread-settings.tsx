@@ -62,7 +62,7 @@ export function ThreadSettings() {
                 : `Threads now settle after ${choice.label}`,
             ),
           )
-          .catch((e: unknown) => notify(errorText(e), true));
+          .catch((e: unknown) => notify(errorText(e), e));
       }}
       options={[...AUTO_SETTLE_CHOICES]}
     />,

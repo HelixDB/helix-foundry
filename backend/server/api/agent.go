@@ -535,7 +535,7 @@ func (s *Service) agentLimits(p foundrymodel.FoundryAgentPrincipal) foundrymodel
 		Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), CapMicros: a.MonthlyMicros(), PerHour: a.PerHour, Running: a.MaxRunning,
 	}
 	if _, bot := p.(foundrymodel.AgentBot); bot {
-		limits.PerHour = s.deps.Cfg.Foundry.Slack.Bot.PerHour
+		limits.PerHour = foundrymodel.Cap(s.deps.Cfg.Foundry.Slack.Bot.PerHour)
 	}
 	return limits
 }

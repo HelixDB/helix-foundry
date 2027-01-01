@@ -158,7 +158,7 @@ func (s *Service) startSignIn(ctx context.Context, kind *foundryv1.ConnectorKind
 	signIn := started.GetSignIn()
 	display := kind.GetDisplayName()
 	return FoundryConnectOutput{
-		URL: s.signInLink(input.WorkspaceID, signIn), Kind: kind.GetKind(), DisplayName: display, Available: kind.GetAvailable(),
+		URL: s.signInLink(input.WorkspaceID, signIn), Kind: kind.GetKind(), DisplayName: display,
 		SignInID: signIn.GetId(), ExpiresAt: protoTimestamp(signIn.GetExpiresAt()),
 		Next: "Open url in the user's browser (open <url> on macOS, xdg-open <url> on Linux), or give it to them: Foundry shows the " + display +
 			" form for this sign-in, where they click Connect with " + display + " and authorize Helix Foundry at " + display + ". " +

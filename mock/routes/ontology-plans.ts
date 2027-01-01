@@ -24,7 +24,14 @@ import {
   type PlanBase,
 } from "../../src/web/areas/ontology/plan-model";
 import { fail, id, now, ok, type MockReply, type MockRoute } from "../http";
-import { config, db, isReply, membership, onReset } from "../state";
+import {
+  config,
+  db,
+  isReply,
+  membership,
+  onReset,
+  LOCAL_TOKEN,
+} from "../state";
 import { aiRefusal, foundryPrecondition } from "./ai";
 import { isScope, ontologyOf } from "./ontologies";
 import {
@@ -136,7 +143,8 @@ const MAX_GOAL = 2000,
   RATE_USD_MICROS = 250_000,
   RATE_SECS = 45,
   UNIT_CAP = 30,
-  MAX_TABLES = 200,
+  // 0, as the backend says no cap, on an install.
+  MAX_TABLES = LOCAL_TOKEN ? 0 : 200,
   PROPOSED_DAYS = 7,
   HOLDING_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;

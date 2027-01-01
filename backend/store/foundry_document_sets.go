@@ -61,17 +61,17 @@ const foundryLiveDocumentSetIDs = `SELECT s.id FROM foundry_document_sets s WHER
 // workspace no connector owns has the name (compared in the column's
 // collation, which ignores case and accents); ErrNotFound means the
 // workspace is gone.
-func (s *mysqlDB) CreateFoundryDocumentSet(ctx context.Context, set *model.FoundryDocumentSet, max int) error {
+func (s *mysqlDB) CreateFoundryDocumentSet(ctx context.Context, set *model.FoundryDocumentSet, max model.Cap) error {
 	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, set.WorkspaceID); err != nil {
 			return err
 		}
-		var n int
+		var n int64
 		if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_document_sets s
 WHERE s.workspace_id=? AND s.live_key=1 AND s.connector_id IS NULL AND`+foundrySetOwnerLive, set.WorkspaceID).Scan(&n); err != nil {
 			return err
 		}
-		if n >= max {
+		if !max.Allows(n + 1) {
 			return ErrLimitExceeded
 		}
 		taken, err := tx.foundryDocumentSetNameTaken(ctx, set.WorkspaceID, set.Name, set.ID)

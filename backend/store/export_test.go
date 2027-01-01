@@ -1,5 +1,7 @@
 package store
 
+import "github.com/helixdb/helix-foundry/backend/store/model"
+
 // FoundryDocumentSetSelect is what every read of sets selects, for the tests
 // that explain its plan.
 const FoundryDocumentSetSelect = "SELECT " + foundryDocumentSetColumns + foundryDocumentSets
@@ -22,10 +24,19 @@ const (
 	FoundrySlackIdleThreads    = foundrySlackIdleThreads
 )
 
-// FoundryGraphJobClaim and FoundryRefreshAging are the graph job claim's
-// read and how long a refresh's job waits behind users' jobs, for the tests
-// that age a refresh and explain the claim's plan.
-const (
-	FoundryGraphJobClaim = foundryGraphJobClaim
-	FoundryRefreshAging  = foundryRefreshAging
-)
+// FoundryRefreshAging is how long a refresh's job waits behind users' jobs,
+// for the tests that age one.
+const FoundryRefreshAging = foundryRefreshAging
+
+// FoundryRefreshOverdue is how long after that it goes by age alone.
+const FoundryRefreshOverdue = foundryRefreshOverdue
+
+// FoundryGraphJobTurn and OntologyGenerationTurn are the claims' reads of
+// whose turn it is, for the tests that explain their plans.
+func FoundryGraphJobTurn(workspaces Workspaces) string {
+	return foundryGraphJobTurns(workspaces).workspace(0)
+}
+
+func OntologyGenerationTurn(workspaces Workspaces) string {
+	return ontologyGenerationTurns(workspaces, model.OntologyDraftLane).workspace(0)
+}

@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"slices"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // AIConfig is where Foundry's model calls go (package ai):
@@ -85,12 +87,12 @@ const AIToolCheckTimeout = 2 * time.Minute
 // polls every PollInterval, a probe runs at most Timeout under a Lease of at
 // least Timeout plus AIProbeOverhead, a probe that loses its worker
 // is tried MaxAttempts times, and a workspace saves at most PerHour choices
-// an hour.
+// an hour (-1 is no cap, on a self-hosted install).
 type AIProbe struct {
 	PollInterval time.Duration `koanf:"poll_interval"`
 	Timeout      time.Duration `koanf:"timeout"`
 	Lease        time.Duration `koanf:"lease"`
-	PerHour      int           `koanf:"per_hour"`
+	PerHour      model.Cap     `koanf:"per_hour"`
 	MaxAttempts  int           `koanf:"max_attempts"`
 }
 
@@ -110,7 +112,7 @@ func (a AIConfig) validate(local, modelCalls bool) error {
 		return fmt.Errorf("foundry.ai.kinds must name at least one provider kind")
 	case a.CallTimeout <= 0:
 		return fmt.Errorf("foundry.ai.call_timeout must be positive")
-	case p.PollInterval <= 0 || p.Timeout <= 0 || p.PerHour < 1 || p.MaxAttempts < 1:
+	case p.PollInterval <= 0 || p.Timeout <= 0 || p.PerHour == 0 || p.MaxAttempts < 1:
 		return fmt.Errorf("foundry.ai.probe poll_interval, timeout, per_hour and max_attempts must be positive")
 	case p.Lease < p.Timeout+AIProbeOverhead:
 		return fmt.Errorf("foundry.ai.probe.lease %s must be at least its timeout %s plus %s for the sidecar to answer and the outcome to be recorded",

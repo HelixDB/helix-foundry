@@ -11,6 +11,7 @@ import { partnerApps } from "./areas/workspace/partner-apps";
 import { granteeRedirect } from "./areas/workspace/access-model";
 import { useAreaLevels } from "./areas/workspace/roles-access";
 import { areaOfPath, areaOfSection } from "./areas/workspace/roles-model";
+import { PlanEndedPage, usePlanEnded } from "./areas/workspace/plan-ended";
 import { primaryNav } from "./shell/nav";
 import { paths } from "./paths";
 import { NotFound } from "./shell/ErrorBoundary";
@@ -102,6 +103,17 @@ function ToAgents() {
     />
   );
 }
+// The pages that do nothing but start work: once the workspace's plan has
+// ended they say so instead, so nobody fills one in to be refused. A new
+// agent's page is one until it holds a conversation (?thread=).
+const WORK_PAGES = [
+  "/ontology/new",
+  "/ontology/sample",
+  "/ontology/:ontologyId/generate",
+  "/data/new",
+  "/data/new/:kind",
+  "/agents/new",
+];
 // / is Ask, on the ontology last opened (else the newest); a link's query
 // goes with it. While the workspace has no ontology (`onboarding`), it
 // offers only the new-ontology wizard, which connects data and uploads
@@ -127,7 +139,11 @@ export function WorkspaceRoutes({
   workflows: boolean;
 }) {
   const { pathname, search } = useLocation(),
-    levels = useAreaLevels();
+    levels = useAreaLevels(),
+    ended = usePlanEnded();
+  // While setting up its first ontology, the wizard alone; once the plan has
+  // ended that wizard can't run, so what it connected is opened instead, to
+  // read or delete.
   const offered = (page: ReactNode) => (onboarding ? <ToOnboarding /> : page);
   const away = grantee ? granteeRedirect(pathname, workflows) : undefined;
   if (away) return <Navigate to={away} replace />;
@@ -136,6 +152,12 @@ export function WorkspaceRoutes({
     levels(areaOfPath(pathname)) === "hidden" &&
     primaryNav.find((n) => levels(areaOfSection(n.id)) !== "hidden");
   if (home) return <Navigate to={home.to} replace />;
+  if (
+    ended &&
+    WORK_PAGES.some((path) => matchPath(path, pathname)) &&
+    !new URLSearchParams(search).has("thread")
+  )
+    return <PlanEndedPage why={ended} />;
   return (
     <Routes>
       <Route
@@ -147,7 +169,7 @@ export function WorkspaceRoutes({
       <Route
         path="/data/*"
         element={
-          pathname === "/data/slack" || pathname === "/data/gmail" ? (
+          ended || pathname === "/data/slack" || pathname === "/data/gmail" ? (
             <DataRoutes />
           ) : (
             offered(<DataRoutes />)

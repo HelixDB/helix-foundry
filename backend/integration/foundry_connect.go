@@ -40,8 +40,6 @@ type FoundryConnectOutput struct {
 	URL         string `json:"url"`
 	Kind        string `json:"kind"`
 	DisplayName string `json:"display_name"`
-	// Available is false when the Workspace's plan doesn't include the kind.
-	Available bool `json:"available"`
 	// SignInID and ExpiresAt are the sign-in's, when the kind signs in: the agent follows it
 	// with helix_foundry_get_sign_in, and its link works until it expires.
 	SignInID  string `json:"sign_in_id,omitempty"`
@@ -146,7 +144,7 @@ func (s *Service) FoundryConnect(
 	}
 	link := url.Values{"add": {kind.GetKind()}, "workspace": {input.WorkspaceID}}
 	out := FoundryConnectOutput{
-		URL: s.FoundryURL + "/data?" + link.Encode(), Kind: kind.GetKind(), DisplayName: display, Available: kind.GetAvailable(),
+		URL: s.FoundryURL + "/data?" + link.Encode(), Kind: kind.GetKind(), DisplayName: display,
 		Next: "Give the user this link to open in a browser signed in to Foundry: it opens the " + display +
 			" form, where they enter the credentials and save. Then helix_foundry_list_connectors lists the new connector.",
 	}
@@ -163,9 +161,6 @@ func (s *Service) FoundryConnect(
 		}
 		out.Next = "Give the user this link to open in a browser signed in to Foundry: it opens the API source form, where they name the source " +
 			"and say what its pieces are" + without + ". Then helix_foundry_list_connectors lists the new source."
-	}
-	if !kind.GetAvailable() {
-		out.Next = "The workspace's plan doesn't include " + display + "; the link shows owners and admins how to upgrade to Foundry Pro first. " + out.Next
 	}
 	return out, 1, nil
 }

@@ -109,7 +109,7 @@ func (s *Service) loadBudgetLeft(ctx context.Context, workspaceID string) error 
 	if err != nil {
 		return status.Errorf(codes.Internal, "sum graph spend: %v", err)
 	}
-	if spent >= budget.CapMicros {
+	if budget.CapMicros.Left(spent) <= 0 {
 		return status.Errorf(codes.FailedPrecondition, "the workspace has spent this month's $%.2f of loads", float64(budget.CapMicros)/1e6)
 	}
 	return nil
@@ -627,7 +627,7 @@ func (s *Service) foundryRereads(ctx context.Context, o *foundrymodel.FoundryOnt
 	if err != nil {
 		return false, status.Errorf(codes.Internal, "sum graph spend: %v", err)
 	}
-	if spent >= budget.CapFor(nil) {
+	if budget.CapFor(nil).Left(spent) <= 0 {
 		return false, nil
 	}
 	_, err = s.deps.DB.GetActiveFoundryGraphJob(ctx, o.ID)

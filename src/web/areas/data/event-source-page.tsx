@@ -182,7 +182,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
       notify(`${noun} deleted`);
     } catch (e) {
       setDeleting("confirm");
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     }
   };
   return (

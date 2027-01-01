@@ -399,8 +399,8 @@ var posthogQueries = map[string]posthogQuery{
 	},
 	"daily_event_counts": {
 		sql: func(window, after string) string {
-			return "SELECT toString(toDate(timestamp)), count(), event, toString(person_id) FROM events WHERE " + window +
-				" AND (" + after + ") GROUP BY toDate(timestamp), event, toString(person_id)"
+			return "SELECT toString(toDate(toTimeZone(timestamp, 'UTC'))), count(), event, toString(person_id) FROM events WHERE " + window +
+				" AND (" + after + ") GROUP BY toDate(toTimeZone(timestamp, 'UTC')), event, toString(person_id)"
 		},
 		order: []string{"event", "toString(person_id)"}, keys: 2, daily: true,
 		row: func(r []any, _ map[int]string) map[string]any {

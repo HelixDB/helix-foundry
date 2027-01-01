@@ -76,7 +76,7 @@ func (s *agentStore) UpdateFoundryAgentThread(_ context.Context, ws, userID, id 
 	return t, nil
 }
 
-func (s *agentStore) CreateFoundryAgentThreadGroup(_ context.Context, g *foundrymodel.FoundryAgentThreadGroup, limit int) (
+func (s *agentStore) CreateFoundryAgentThreadGroup(_ context.Context, g *foundrymodel.FoundryAgentThreadGroup, limit foundrymodel.Cap) (
 	*foundrymodel.FoundryAgentThreadGroup, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -86,7 +86,7 @@ func (s *agentStore) CreateFoundryAgentThreadGroup(_ context.Context, g *foundry
 			return have, nil
 		}
 	}
-	if len(mine) >= limit {
+	if !limit.Allows(int64(len(mine)) + 1) {
 		return nil, foundrystore.ErrLimitExceeded
 	}
 	for _, have := range mine {
@@ -310,6 +310,9 @@ func TestFoundryAgentThreadGroups(t *testing.T) {
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 		_, err = create("Anything", "t-3")
 		require.NoError(t, err, "a retry of one made is no new group")
+		f.s.deps.Cfg.Host.Local = true
+		_, err = create("One more", "t-more")
+		require.NoError(t, err, "a self-hosted install has no such limit")
 	})
 }
 

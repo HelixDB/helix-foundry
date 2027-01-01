@@ -25,7 +25,7 @@ import {
   type MockRequest,
   type MockRoute,
 } from "../http";
-import { config, onReset } from "../state";
+import { config, onReset, hostedLimit } from "../state";
 import { foundryPrecondition } from "./ai";
 import { workflowDemo } from "../fixtures/workflow-demo";
 import { WORKFLOWS_OFF, workflowsOn } from "./access";
@@ -57,7 +57,7 @@ export const RUNS_PAGE = 50;
 
 // The backend's caps (store/model/foundry_workflow.go).
 export const WORKFLOW_CAPS = {
-  workflows: 100,
+  workflows: hostedLimit(100),
   name: 100,
   description: 2000,
   runsKept: 1000,

@@ -684,8 +684,6 @@ describe("an API source in the Data routes", () => {
       ).toEqual({
         kind: "events",
         displayName: "API source",
-        requiresPro: false,
-        available: true,
         // Only the kinds Pipes signs in to do.
         signIn: false,
       });

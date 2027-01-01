@@ -30,6 +30,7 @@ import {
   type AgentSection,
 } from "../../analytics";
 import { deleteDashboard } from "../dashboards/queries";
+import { readHeld, readMore } from "../../more-pages";
 import {
   agentRefusal,
   isAgentOperation,
@@ -72,6 +73,11 @@ export const threadBusy = (t?: AgentThreadResponse) =>
 /** The runtime and its helpers, while a helper is awaited or offline. */
 export const RUNTIME_POLL_MS = 3000;
 
+const threadsPage = (ws: string) => (pageToken: string) =>
+  api<ListAgentThreadsResponse>(
+    `${at(ws)}/threads` + (pageToken ? `?pageToken=${enc(pageToken)}` : ""),
+  );
+
 export const agentQueries = {
   // Where the workspace's new threads run, and the install's helpers: a
   // local install's owner's only (hosted refuses it); "off" where the WFE
@@ -87,19 +93,26 @@ export const agentQueries = {
             : Promise.reject(e),
         ),
   }),
-  // The caller's threads, newest first: the first page (50), or "off" where
+  // The caller's threads, newest first: the newest 50 and the pages
+  // moreThreads read after them, read again whole each time, or "off" where
   // the WFE has Founder off. The refusal is data, not an error, so it holds
   // while the threads are read again (a refetch of a query with no data
   // clears its error): the pages that show the Analyst's in Founder's place
   // neither flicker nor remount, dropping what is typed, on each refetch.
   threads: (ws: string) => ({
     queryKey: [ws, "agent", "threads"],
-    queryFn: () =>
-      api<ListAgentThreadsResponse>(`${at(ws)}/threads`).catch((e: unknown) =>
+    queryFn: ({ client }: { client: QueryClient }) => {
+      const held = client.getQueryData<ThreadsData>([ws, "agent", "threads"]);
+      return readHeld(
+        threadsPage(ws),
+        "threads",
+        held === "off" ? undefined : held,
+      ).catch((e: unknown) =>
         agentRefusal(e) === "FOUNDRY_AGENT_DISABLED"
           ? ("off" as const)
           : Promise.reject(e),
-      ),
+      );
+    },
   }),
   // One thread, its turns and actions, polled while it changes on its own.
   thread: (ws: string, id: string) => ({
@@ -248,6 +261,10 @@ export async function removeQueuedMessage(ws: string, turnId: string) {
   trackEvent("agent_queued_message_removed", { outcome: "removed" });
   return r;
 }
+
+/** Reads the caller's next 50 older threads into the list. */
+export const moreThreads = (qc: QueryClient, ws: string) =>
+  readMore(qc, agentQueries.threads(ws).queryKey, threadsPage(ws), "threads");
 
 /**
  * Deletes one of the caller's threads; a live turn of it stops, and what they

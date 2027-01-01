@@ -406,7 +406,7 @@ export function DashboardPage() {
           "Someone changed this dashboard since you opened it. Look it over, then try again.",
           true,
         );
-      } else notify(errorText(e), true);
+      } else notify(errorText(e), e);
     } finally {
       setBusy(false);
     }
@@ -613,7 +613,7 @@ export function DashboardPage() {
               notify(`Deleted ${d.name}.`);
               navigate(paths.dashboards());
             } catch (e) {
-              notify(errorText(e), true);
+              notify(errorText(e), e);
               setDeleting(false);
             } finally {
               setBusy(false);

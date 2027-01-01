@@ -83,9 +83,9 @@ const generationStateColumn = `, turn_state`
 // that one's turn state under the ontology's lock (ErrNotContinuable when it
 // holds none). Every draft queued drops the states the ontology's other
 // stopped-early drafts kept.
-func (s *mysqlDB) EnqueueOntologyGeneration(ctx context.Context, gen *model.OntologyGeneration, perHour int) error {
-	if perHour < 1 {
-		return fmt.Errorf("ontology generations per hour must be positive")
+func (s *mysqlDB) EnqueueOntologyGeneration(ctx context.Context, gen *model.OntologyGeneration, perHour model.Cap) error {
+	if perHour == 0 {
+		return fmt.Errorf("ontology generations per hour must be set")
 	}
 	if gen.Input.Plan != nil {
 		return fmt.Errorf("a plan step is queued by AdvanceOntologyPlan")
@@ -115,13 +115,13 @@ func (s *mysqlDB) EnqueueOntologyGeneration(ctx context.Context, gen *model.Onto
 // checkGenerationHour is ErrLimitExceeded when the workspace started
 // perHour counted generations (generationCounted) in the past hour. The
 // caller holds the workspace's lock.
-func (s *mysqlDB) checkGenerationHour(ctx context.Context, workspaceID string, perHour int) error {
-	var lastHour int
+func (s *mysqlDB) checkGenerationHour(ctx context.Context, workspaceID string, perHour model.Cap) error {
+	var lastHour int64
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_ontology_generations
 WHERE workspace_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR AND `+generationCounted, workspaceID).Scan(&lastHour); err != nil {
 		return err
 	}
-	if lastHour >= perHour {
+	if !perHour.Allows(lastHour + 1) {
 		return ErrLimitExceeded
 	}
 	return nil
@@ -214,12 +214,26 @@ func (s *mysqlDB) GetOntologyGeneration(ctx context.Context, ontologyID, id stri
 FROM foundry_ontology_generations WHERE id=? AND ontology_id=?`, id, ontologyID))
 }
 
-// CountOntologyGenerationsAhead is how many other generations the claim takes
-// before gen while gen is queued: those running, and those queued whose turn
-// comes earlier in ClaimOntologyGeneration's own order (next_attempt_at, then
-// id), of every workspace, in lane (both kinds for model.OntologyAnyLane),
-// the lane whose claim takes gen. One waiting for answers is never due, so
-// never ahead. It reads live rows only, by the claim's index.
+// ontologyGenerationInLane is whether the generation row names (the table, or
+// an alias of it) is one lane's claims take.
+func ontologyGenerationInLane(row string, lane model.OntologyGenerationLane) string {
+	switch lane {
+	case model.OntologyDraftLane:
+		return `JSON_EXTRACT(` + row + `.input, '$.revise') IS NULL`
+	case model.OntologyRevisionLane:
+		return `JSON_EXTRACT(` + row + `.input, '$.revise') IS NOT NULL`
+	default:
+		return `TRUE`
+	}
+}
+
+// CountOntologyGenerationsAhead is how many of its workspace's other
+// generations the claim takes before gen while gen is queued: those running
+// under a live lease, and those queued whose turn comes earlier in the
+// workspace's own order (next_attempt_at, then id), in lane (both kinds for
+// model.OntologyAnyLane), the lane whose claim takes gen. Other workspaces'
+// are not counted: they take turns with this one. One waiting for answers is
+// never due, so never ahead.
 //
 // gen was read by an earlier statement, so it may have been claimed since:
 // it is never counted ahead of itself.
@@ -227,10 +241,9 @@ func (s *mysqlDB) CountOntologyGenerationsAhead(ctx context.Context, gen *model.
 	due := gen.NextAttemptAt.UTC()
 	var ahead int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_ontology_generations
-WHERE ((status='running' AND id <> ?)
-   OR (status='queued' AND (next_attempt_at < ? OR (next_attempt_at = ? AND id < ?))))
-  AND (? OR (JSON_EXTRACT(input, '$.revise') IS NOT NULL) = ?)`, gen.ID, due, due, gen.ID,
-		lane == model.OntologyAnyLane, lane == model.OntologyRevisionLane).Scan(&ahead)
+WHERE workspace_id=? AND id <> ? AND (status='running' AND lease_until >= NOW(6)
+   OR status='queued' AND (next_attempt_at < ? OR next_attempt_at = ? AND id < ?))
+  AND `+ontologyGenerationInLane("foundry_ontology_generations", lane), gen.WorkspaceID, gen.ID, due, due, gen.ID).Scan(&ahead)
 	if err != nil {
 		return 0, fmt.Errorf("count ontology generations ahead: %w", err)
 	}
@@ -262,32 +275,39 @@ FROM foundry_ontology_generations WHERE ontology_id=? ORDER BY created_at DESC, 
 	return scanAll(rows, scanOntologyGeneration)
 }
 
-// ClaimOntologyGeneration leases the oldest due generation of lane (of
-// either kind for model.OntologyAnyLane) to workerID: a queued one whose
-// retry time has come, or a running one whose lease expired. Nil means none
-// is due. One that was answered, or continues a turn, comes with its
-// TurnState. One waiting for answers is never due.
+// ontologyGenerationTurns claims lane's generations: the workspace running
+// fewest of the lane goes first, then the one whose generation has been due
+// longest. None of a workspace that may start no work (Workspaces.Stopped) is
+// due.
+func ontologyGenerationTurns(workspaces Workspaces, lane model.OntologyGenerationLane) claimTurns[model.OntologyGeneration] {
+	running := `(SELECT COUNT(*) FROM foundry_ontology_generations r
+    WHERE r.workspace_id=foundry_ontology_generations.workspace_id AND r.status='running' AND r.lease_until >= NOW(6)
+      AND ` + ontologyGenerationInLane("r", lane) + `)`
+	return claimTurns[model.OntologyGeneration]{
+		what: "ontology generation", table: "foundry_ontology_generations", scan: scanOntologyGeneration,
+		columns: strings.TrimSuffix(ontologyGenerationColumns, ", NULL") + generationStateColumn,
+		due: `(status='queued' AND next_attempt_at <= NOW(6) OR status='running' AND lease_until < NOW(6))
+  AND ` + ontologyGenerationInLane("foundry_ontology_generations", lane) + ` AND ` + running + ` < ?
+  AND NOT ` + workspaces.Stopped("foundry_ontology_generations.workspace_id"),
+		first: running + `, next_attempt_at, id`, order: `next_attempt_at, id`,
+	}
+}
+
+// ClaimOntologyGeneration leases a due generation of lane (of either kind for
+// model.OntologyAnyLane) to workerID: a queued one whose retry time has come,
+// or a running one whose lease ran out. Workspaces take turns (claimTurns,
+// ontologyGenerationTurns), none running more than maxRunning of the lane at
+// once. Nil means none is due. One that was answered, or continues a turn,
+// comes with its TurnState. One waiting for answers is never due.
 //
 // A running one it takes back recorded no outcome of the attempt before (its
 // worker was killed, or the store refused what it ended with), so the claim
 // says so as the row's error (model.OntologyGenerationLapsed): an attempt
 // always leaves a word. One taken from the queue has no error while it runs
 // (claimLease).
-func (s *mysqlDB) ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration, lane model.OntologyGenerationLane) (
+func (s *mysqlDB) ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration, lane model.OntologyGenerationLane, maxRunning int) (
 	*model.OntologyGeneration, error) {
-	columns := strings.TrimSuffix(ontologyGenerationColumns, ", NULL") + generationStateColumn
-	return claimLease(ctx, s.root, "ontology generation", "foundry_ontology_generations", workerID, lease, func(tx *sql.Tx) (*model.OntologyGeneration, string, error) {
-		gen, err := scanOntologyGeneration(tx.QueryRowContext(ctx, "SELECT "+columns+`
-FROM foundry_ontology_generations
-WHERE ((status='queued' AND next_attempt_at <= NOW(6)) OR (status='running' AND lease_until < NOW(6)))
-  AND (? OR (JSON_EXTRACT(input, '$.revise') IS NOT NULL) = ?)
-ORDER BY next_attempt_at, id
-LIMIT 1 FOR UPDATE SKIP LOCKED`, lane == model.OntologyAnyLane, lane == model.OntologyRevisionLane))
-		if err != nil {
-			return nil, "", err
-		}
-		return gen, gen.ID, nil
-	}, func(tx *sql.Tx, gen *model.OntologyGeneration, now, leaseUntil time.Time) error {
+	return ontologyGenerationTurns(s.workspaces, lane).claim(ctx, s, workerID, lease, maxRunning, func(tx *sql.Tx, gen *model.OntologyGeneration, now, leaseUntil time.Time) error {
 		gen.Error = retryErrorCleared(gen.Status == model.OntologyGenerationQueued, gen.Error)
 		if gen.Status == model.OntologyGenerationRunning {
 			if _, err := tx.ExecContext(ctx, `UPDATE foundry_ontology_generations SET error=? WHERE id=?`,

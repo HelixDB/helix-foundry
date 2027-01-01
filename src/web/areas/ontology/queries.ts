@@ -48,6 +48,7 @@ import {
   type SampleJob,
 } from "../../analytics";
 import { api, ApiError, refusalOf } from "../../api";
+import { readHeld, readMore } from "../../more-pages";
 import { finishedBase } from "./finished-base";
 import { planReason } from "./plan-model";
 import { isSplitOff, readLoadMove } from "./split-model";
@@ -617,14 +618,34 @@ const questions = (ws: string, o: string) => `${at(ws, o)}/questions`;
 export const isLiveQuestion = (q?: { status?: string } | null) =>
   q?.status === "queued" || q?.status === "running";
 
+const questionsPage =
+  (ws: string, o: string, thread: string) => (pageToken: string) => {
+    const q = new URLSearchParams({
+      ...(thread && { threadId: thread }),
+      ...(pageToken && { pageToken }),
+    });
+    return api<ListQuestionsResponse>(
+      questions(ws, o) + (q.size ? `?${q}` : ""),
+    );
+  };
+
 export const questionQueries = {
-  // The newest questions (every thread, or one), with the workspace's
-  // questions budget. Polled while one is live.
+  // The newest 50 questions (every thread, or one) and the pages
+  // moreQuestions read after them, read again whole each time, with the
+  // workspace's questions budget. Polled while one is live.
   list: (ws: string, o: string, thread = "") => ({
     queryKey: [ws, "ontology", o, "questions", thread],
-    queryFn: async () => {
-      const r = await api<ListQuestionsResponse>(
-        questions(ws, o) + (thread ? `?threadId=${enc(thread)}` : ""),
+    queryFn: async ({ client }: { client: QueryClient }) => {
+      const r = await readHeld(
+        questionsPage(ws, o, thread),
+        "questions",
+        client.getQueryData<ListQuestionsResponse>([
+          ws,
+          "ontology",
+          o,
+          "questions",
+          thread,
+        ]),
       );
       jobSeen("question", r.questions || []);
       return r;
@@ -653,6 +674,20 @@ export const questionQueries = {
     staleTime: Infinity,
   }),
 };
+
+/** Reads the next 50 older questions (of every thread, or one) into the list. */
+export const moreQuestions = (
+  qc: QueryClient,
+  ws: string,
+  o: string,
+  thread = "",
+) =>
+  readMore(
+    qc,
+    questionQueries.list(ws, o, thread).queryKey,
+    questionsPage(ws, o, thread),
+    "questions",
+  );
 
 /**
  * Up to 200 of a question's events after `afterSeq`, in seq order, with its

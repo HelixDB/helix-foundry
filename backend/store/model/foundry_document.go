@@ -326,7 +326,7 @@ type FoundryDocumentPurge struct {
 // bytes. An older pending upload was abandoned (its URL expired) and no
 // longer counts.
 type FoundryDocumentCap struct {
-	Max          int
+	Max          Cap
 	PendingSince time.Time
 }
 

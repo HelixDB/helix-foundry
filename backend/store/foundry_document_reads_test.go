@@ -2,8 +2,11 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -161,6 +164,63 @@ func TestFoundryFileReads(t *testing.T) {
 		assert.Equal(t, model.FoundryFileReadUnsupported, d.Read.Error.Code)
 		assert.Contains(t, d.Read.Error.Message, "in 3 tries")
 		assert.Equal(t, model.FoundryFileReadFailedState, d.ReadState())
+	})
+
+	// One workspace's many files leave the other readers to the rest: the
+	// workspace with the fewest being read goes first, then the file due
+	// longest, and a lapsed claim counts for nothing.
+	t.Run("takes turns between workspaces", func(t *testing.T) {
+		many := newFoundryFixture(t, "FR9")
+		one := foundryFixture{db: many.db, ontology: sampleOntology(t, many.db, id26("FWS-FR9B"), "FR9B")}
+		var files []string
+		for i := range 50 {
+			files = append(files, many.uploadedAs(t, fmt.Sprintf("many%02d", i), model.FoundryMediaCSV))
+		}
+		theirs := one.uploadedAs(t, "one", model.FoundryMediaCSV)
+		for i, documentID := range append(slices.Clone(files), theirs) {
+			_, err := testDB.Exec(`UPDATE foundry_document_reads SET next_attempt_at=NOW(6) - INTERVAL ? SECOND WHERE document_id=?`, 100-i, documentID)
+			require.NoError(t, err)
+		}
+		claim := func() string {
+			t.Helper()
+			claim, err := many.db.ClaimFoundryFileRead(ctx, tableTypes, id.New(), time.Minute, wake)
+			require.NoError(t, err)
+			require.NotNil(t, claim)
+			return claim.Document.ID
+		}
+		assert.Equal(t, files[0], claim(), "the file due longest, while neither workspace has one read")
+		assert.Equal(t, theirs, claim(), "then the workspace with none being read, though its file came last")
+		assert.Equal(t, files[1], claim(), "a workspace alone in the queue has every reader")
+		lapse(t, files[0])
+		lapse(t, files[1])
+		assert.Equal(t, files[0], claim(), "a lapsed claim is claimed again, as its file is still due longest")
+	})
+
+	// Readers claiming at once pick the same file: each gets one of its own,
+	// and none goes without while a file waits.
+	t.Run("gives readers claiming at once a file each", func(t *testing.T) {
+		f := newFoundryFixture(t, "FR10")
+		const readers = 8
+		for i := range readers {
+			f.uploadedAs(t, fmt.Sprintf("at-once%d", i), model.FoundryMediaCSV)
+		}
+		claims := make([]*model.FoundryFileReadClaim, readers)
+		errs := make([]error, readers)
+		var wg sync.WaitGroup
+		for i := range readers {
+			wg.Go(func() { claims[i], errs[i] = f.db.ClaimFoundryFileRead(ctx, tableTypes, id.New(), time.Minute, wake) })
+		}
+		wg.Wait()
+		read := map[string]bool{}
+		for i := range readers {
+			require.NoError(t, errs[i])
+			require.NotNil(t, claims[i], "reader %d has a file", i)
+			read[claims[i].Document.ID] = true
+		}
+		assert.Len(t, read, readers, "no file is read twice")
+		none, err := f.db.ClaimFoundryFileRead(ctx, tableTypes, id.New(), time.Minute, wake)
+		require.NoError(t, err)
+		assert.Nil(t, none)
 	})
 
 	// A failure that is not the file's (storage, the database) ends the

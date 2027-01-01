@@ -107,17 +107,33 @@ ON DUPLICATE KEY UPDATE document_id=foundry_document_reads.document_id`, append(
 	return err
 }
 
-// ClaimFoundryFileRead claims the read due first of an uploaded document of
-// one of mediaTypes, for lease: a queued read whose time has come, or a
-// running one whose claim lapsed. Each claim counts an attempt and holds the
-// read under token, a new one per claim, which only its holder can renew or
-// end it with. A lapsed read whose claims lapsed
-// model.MaxFoundryFileReadLapses times in a row is failed as unsupported
-// instead (the file keeps killing the worker), and the next is claimed. A
-// failed PDF wakes the loads holding it (wake, as FinishFoundryFileRead) in
-// the transaction that fails it, so a worker that stops in between leaves
-// the read lapsed, for the next claim to fail and wake again. nil means none
-// is due.
+// foundryFileReadDue is a read r a worker may claim: a queued one whose time
+// has come, or a running one whose claim lapsed. A running read keeps the
+// next_attempt_at it was due at, so both kinds fall in the range of
+// foundry_document_reads_due_idx. One of a workspace that may start no work
+// (Workspaces.Stopped) waits until it may.
+func foundryFileReadDue(workspaces Workspaces) string {
+	return `r.status IN ('queued', 'running') AND r.next_attempt_at <= NOW(6) AND (r.status='queued' OR r.claimed_until < NOW(6))
+  AND NOT ` + workspaces.Stopped("r.workspace_id")
+}
+
+// ClaimFoundryFileRead claims a due read of an uploaded document of one of
+// mediaTypes, for lease: a queued read whose time has come, or a running one
+// whose claim lapsed. The workspace with the fewest files being read goes
+// first, then the read due longest, so one that uploads thousands leaves the
+// other readers to the rest. Each claim counts an attempt and holds the read
+// under token, a new one per claim, which only its holder can renew or end it
+// with. A lapsed read whose claims lapsed model.MaxFoundryFileReadLapses
+// times in a row is failed as unsupported instead (the file keeps killing the
+// worker), and the next is claimed. A failed PDF wakes the loads holding it
+// (wake, as FinishFoundryFileRead) in the transaction that fails it, so a
+// worker that stops in between leaves the read lapsed, for the next claim to
+// fail and wake again. nil means none is due.
+//
+// The read comes from a query that locks nothing, since a locking one would
+// lock every due row it sorts, and is then locked by its key. Workers
+// claiming at once may pick the same one: each that finds it taken picks
+// again past those it tried.
 func (s *mysqlDB) ClaimFoundryFileRead(ctx context.Context, mediaTypes []model.FoundryMediaType, token string, lease time.Duration,
 	wake model.FoundryFileReadWake) (*model.FoundryFileReadClaim, error) {
 	if s.root == nil || wake.NewJobID == nil {
@@ -126,10 +142,33 @@ func (s *mysqlDB) ClaimFoundryFileRead(ctx context.Context, mediaTypes []model.F
 	if len(mediaTypes) == 0 {
 		return nil, nil
 	}
+	var tried []any
 	for {
-		claim, spent, err := s.claimFoundryFileRead(ctx, mediaTypes, token, lease)
-		if err != nil || spent == nil {
+		pick := `
+SELECT r.document_id, r.mode FROM foundry_document_reads r
+WHERE ` + foundryFileReadDue(s.workspaces) + `
+  AND EXISTS (SELECT 1 FROM foundry_documents d WHERE d.id=r.document_id AND d.status='uploaded'
+              AND d.media_type IN (` + idPlaceholders(len(mediaTypes)) + `))`
+		if len(tried) > 0 {
+			pick += ` AND r.document_id NOT IN (` + idPlaceholders(len(tried)) + `)`
+		}
+		var documentID, mode string
+		switch err := s.root.QueryRowContext(ctx, pick+`
+ORDER BY (SELECT COUNT(*) FROM foundry_document_reads o
+          WHERE o.workspace_id=r.workspace_id AND o.status='running' AND o.claimed_until >= NOW(6)), r.next_attempt_at, r.document_id
+LIMIT 1`, append(mediaTypeArgs(mediaTypes), tried...)...).Scan(&documentID, &mode); {
+		case errors.Is(err, sql.ErrNoRows):
+			return nil, nil
+		case err != nil:
+			return nil, fmt.Errorf("select foundry file read claim: %w", err)
+		}
+		claim, spent, err := s.claimFoundryFileRead(ctx, documentID, mode, token, lease)
+		if claim != nil || err != nil {
 			return claim, err
+		}
+		if spent == nil {
+			tried = append(tried, documentID)
+			continue
 		}
 		if err := s.failLapsedFoundryFileRead(ctx, spent, wake); err != nil {
 			return nil, err
@@ -145,10 +184,11 @@ type lapsedFileRead struct {
 	attempts int
 }
 
-// claimFoundryFileRead claims one read in one transaction; spent is a read
-// it found lapsed too often to claim again, which it leaves as it is for
+// claimFoundryFileRead claims documentID's read of mode in one transaction:
+// nil for one another worker took, or that is no longer due. spent is a read
+// that lapsed too often to claim again, which it leaves as it is for
 // failLapsedFoundryFileRead.
-func (s *mysqlDB) claimFoundryFileRead(ctx context.Context, mediaTypes []model.FoundryMediaType, token string, lease time.Duration) (
+func (s *mysqlDB) claimFoundryFileRead(ctx context.Context, documentID, mode, token string, lease time.Duration) (
 	_ *model.FoundryFileReadClaim, spent *lapsedFileRead, err error) {
 	tx, err := s.root.BeginTx(ctx, nil)
 	if err != nil {
@@ -159,25 +199,17 @@ func (s *mysqlDB) claimFoundryFileRead(ctx context.Context, mediaTypes []model.F
 			_ = tx.Rollback()
 		}
 	}()
-	// The locking clause locks only the outer query's rows: Vitess cannot
-	// parse FOR UPDATE OF, so the documents are read in a subquery. A running
-	// read keeps the next_attempt_at it was due at, so both kinds fall in the
-	// index's range.
-	var documentID, mode, status string
+	var status string
 	var attempts int
 	err = tx.QueryRowContext(ctx, `
-SELECT r.document_id, r.mode, r.status, r.attempts FROM foundry_document_reads r
-WHERE r.status IN ('queued', 'running') AND r.next_attempt_at <= NOW(6) AND (r.status='queued' OR r.claimed_until < NOW(6))
-  AND EXISTS (SELECT 1 FROM foundry_documents d WHERE d.id=r.document_id AND d.status='uploaded'
-              AND d.media_type IN (`+idPlaceholders(len(mediaTypes))+`))
-ORDER BY r.next_attempt_at, r.document_id
-LIMIT 1 FOR UPDATE SKIP LOCKED`, mediaTypeArgs(mediaTypes)...).Scan(&documentID, &mode, &status, &attempts)
+SELECT r.status, r.attempts FROM foundry_document_reads r
+WHERE r.document_id=? AND r.mode=? AND `+foundryFileReadDue(s.workspaces)+` FOR UPDATE SKIP LOCKED`, documentID, mode).Scan(&status, &attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		_ = tx.Rollback()
 		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("select foundry file read claim: %w", err)
+		return nil, nil, fmt.Errorf("lock foundry file read claim: %w", err)
 	}
 	doc, err := scanFoundryDocument(tx.QueryRowContext(ctx, "SELECT "+foundryDocumentColumns+foundryDocuments+` WHERE d.id=?`, documentID))
 	if err != nil {
@@ -549,7 +581,7 @@ func (s *mysqlDB) RequestFoundryDeepRead(ctx context.Context, workspaceID, docum
 		if err != nil {
 			return err
 		}
-		if spend.SpentMicros+spend.ReservedMicros+int64(pages)*budget.WorstPageMicros > budget.CapMicros {
+		if !budget.CapMicros.Allows(spend.SpentMicros + spend.ReservedMicros + int64(pages)*budget.WorstPageMicros) {
 			return ErrLimitExceeded
 		}
 		if _, err := tx.db.ExecContext(ctx, `

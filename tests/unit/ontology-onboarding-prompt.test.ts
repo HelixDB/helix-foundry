@@ -35,8 +35,8 @@ const input = (
     },
   ],
   kinds: [
-    { kind: "mysql", label: "MySQL", available: false },
-    { kind: "posthog", label: "PostHog", available: true },
+    { kind: "mysql", label: "MySQL" },
+    { kind: "posthog", label: "PostHog" },
   ],
   ...over,
 });
@@ -58,6 +58,12 @@ const steps = (text: string) =>
   [...text.matchAll(/^### \d+\. (.+)$/gm)].map((m) => m[1]);
 
 describe("onboardingPrompt without an ontology", () => {
+  it("has the agent stop, and give the plan page, once the plan has ended", () => {
+    expect(onboardingPrompt(input())).toMatch(
+      /- `foundry_plan_ended`: .*everything stays readable.*give me the plan page it links, and stop\./,
+    );
+  });
+
   const text = onboardingPrompt(input());
 
   it("tells the agent what Foundry is, where, and how to connect", () => {
@@ -85,7 +91,7 @@ describe("onboardingPrompt without an ontology", () => {
       "### Also connected\n\n- Billing (Stripe, id `c2`), not synced yet\n",
     );
     expect(text).toContain(
-      "### Not connected yet\n\n- MySQL: `mysql`, needs Foundry Pro\n- PostHog: `posthog`\n",
+      "### Not connected yet\n\n- MySQL: `mysql`\n- PostHog: `posthog`\n",
     );
   });
 
@@ -246,7 +252,7 @@ describe("onboardingPrompt without a workspace", () => {
       "Then call `helix_list_workspaces` and use my workspace: the only one, or ask me which. If I want a new one, or it lists none, make it with `helix_create_workspace`",
     );
     expect(text).toContain(
-      '`{"name": "<its name>", "client_token": "<a new UUID>"}`), which comes with Foundry’s free Helix plan. Its `id` is the `<workspace id>` below.',
+      '`{"name": "<its name>", "client_token": "<a new UUID>"}`). Its `id` is the `<workspace id>` below.',
     );
     expect(text).toContain("`identity_not_found`");
   });
@@ -627,7 +633,7 @@ describe("onboardingPrompt's connectors that sign in", () => {
       },
     ]);
     expect(landing).toContain(
-      "- `helix_foundry_list_connector_kinds`: the kinds it can connect, which need Foundry Pro, and which I connect by signing in (`sign_in`).",
+      "- `helix_foundry_list_connector_kinds`: the kinds it can connect, and which I connect by signing in (`sign_in`).",
     );
     expect(landing).toContain(
       "- `helix_foundry_list_connectors`: its connectors and API sources, with their synced tables, and any whose `account` needs signing in again.",
@@ -696,7 +702,7 @@ describe("onboardingPrompt's review, load and failures", () => {
     for (const line of [
       "A draft takes 10 to 20 minutes once it is `running`, so don’t wait with it",
       "tell me where it stands from its `status`, `attempts` and `error`",
-      "- `queued` with `attempts` 0 and no `error`, it waits its turn behind other drafts (`queue_ahead`, when present, says how many) or to carry on after my answers",
+      "- `queued` with `attempts` 0 and no `error`, it waits its turn behind other drafts (`queue_ahead`, when present, says how many of mine) or to carry on after my answers",
       "Queued or running with an `error`, its last attempt ended that way and Helix is running it again, a queued one at `next_attempt_at`",
       "`running` with `attempts` above 1, it is drafting again.",
       "If it `succeeded` with a `draft.load_refusal`, its draft can’t be loaded: tell me why in its words, offer to generate again with a narrower goal or fewer sources, and don’t make it current.",

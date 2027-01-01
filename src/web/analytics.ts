@@ -29,14 +29,14 @@ import type {
 import { PAUSED_QUERIES } from "../shared/wfe";
 import { cannotAnswerKind } from "../shared/foundry-ask";
 import { LOCAL } from "../shared/deployment";
-import type { WizardStepId, WorkspaceGate } from "./areas/ontology/model";
+import type { WizardStepId } from "./areas/ontology/model";
 import type { ScopeChoice } from "./areas/ontology/ask-model";
 import { sampleAnswerTiming, sampleLoadTiming } from "./areas/ontology/sample";
 import type { AgentOperation } from "./areas/agent/model";
 import type { TemplateId } from "./areas/automations/model";
 import type { Decidable, RuleId } from "./areas/reviews/advice";
 import type { SectionId } from "./shell/types";
-import type { PaidTier, Tier } from "./areas/workspace/plan";
+import type { PaidTier } from "./areas/workspace/plan";
 import type {
   SlackConnectFailure,
   SlackInstallFailure,
@@ -253,9 +253,9 @@ export type AnalyticsEvents = {
   // of its own, or another), and why creating it failed.
   ontology_step_shown: { step: WizardStepId; first: boolean };
   ontology_create_failed: { reason: "no_subscription" | Refusal };
-  // Its review found the workspace's databases paused by Helix's billing
-  // (its gate), so it offered billing, never a new database.
-  ontology_database_paused: { gate: WorkspaceGate };
+  // Its review found the workspace's databases paused, so it offered no new
+  // one.
+  ontology_database_paused: undefined;
   // Its company step: a site researched, with whether a page could be read
   // and how many questions came back, or why not; then a goal drafted from
   // it, or why not. Never the domain, the answers or the goal.
@@ -592,7 +592,12 @@ export type AnalyticsEvents = {
 
   // Settings and the account.
   ai_provider_saved: { kind: FoundryAiProviderKind | "default" };
-  upgrade_clicked: { tier: PaidTier; from: Tier };
+  // From where the workspace stands: a paid plan it switches from, or Free,
+  // a trial scheduled or running, or an ended plan.
+  upgrade_clicked: {
+    tier: PaidTier;
+    from: PaidTier | "free" | "scheduled" | "trial" | "ended";
+  };
   plan_cancelled: undefined;
   plan_resumed: undefined;
   billing_portal_opened: undefined;
@@ -1389,7 +1394,7 @@ const ENDS: { [J in Job]: Partial<Record<Status[J], End<J> | null>> } = {
     ready: (p, l) => loadReady(p, l, "ready"),
     partial: (p, l) => loadReady(p, l, "partial"),
     // Its newest job says why: a spending cap, its tables synced again
-    // while it ran, Helix's billing gate pausing its database's queries
+    // while it ran, its database's queries paused
     // (the WFE's words, PAUSED_QUERIES, as loadPaused reads them), or else.
     failed: (_, l) => {
       const job = l.jobs?.[0];

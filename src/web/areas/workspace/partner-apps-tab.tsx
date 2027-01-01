@@ -82,7 +82,7 @@ function Installs() {
       notify(`Revoked ${i.app?.name || "the app"}.`);
       setRevoking(undefined);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setPending(false);
     }

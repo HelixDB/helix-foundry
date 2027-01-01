@@ -95,7 +95,7 @@ func (f *planFixture) version(genID, tag, status string) *model.OntologyVersion 
 // claim leases the generation id, which must be the only one due.
 func (f *planFixture) claim(t *testing.T, id string) {
 	t.Helper()
-	claimed, err := f.db.ClaimOntologyGeneration(context.Background(), "worker-1", time.Minute, model.OntologyAnyLane)
+	claimed, err := f.db.ClaimOntologyGeneration(context.Background(), "worker-1", time.Minute, model.OntologyAnyLane, 100)
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 	require.Equal(t, id, claimed.ID)

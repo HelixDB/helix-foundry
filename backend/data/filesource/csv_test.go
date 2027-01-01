@@ -40,6 +40,29 @@ func TestCSVReading(t *testing.T) {
 	}
 }
 
+// A quote that opens a TSV value without closing it is text: TSV has no quoting.
+func TestTSVStrayQuote(t *testing.T) {
+	r := scanAll(t, tempFile(t, "x.tsv", []byte("id\ttitle\tn\r\n1\t\"Best\" mug\t3\n2\t\"tin\t4\n3\t\"two\r\nlines \"\"q\"\"\"\t5\n")))
+	require.Equal(t, []string{`{"id":1,"title":"\"Best\" mug","n":3}`, `{"id":2,"title":"\"tin","n":4}`, `{"id":3,"title":"two\nlines \"q\"","n":5}`}, r.raw)
+	err := scanErr(t, DefaultLimits, tempFile(t, "y.tsv", []byte("a\n\"x\" y\n\n1\t2\n")))
+	require.Equal(t, "y.tsv record 2: line 4 has 2 fields; the header has 1", err.Error())
+}
+
+// Reading ahead past a stray quote must not cost a later row anything.
+func TestTSVStrayQuoteLookahead(t *testing.T) {
+	last := func(limit, fillers int, tail string) string {
+		lim := DefaultLimits
+		lim.MaxRecordBytes = limit
+		body := "a\tb\n\"open\t1\n" + strings.Repeat("12345678\t1\n", fillers) + tail
+		r := scanWith(t, lim, tempFile(t, "x.tsv", []byte(body)))
+		return r.raw[len(r.raw)-1]
+	}
+	require.Equal(t, `{"a":"x","b":"ok"}`, last(64, 5, "x\t\"ok\"\n"))
+	require.Equal(t, `{"a":"x","b":"two\nlines"}`, last(64, 4, "x\t\"two\nlines\"\n"))
+	long := strings.Repeat("y", 80_000)
+	require.Equal(t, `{"a":"`+long+`","b":1}`, last(100_000, 9090, long+"\t1\n"))
+}
+
 func TestCSVHeader(t *testing.T) {
 	r := scanAll(t, tempFile(t, "x.csv", []byte(" id , ,name,name,,name_2\n1,2,3,4,5,6\n")))
 	require.Equal(t, []string{"id", "column_2", "name", "name_2", "column_5", "name_2_2"}, colNames(r.cols))

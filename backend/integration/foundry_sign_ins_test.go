@@ -296,7 +296,6 @@ func TestConnectSignsIn(t *testing.T) {
 		assert.Equal(t, "2023-11-14T22:28:20Z", got["expires_at"])
 		assert.Equal(t, "github", got["kind"])
 		assert.Equal(t, "GitHub", got["display_name"])
-		assert.Equal(t, true, got["available"])
 		assert.Contains(t, got["next"], "xdg-open")
 		assert.Contains(t, got["next"], toolFoundryGetSignIn)
 		assert.Equal(t, []string{"ListConnectorKinds", "CreateConnector", "StartConnectorSignIn"}, authorized)

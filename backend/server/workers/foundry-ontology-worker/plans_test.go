@@ -150,7 +150,7 @@ func TestProposals(t *testing.T) {
 				t.Fatal("a proposal never drafts")
 				return drafting.Result{}, nil
 			})
-			task.cfg.MaxTables, task.cfg.Agent.Limits = 50, config.AgentLimits{MaxUSD: 5, MaxSteps: 200, MaxWallSecs: 1200}
+			task.cfg.MaxTables, task.cfg.MaxDocumentSets, task.cfg.Agent.Limits = 50, 20, config.AgentLimits{MaxUSD: 5, MaxSteps: 200, MaxWallSecs: 1200}
 			task.plans = noPlans{samples: tc.samples, steps: tc.steps}
 			var asked *model.OntologyGeneration
 			planner := &capPlanner{plannerFunc: func(_ context.Context, g *model.OntologyGeneration) (drafting.Result, error) {

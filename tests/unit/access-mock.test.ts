@@ -1012,7 +1012,7 @@ describe("mock source grants", () => {
       Object.assign(config, { askSpentUsdMicros: 0 });
       // The workspace's hour, likewise.
       later(3_700_000);
-      for (const i of Array.from({ length: 30 }, (_, n) => n))
+      for (const i of Array.from({ length: 200 }, (_, n) => n))
         expect((await ask(call as typeof eve, `ada-hour${i}`)).status).toBe(
           200,
         );
@@ -1023,7 +1023,7 @@ describe("mock source grants", () => {
       );
       expect(
         (await ask(call as typeof eve, "ada-past")).body.message,
-      ).toContain("the workspace has asked 30 questions");
+      ).toContain("the workspace has asked 200 questions");
     });
 
     it("answers a question from what it holds, and keeps what it read", async () => {

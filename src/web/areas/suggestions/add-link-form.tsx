@@ -155,7 +155,7 @@ export function AddLinkSaved({
       await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
       navigate(paths.review(o, "ontology"));
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
       await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
     } finally {
       setPending(false);

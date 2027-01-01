@@ -9,7 +9,7 @@ import { auditRoutes, audited } from "./audit";
 import { authRoutes } from "./auth";
 import { automationRoutes } from "./automations";
 import { automationSuggestionRoutes } from "./automation-suggestions";
-import { billingRoutes } from "./billing";
+import { billingRoutes, planned } from "./billing";
 import { companyResearchRoutes } from "./company-research";
 import { dataRoutes } from "./data";
 import { dashboardRoutes } from "./dashboards";
@@ -58,8 +58,9 @@ onConfig(() => {
 // (e.g. ./connectors.ts exporting connectorRoutes) and spreads it in here.
 // Each route must also be on the /papi allowlist to be reachable from the app.
 // Foundry's routes run source grants' access check first (./access.ts), then
-// Settings › Roles' (./roles.ts), and the changes ./audit.ts records are
-// written to the audit log once they succeed.
+// Settings › Roles' (./roles.ts), then the workspace's plan's
+// (./billing.ts), and the changes ./audit.ts records are written to the
+// audit log once they succeed.
 export const routes: MockRoute[] = [
   ...authRoutes,
   ...feedbackRoutes,
@@ -97,4 +98,4 @@ export const routes: MockRoute[] = [
   ...gmailDraftRoutes,
   ...relayRoutes,
   ...partnerAppRoutes,
-].map((route) => audited(guarded(roled(route))));
+].map((route) => audited(guarded(roled(planned(route)))));

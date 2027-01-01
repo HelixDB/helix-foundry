@@ -58,11 +58,7 @@ INSERT INTO a_orders VALUES (1, 1); INSERT INTO b_lines VALUES (1, 1);`)
 	require.NoError(t, err)
 	require.NoError(t, db.CreateConnector(ctx, &model.Connector{ID: connectorID, WorkspaceID: ws, Kind: "postgres", Name: "Warehouse",
 		Config: settings, SecretCiphertext: sealed, SecretKeyID: keyID, SecretHint: "…"}))
-	plans := config.DefaultPlans()
-	for i := range plans {
-		plans[i].Kinds = append(plans[i].Kinds, "postgres")
-	}
-	planCatalog, err := foundryplan.NewCatalog(plans, nil)
+	planCatalog, err := foundryplan.NewCatalog(config.DefaultPlans())
 	require.NoError(t, err)
 	bucket := &syncBucket{objects: map[string][]byte{}}
 	s := &syncer.Syncer{

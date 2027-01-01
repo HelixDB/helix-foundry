@@ -5,6 +5,7 @@ import {
   type CsrfTokenResponse,
 } from "../shared/csrf-contract";
 import { LOCAL, SELF_HOSTED } from "../shared/deployment";
+import { FOUNDRY_PLAN_ENDED, PAUSED_QUERIES } from "../shared/wfe";
 import { signInPath } from "../shared/return-path";
 import { SESSION_EXPIRES_HEADER } from "../shared/session-contract";
 import { signedOut, type Refusal } from "./analytics";
@@ -28,6 +29,34 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+}
+
+/**
+ * Whether the WFE refused an action for `reason`, a google.rpc.ErrorInfo's.
+ *
+ * @example
+ * refusedFor(new ApiError("…", 400, 9, [{ reason: "FOUNDRY_PLAN_ENDED" }]), "FOUNDRY_PLAN_ENDED"); // true
+ * refusedFor(new TypeError("Failed to fetch"), "FOUNDRY_PLAN_ENDED"); // false
+ */
+export const refusedFor = (e: unknown, reason: string): boolean =>
+  e instanceof ApiError &&
+  (e.details || []).some(
+    (d) =>
+      !!d &&
+      typeof d === "object" &&
+      (d as { reason?: unknown }).reason === reason,
+  );
+
+// Who hears of an action refused because the workspace's plan has ended: the
+// shell, which says so once, whichever page asked (PlanRefused).
+const planEndedListeners = new Set<(message: string) => void>();
+/**
+ * Calls `heard` with the WFE's words each time it refuses an action because
+ * the workspace's plan has ended, until the function it returns is called.
+ */
+export function onPlanEnded(heard: (message: string) => void) {
+  planEndedListeners.add(heard);
+  return () => void planEndedListeners.delete(heard);
 }
 
 /**
@@ -203,13 +232,17 @@ export async function api<T = any>(
       ? undefined
       : await res.json().catch(() => (res.ok ? undefined : null));
   if (res.status === 401 && signIn) goToSignIn();
-  if (!res.ok)
-    throw new ApiError(
+  if (!res.ok) {
+    const refusal = new ApiError(
       data?.message || data?.error || "Request failed",
       res.status,
       data?.code,
       Array.isArray(data?.details) ? data.details : undefined,
     );
+    if (refusedFor(refusal, FOUNDRY_PLAN_ENDED))
+      for (const heard of planEndedListeners) heard(refusal.message);
+    throw refusal;
+  }
   return data as T;
 }
 
@@ -242,18 +275,29 @@ export const capitalised = (message: string) =>
     ? message.charAt(0).toUpperCase() + message.slice(1)
     : message;
 
+/** What Foundry says of a database that takes no queries, whatever paused it. */
+export const QUERIES_PAUSED =
+  "Queries on this database are paused. Contact Helix to turn them back on.";
+
 /**
  * A WFE message as a sentence: capitalised, with a period. Copy the WFE
  * writes as a full sentence (ending in . ! or ?), as for a workspace's own
- * AI provider, stays as written: it may start with a model's name.
+ * AI provider, stays as written: it may start with a model's name. Its words
+ * for paused queries, a refusal's or a job's error, are QUERIES_PAUSED: they
+ * name a billing nobody has in Foundry.
  *
  * @example
+ * sentence("queries are paused: the workspace has no active plan"); // QUERIES_PAUSED
  * sentence("the load is gone"); // "The load is gone."
  * sentence("events/a.jsonl record 12: not a JSON object"); // "events/a.jsonl record 12: not a JSON object."
  * sentence("claude-opus-5-5 can’t do what this task needs (tool calls or structured answers)."); // unchanged
  */
 export const sentence = (message: string) =>
-  /[.!?]$/.test(message) ? message : capitalised(message) + ".";
+  PAUSED_QUERIES.test(message)
+    ? QUERIES_PAUSED
+    : /[.!?]$/.test(message)
+      ? message
+      : capitalised(message) + ".";
 
 // What a browser's fetch throws when the request never reached the site.
 const UNREACHED =
@@ -264,8 +308,10 @@ const UNREACHED =
  * request that never reached Foundry says to check the connection; an
  * answer with nothing to say, or an error of the page's own code (a
  * TypeError and the like), says to try again; any other is the message as a
- * sentence (the WFE's and the site's own say what happened). Nothing, as
- * when a query hasn't failed, is "".
+ * sentence (the WFE's and the site's own say what happened). An action
+ * refused because the plan has ended says only why here, its first sentence:
+ * the shell says the rest and what to do (onPlanEnded). Nothing, as when a
+ * query hasn't failed, is "".
  *
  * @example
  * errorText(new ApiError("permission denied", 403)); // "Permission denied."
@@ -279,6 +325,8 @@ export function errorText(e: unknown): string {
   if (e instanceof TypeError && UNREACHED.test(e.message))
     return "Couldn’t reach Helix Foundry. Check your connection and try again.";
   const message = e instanceof Error ? e.message.trim() : "";
+  if (refusedFor(e, FOUNDRY_PLAN_ENDED))
+    return sentence(message.split(". ")[0]!);
   return !message ||
     message === "Request failed" ||
     (!(e instanceof ApiError) &&

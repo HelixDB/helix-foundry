@@ -80,6 +80,7 @@ import {
   LOCAL_TOKEN,
   membership,
   onReset,
+  hostedLimit,
 } from "../state";
 import { answerWords, checkAnswers } from "../agent-questions";
 import { takesPieces } from "../event-pieces";
@@ -109,6 +110,7 @@ import {
 } from "../../src/web/areas/automations/model";
 import { definitionChanges } from "../../src/web/areas/ontology/version-changes-model";
 import { automationRoutes, workspaceAutomations } from "./automations";
+import { PLAN_ENDED, stopped } from "./billing";
 import {
   VISUALS,
   dashboardRoutes,
@@ -198,8 +200,8 @@ import { BLOCKING } from "../../src/web/areas/reviews/queue";
 //   helix_foundry_get_question until it ends, both naming the question for
 //   the dock), then makes a dashboard of its answer's tables and charts at
 //   once, a tile each with the query it recorded; an answer with none makes
-//   nothing. A limit the Analyst keeps (30 questions an hour, the month's
-//   budget) is said to be the Analyst's;
+//   nothing. A limit the Analyst keeps (hosted: 200 questions an hour, the
+//   month's budget) is said to be the Analyst's;
 // - a question of the data about invoices, customers or accounts ("which
 //   customers …", "how many invoices …") goes to the Analyst the same way,
 //   with a sentence around its answer, never the answer again;
@@ -355,7 +357,7 @@ const STEP_MS = 400,
   MAX_TOKEN = 64,
   // A picked model's id at most (the backend's maxAgentModelChars).
   MAX_MODEL = 128,
-  PER_HOUR = 30,
+  PER_HOUR = hostedLimit(30),
   MAX_PENDING = 3,
   PAGE = 50,
   TURNS = 100,
@@ -690,6 +692,13 @@ const DELTAS = /(?:\s*\S+){1,4}\s*|\s+/g;
 function advance(t: StoredTurn) {
   const at = Date.now();
   if (t.status === "queued" && at >= t.at + t.stepMs) {
+    if (stopped(t.workspaceId)) {
+      t.status = "failed";
+      t.error = PLAN_ENDED;
+      t.finishedAt = now();
+      ended(t);
+      return;
+    }
     t.status = "running";
     t.attempts = 1;
     t.startedAt = iso(t.at + t.stepMs);
@@ -894,7 +903,7 @@ const toGroup = (g: StoredThreadGroup): FoundryAgentThreadGroup => ({
 });
 /** The longest group name, and how many groups a person keeps per workspace. */
 const GROUP_NAME_MAX = 80,
-  GROUPS_MAX = 50;
+  GROUPS_MAX = hostedLimit(50);
 /**
  * A group's name as the backend takes it: trimmed, 1 to 80 characters,
  * unique among the person's groups whatever its case (`except` is the one
@@ -2595,7 +2604,6 @@ function connect(a: Ask): Step[] {
       url: `${SITE}/data?${new URLSearchParams({ add: k.kind, workspace: a.ws })}`,
       kind: k.kind,
       display_name: display,
-      available: k.available !== false,
       next: `Give the user this link to open in a browser signed in to Foundry: it opens the ${display} form, where they enter the credentials and save. Then helix_foundry_list_connectors lists the new connector.`,
     })),
     said(
@@ -2985,7 +2993,7 @@ const questionRef = (ontologyId: string, q: FoundryQuestion) => ({
 
 /**
  * What Founder says when the Analyst refused its question: a limit the
- * Analyst keeps (30 questions an hour, the month's question budget; a
+ * Analyst keeps (200 questions an hour, the month's question budget; a
  * grantee's own 10 an hour and month's $10) is the limit on questions,
  * said in those words, not Founder's own. People never read the name
  * Analyst: Founder's answers from the data are its own.
@@ -2995,7 +3003,7 @@ function askRefusal(r: MockReply, o: StoredOntology, who: Who) {
   if (who === "grantee" && (r.status === 429 || /\bmonth\b/.test(message)))
     return `Your question was refused: ${message}. That's the limit on your questions, not on me.`;
   if (r.status === 429)
-    return "This workspace has asked its 30 questions of the data this hour: that limit is on questions, not on me. Ask again later.";
+    return "This workspace has asked as many questions of the data as it may this hour: that limit is on questions, not on me. Ask again later.";
   if (/\bmonth\b/.test(message))
     return "This workspace has used the month's budget for questions of the data: that limit is on questions, not on me. It starts again next month.";
   if (/\bno load to ask\b/.test(message))

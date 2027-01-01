@@ -4,7 +4,6 @@ import type { Connector } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
 import { Button } from "../../kit";
 import { useWorkspace } from "../../ui";
-import { ProGate, isProRequired } from "../workspace/pro-gate";
 import { createConnector, updateConnector } from "./data-api";
 import { EventSourceSend } from "./event-source-send";
 import { eventsConfig } from "./model";
@@ -186,14 +185,11 @@ export function EventSourceForm({
           {connector ? "Save changes" : `Create ${noun}`}
         </Button>
       </form>
-      {error &&
-        (isProRequired(error) ? (
-          <ProGate feature={clay ? "Clay sources" : "API sources"} />
-        ) : (
-          <p role="alert" className="error-box">
-            {errorText(error)}
-          </p>
-        ))}
+      {error && (
+        <p role="alert" className="error-box">
+          {errorText(error)}
+        </p>
+      )}
     </div>
   );
 }

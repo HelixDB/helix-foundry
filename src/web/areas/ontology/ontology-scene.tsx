@@ -23,6 +23,31 @@ export type FeedItem = {
 };
 export type FeedStep = { label: string; status: "pending" | "active" | "done" };
 
+// Tables, documents: a load of an install's may read thousands of either.
+const GROUP_ROWS = 20;
+const FIRST: Partial<Record<FeedItem["status"], number>> = {
+  loading: 0,
+  unread: 1,
+  pending: 2,
+};
+
+/**
+ * The rows a group shows, and how many more it holds: all of them up to 20,
+ * else 20, those being read first, then those not read, then those waiting.
+ *
+ * @example
+ * feedRows(["ready", "loading"].map((status) => ({ id: status, name: status, source: "documents", status }))).more; // 0
+ */
+export function feedRows(items: FeedItem[]) {
+  const shown =
+    items.length <= GROUP_ROWS
+      ? items
+      : items
+          .toSorted((a, b) => (FIRST[a.status] ?? 3) - (FIRST[b.status] ?? 3))
+          .slice(0, GROUP_ROWS);
+  return { shown, more: items.length - shown.length };
+}
+
 // A logo, else (a wordmark or none) the database icon.
 function SourceMark({ source }: { source: string }) {
   const { url, wordmark } = sourceMark(source, useCurrentTheme());
@@ -84,6 +109,7 @@ export function DataFeed({
             const source = rows[0]!.source;
             const done = rows.filter((r) => r.status === "ready");
             const total = done.reduce((n, r) => n + (r.rows || 0), 0);
+            const { shown, more } = feedRows(rows);
             // One unit per header: tables while any is loading, then records
             // (or the items themselves when they carry no row counts).
             const all = done.length === rows.length,
@@ -102,7 +128,7 @@ export function DataFeed({
                   </small>
                 </h4>
                 <ul>
-                  {rows.map((item, i) => (
+                  {shown.map((item, i) => (
                     <li
                       key={item.id}
                       className={`feed-item is-${item.status}`}
@@ -127,13 +153,21 @@ export function DataFeed({
                         ) : item.status === "loading" ? (
                           <span className="feed-shimmer" />
                         ) : item.status === "pending" ? (
-                          "Queued"
+                          "Waiting"
                         ) : item.status === "unread" ? (
                           "Not read"
                         ) : null}
                       </span>
                     </li>
                   ))}
+                  {more > 0 && (
+                    <li className="feed-item">
+                      <span />
+                      <span className="feed-item-name">
+                        and {number(more)} more
+                      </span>
+                    </li>
+                  )}
                 </ul>
               </section>
             );

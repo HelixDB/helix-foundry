@@ -51,6 +51,7 @@ const (
 	errCodeInternal           stableToolError = "internal_error"
 	errCodeFailedPrecondition stableToolError = "failed_precondition"
 	errCodeFoundryProRequired stableToolError = "foundry_pro_required"
+	errCodeFoundryPlanEnded   stableToolError = "foundry_plan_ended"
 	errCodeAccountNeedsSignIn stableToolError = "account_needs_sign_in"
 	errCodeResourceExhausted  stableToolError = "resource_exhausted"
 	errCodeAlreadyExists      stableToolError = "already_exists"
@@ -64,6 +65,9 @@ const (
 type detailedToolError struct {
 	code    stableToolError
 	message string
+	// planOf is the Workspace whose Foundry plan ended, for foundry_plan_ended
+	// alone: callFoundryTool links its plan page.
+	planOf string
 }
 
 func (e detailedToolError) Error() string { return string(e.code) + ": " + e.message }
@@ -101,11 +105,17 @@ func stableErrorCode(err error) stableToolError {
 		return errCodeBackendUnavailable
 	case codes.FailedPrecondition:
 		for _, detail := range status.Convert(err).Details() {
-			if info, ok := detail.(*errdetails.ErrorInfo); ok && info.GetReason() == "FOUNDRY_PRO_REQUIRED" {
-				return errCodeFoundryProRequired
+			info, ok := detail.(*errdetails.ErrorInfo)
+			if !ok {
+				continue
 			}
-			// A connector signed in at its provider whose account needs signing in again.
-			if info, ok := detail.(*errdetails.ErrorInfo); ok && info.GetReason() == "ACCOUNT_NEEDS_SIGN_IN" {
+			switch info.GetReason() {
+			case "FOUNDRY_PRO_REQUIRED":
+				return errCodeFoundryProRequired
+			case "FOUNDRY_PLAN_ENDED":
+				return errCodeFoundryPlanEnded
+			case "ACCOUNT_NEEDS_SIGN_IN":
+				// A connector signed in at its provider whose account needs signing in again.
 				return errCodeAccountNeedsSignIn
 			}
 		}

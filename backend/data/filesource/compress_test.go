@@ -150,7 +150,7 @@ func TestBudgetReaderBoundsMemory(t *testing.T) {
 		"csv unbalanced quote": {
 			data: repeat([]byte("a,b\n1,\"5"), "x\n", gib),
 			run: func(br *budgetReader) error {
-				recs, err := newCSVRecords(br, "x.csv", DefaultLimits.MaxRecordBytes, 1000)
+				recs, err := newCSVRecords(br, "x.csv", DefaultLimits.MaxRecordBytes, 1000, false)
 				require.NoError(t, err)
 				_, err = recs.next()
 				return err
@@ -159,7 +159,7 @@ func TestBudgetReaderBoundsMemory(t *testing.T) {
 		"csv newline-free line": {
 			data: repeat([]byte("a,b\n"), "x", gib),
 			run: func(br *budgetReader) error {
-				recs, err := newCSVRecords(br, "x.csv", DefaultLimits.MaxRecordBytes, 1000)
+				recs, err := newCSVRecords(br, "x.csv", DefaultLimits.MaxRecordBytes, 1000, false)
 				require.NoError(t, err)
 				_, err = recs.next()
 				return err

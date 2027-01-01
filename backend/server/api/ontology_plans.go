@@ -87,7 +87,7 @@ func (s *Service) planWriterOf(ctx context.Context, workspaceID string, manager 
 func (s *Service) planDeps() draftplan.Deps {
 	return draftplan.Deps{
 		Store: s.deps.DB, AI: &ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI, Plans: s.deps.AIPlans},
-		MaxTables: s.deps.Cfg.Foundry.Ontology.MaxTables,
+		MaxTables: s.deps.Cfg.Foundry.Ontology.MaxTables, MaxDocumentSets: s.deps.Cfg.Foundry.Ontology.MaxDocumentSets,
 	}
 }
 
@@ -1028,7 +1028,7 @@ func (s *Service) planResponse(ctx context.Context, ontologyID, planID string) (
 		Id: plan.ID, OntologyId: plan.OntologyID, State: string(plan.State), Revision: int32(plan.Revision), Plan: draftPlanToProto(plan.Plan),
 		ReviewAfterFirst: plan.ReviewAfterFirst, PauseRequested: plan.PauseRequested, MaxUsdMicros: plan.MaxUSDMicros, LoadWhenDone: plan.LoadWhenDone,
 		CreatedByUserId: plan.CreatedByUserID, CreatedAt: timestamppb.New(plan.CreatedAt), UpdatedAt: timestamppb.New(plan.UpdatedAt),
-		SpentUsdMicros: run.Spent(), MaxTables: int32(s.deps.Cfg.Foundry.Ontology.MaxTables),
+		SpentUsdMicros: run.Spent(), MaxTables: int32(max(s.deps.Cfg.Foundry.Ontology.MaxTables, 0)),
 	}
 	for _, f := range []struct{ src, dst *string }{{plan.BaseVersionID, &out.BaseVersionId}, {plan.ProposedByGenerationID, &out.ProposedByGenerationId},
 		{plan.DriverUserID, &out.DriverUserId}} {

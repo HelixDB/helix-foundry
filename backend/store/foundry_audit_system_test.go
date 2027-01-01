@@ -433,7 +433,7 @@ func TestAuditGenerationEnded(t *testing.T) {
 	}
 	claim := func(gen *model.OntologyGeneration) {
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, gen, 10))
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane, 100)
 		require.NoError(t, err)
 		require.Equal(t, gen.ID, claimed.ID)
 	}
@@ -444,7 +444,7 @@ func TestAuditGenerationEnded(t *testing.T) {
 		Status: model.OntologyGenerationFailed, RetryAt: ptr(time.Now().Add(-time.Second)), Error: "busy",
 	}), "a retry")
 	assert.Empty(t, systemAudit(t, db, ws), "a retry is no end")
-	claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
+	claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane, 100)
 	require.NoError(t, err)
 	require.Equal(t, failed.ID, claimed.ID)
 	require.NoError(t, db.FinishOntologyGeneration(ctx, failed.ID, "worker-1", model.OntologyGenerationOutcome{

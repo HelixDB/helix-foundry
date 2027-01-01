@@ -19,7 +19,6 @@ import {
 } from "../http";
 import { escape, page, send } from "../pages";
 import { config, db, displayName, onReset } from "../state";
-import { isFoundryPro, proRequired } from "./billing";
 import {
   access,
   addSignedInConnector,
@@ -272,8 +271,6 @@ export const signInRoutes: MockRoute[] = [
           `connecting ${kinds.find((k) => k.name === kind)?.displayName || "this kind"} by signing in isn't offered here`,
         );
       const k = kinds.find((x) => x.name === kind)!;
-      if (k.requiresPro && !isFoundryPro(ws))
-        return proRequired(ws, `${k.displayName} connectors need Foundry Pro`);
       // Tables are left out of a connector, once connected, never a
       // sign-in: refused rather than dropped.
       if (body.config?.excludedTables?.tables?.length)

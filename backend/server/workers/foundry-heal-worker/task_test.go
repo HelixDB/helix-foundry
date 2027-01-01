@@ -103,6 +103,8 @@ func (workspaces) Deleting(ctx context.Context, q store.Executor, id string) (bo
 	return deleting, err
 }
 
+func (workspaces) Stopped(string) string { return "FALSE" }
+
 // id26 pads tag to a 26-character id.
 func id26(tag string) string { return tag + strings.Repeat("0", 26-len(tag)) }
 

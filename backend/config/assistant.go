@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // AutomationsConfig drives automations (package automation,
@@ -38,11 +40,12 @@ type AutomationsConfig struct {
 	// WatchBatch how many look in one tick.
 	WatchEvery time.Duration `koanf:"watch_every"`
 	WatchBatch int           `koanf:"watch_batch"`
-	// MaxPerWorkspace is how many automations a workspace keeps.
-	MaxPerWorkspace int `koanf:"max_per_workspace"`
+	// MaxPerWorkspace is how many automations a workspace keeps. It,
+	// RunsPerDay and MonthlyUSD may be -1, no cap, on a self-hosted install.
+	MaxPerWorkspace model.Cap `koanf:"max_per_workspace"`
 	// RunsPerDay is how many runs a workspace's automations start in any 24
 	// hours; past it a trigger's run is recorded skipped, and Run now refused.
-	RunsPerDay int `koanf:"runs_per_day"`
+	RunsPerDay model.Cap `koanf:"runs_per_day"`
 	// MonthlyUSD is a workspace's monthly budget for its automations'
 	// Assistant steps, reserved as each turn is claimed; MaxUSD caps one
 	// step's turn; MaxRunning is how many of those turns run at once.
@@ -74,15 +77,15 @@ func (a AutomationsConfig) MaxMicros() int64 { return int64(math.Round(a.MaxUSD 
 
 // MonthlyMicros is a workspace's monthly automations budget, in millionths
 // of a US dollar.
-func (a AutomationsConfig) MonthlyMicros() int64 { return int64(math.Round(a.MonthlyUSD * 1e6)) }
+func (a AutomationsConfig) MonthlyMicros() model.Cap { return capMicros(a.MonthlyUSD) }
 
 // validate checks what the API and both workers read: the caps.
 func (a AutomationsConfig) validate() error {
 	switch {
-	case a.MaxPerWorkspace < 1 || a.RunsPerDay < 1 || a.MaxRunning < 1 || a.PauseAfterFailures < 1:
+	case a.MaxPerWorkspace == 0 || a.RunsPerDay == 0 || a.MaxRunning < 1 || a.PauseAfterFailures < 1:
 		return fmt.Errorf("foundry.automations max_per_workspace, runs_per_day, max_running and pause_after_failures must be positive")
-	case a.MaxUSD <= 0 || a.MonthlyUSD < a.MaxUSD:
-		return fmt.Errorf("foundry.automations.max_usd must be positive, and monthly_usd at least it")
+	case a.MaxUSD <= 0 || a.MonthlyUSD > 0 && a.MonthlyUSD < a.MaxUSD:
+		return fmt.Errorf("foundry.automations.max_usd must be positive, and monthly_usd at least it, or 0 to spend nothing")
 	}
 	return nil
 }
@@ -116,10 +119,11 @@ type AssistantConfig struct {
 	MaxWallSecs int     `koanf:"max_wall_secs"`
 	// PerHour is how many messages one user may send in an hour;
 	// MonthlyUSD a workspace's monthly budget, reserved as each turn is
-	// claimed; MaxRunning its turns at once.
-	PerHour    int     `koanf:"per_hour"`
-	MonthlyUSD float64 `koanf:"monthly_usd"`
-	MaxRunning int     `koanf:"max_running"`
+	// claimed; MaxRunning its turns at once. PerHour and MonthlyUSD may be
+	// -1, no cap, on a self-hosted install.
+	PerHour    model.Cap `koanf:"per_hour"`
+	MonthlyUSD float64   `koanf:"monthly_usd"`
+	MaxRunning int       `koanf:"max_running"`
 	// ContextTokens is about how much of the transcript a call sends: the
 	// oldest turns past it are left out (the first message stays).
 	ContextTokens int `koanf:"context_tokens"`
@@ -132,7 +136,7 @@ type AssistantConfig struct {
 func (a AssistantConfig) MaxMicros() int64 { return int64(math.Round(a.MaxUSD * 1e6)) }
 
 // MonthlyMicros is a workspace's monthly budget, in millionths of a US dollar.
-func (a AssistantConfig) MonthlyMicros() int64 { return int64(math.Round(a.MonthlyUSD * 1e6)) }
+func (a AssistantConfig) MonthlyMicros() model.Cap { return capMicros(a.MonthlyUSD) }
 
 // AttemptTimeout bounds one attempt of a turn: its wall time and a minute
 // for its last tool call and settling.
@@ -144,9 +148,9 @@ func (a AssistantConfig) validate() error {
 	switch {
 	case a.MaxUSD <= 0 || a.MaxSteps < 1 || a.MaxWallSecs < 1:
 		return fmt.Errorf("foundry.agent max_usd, max_steps and max_wall_secs must be positive")
-	case a.MonthlyUSD < a.MaxUSD:
-		return fmt.Errorf("foundry.agent.monthly_usd must be at least max_usd")
-	case a.PerHour < 1 || a.MaxRunning < 1 || a.MaxPendingActions < 1:
+	case a.MonthlyUSD > 0 && a.MonthlyUSD < a.MaxUSD:
+		return fmt.Errorf("foundry.agent.monthly_usd must be at least max_usd, or 0 to spend nothing")
+	case a.PerHour == 0 || a.MaxRunning < 1 || a.MaxPendingActions < 1:
 		return fmt.Errorf("foundry.agent per_hour, max_running and max_pending_actions must be positive")
 	case a.ContextTokens < 8000:
 		return fmt.Errorf("foundry.agent.context_tokens must be at least 8000")

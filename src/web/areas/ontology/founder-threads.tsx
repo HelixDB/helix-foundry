@@ -59,10 +59,11 @@ import {
   changeThreads,
   createThreadGroup,
   deleteAgentThread,
+  moreThreads,
 } from "../agent/queries";
 import { readAccess } from "../workspace/access-model";
 import { useAreaAccess } from "../workspace/roles-access";
-import { AskThreads } from "./ask-threads";
+import { AskThreads, ShowMore } from "./ask-threads";
 import { askOntologyId, threadsOf } from "./ask-model";
 import {
   SIDE_BY_SIDE,
@@ -75,7 +76,7 @@ import {
   type FounderThread,
 } from "./founder-model";
 import { withLoad } from "./model";
-import { ontologyQueries, questionQueries } from "./queries";
+import { moreQuestions, ontologyQueries, questionQueries } from "./queries";
 import {
   GROUPS_MAX,
   GROUP_NAME_MAX,
@@ -222,7 +223,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
     try {
       await deleteAgentThread(ws, id);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
       return;
     } finally {
       setDeleting(null);
@@ -235,7 +236,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
   };
   const change = (c: ThreadChange) =>
     void changeThreads(qc, ws, c).catch((e: unknown) =>
-      notify(errorText(e), true),
+      notify(errorText(e), e),
     );
   const patch = (id: string, p: Parameters<typeof moveTo>[1]) => {
     const t = list?.find((x) => x.id === id);
@@ -260,7 +261,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
       const g = await createThreadGroup(qc, ws, value.trim());
       if (n.move) patch(n.move, { kind: "group", id: g.id });
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     }
   };
   const newGroup = (move?: string) =>
@@ -476,6 +477,12 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
               />
             )}
           </section>
+        )}
+        {/* Under Settled, where most of what is older goes. */}
+        {data?.nextPageToken && (
+          <ShowMore read={() => moreThreads(qc, ws)}>
+            Show older threads
+          </ShowMore>
         )}
       </nav>
       {menu && (
@@ -898,6 +905,7 @@ function useEarlierQuestions(o: string) {
   });
   return {
     threads: o ? threadsOf(list.data?.questions || []) : [],
+    more: !!list.data?.nextPageToken,
     error: o && list.isError ? list.error : null,
     refetch: () => void list.refetch(),
   };
@@ -914,7 +922,9 @@ function EarlierQuestions({
   open: string;
   onNavigate?: () => void;
 }) {
-  const [params] = useSearchParams();
+  const [params] = useSearchParams(),
+    { id: ws } = useWorkspace(),
+    qc = useQueryClient();
   if (earlier.error)
     return (
       <p className="ak-threads-note" role="alert">
@@ -962,6 +972,11 @@ function EarlierQuestions({
           );
         })}
       </ul>
+      {earlier.more && (
+        <ShowMore read={() => moreQuestions(qc, ws, o)}>
+          Show older questions
+        </ShowMore>
+      )}
     </div>
   );
 }

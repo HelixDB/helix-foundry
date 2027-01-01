@@ -63,6 +63,7 @@ import { GMAIL_LINK_TEXT } from "../../../shared/gmail-link";
 import type { DockSeed } from "../../shell/context";
 import { activeSection } from "../../shell/nav";
 import { recordQuestionAsked } from "../../shell/star-prompt";
+import { PlanEnded, usePlanEnded } from "../workspace/plan-ended";
 import { useAreaAccess, ViewOnly } from "../workspace/roles-access";
 import { composing, useWorkspace } from "../../ui";
 import { loadVersion } from "../ontology/model";
@@ -444,7 +445,7 @@ export function RuntimeLine({
       );
       notify(`New Founder threads run on ${RUNTIMES.api.on}.`);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setMoving(false);
     }
@@ -2043,13 +2044,13 @@ function MailChatNote({
  * says so, and the workspace's AI setting (which it can't read) isn't read.
  */
 // The composer where the user's role may chat: at View in Founder
-// (Settings › Roles) its threads read, and it says why it sends nothing.
+// (Settings › Roles) its threads read, and it says why it sends nothing. So
+// it does once the workspace's plan has ended.
 export function Composer(props: Parameters<typeof FounderComposer>[0]) {
-  return useAreaAccess("founder") === "edit" ? (
-    <FounderComposer {...props} />
-  ) : (
-    <ViewOnly area="founder" />
-  );
+  const access = useAreaAccess("founder"),
+    ended = usePlanEnded();
+  if (access !== "edit") return <ViewOnly area="founder" />;
+  return ended ? <PlanEnded why={ended} /> : <FounderComposer {...props} />;
 }
 
 function FounderComposer({

@@ -13,10 +13,13 @@ import (
 )
 
 // DueFoundryAutomationSchedules returns up to limit active schedules whose
-// time came, outside a backoff, earliest first.
+// time came, outside a backoff, earliest first. None of a workspace that may
+// start no work (Workspaces.Stopped): one whose time came meanwhile fires
+// once when it may again.
 func (s *mysqlDB) DueFoundryAutomationSchedules(ctx context.Context, limit int) ([]*model.FoundryAutomation, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryAutomationColumns+`
 FROM foundry_automations WHERE status='active' AND next_fire_at <= NOW(6) AND (backoff_until IS NULL OR backoff_until <= NOW(6))
+  AND NOT `+s.workspaces.Stopped("foundry_automations.workspace_id")+`
 ORDER BY next_fire_at, id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -26,11 +29,13 @@ ORDER BY next_fire_at, id LIMIT ?`, limit)
 
 // WatchedFoundryAutomations returns up to limit active event triggers that
 // haven't looked for ended work in every, outside a backoff, those that
-// looked longest ago first.
+// looked longest ago first. None of a workspace that may start no work
+// (Workspaces.Stopped).
 func (s *mysqlDB) WatchedFoundryAutomations(ctx context.Context, every time.Duration, limit int) ([]*model.FoundryAutomation, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryAutomationColumns+`
 FROM foundry_automations WHERE status='active' AND trigger_kind IN `+foundryAutomationEventKinds+`
   AND (checked_at IS NULL OR checked_at <= NOW(6) - INTERVAL ? MICROSECOND) AND (backoff_until IS NULL OR backoff_until <= NOW(6))
+  AND NOT `+s.workspaces.Stopped("foundry_automations.workspace_id")+`
 ORDER BY checked_at IS NOT NULL, checked_at, id LIMIT ?`, every.Microseconds(), limit)
 	if err != nil {
 		return nil, err

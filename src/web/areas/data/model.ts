@@ -1997,15 +1997,11 @@ export const catalogDescription = (entry: CatalogEntry, overHttp: boolean) =>
     ? "Push JSON from your own app into Foundry, over HTTP."
     : entry.description;
 
-/** A kind the workspace may add: its catalog entry, and whether its plan includes it. */
-export type Addable = CatalogEntry & { available: boolean };
-
 /**
  * The kinds the WFE offers (`offered`, its connector kinds: a local build's
- * query drops API sources), in the catalog's order, with whether the
- * workspace's plan includes each (`available: false` opens the Pro gate).
+ * query drops API sources), in the catalog's order.
  * A hosted database is offered while either of its engines is, as the
- * first of them offered, and available while either is. SharePoint Server
+ * first of them offered. SharePoint Server
  * needs the stamp's foundry-events door (`gateway`), and Clay a build that
  * offers it (`clay`, deployment.ts CLAY); a kind the catalog
  * doesn't hold is left out. `category` keeps one
@@ -2014,10 +2010,10 @@ export type Addable = CatalogEntry & { available: boolean };
  *
  * @example
  * addableKinds(
- *   [{ kind: "stripe" }, { kind: "snowflake", available: false }, { kind: "sharepoint_server" }],
+ *   [{ kind: "stripe" }, { kind: "snowflake" }, { kind: "sharepoint_server" }],
  *   { gateway: false },
- * ).map((k) => [k.kind, k.available]);
- * // [["snowflake", false], ["stripe", true]]
+ * ).map((k) => k.kind);
+ * // ["snowflake", "stripe"]
  * addableKinds([{ kind: "mysql" }], { gateway: false }).map(catalogSlug);
  * // ["mysql", "rds", "cloudsql", "azure", "planetscale"]
  * addableKinds([{ kind: "events" }, { kind: "clay" }], { gateway: true, overHttp: true, clay: true }).map(catalogSlug);
@@ -2026,7 +2022,7 @@ export type Addable = CatalogEntry & { available: boolean };
  * // ["events"]
  */
 export function addableKinds(
-  offered: readonly { kind: string; available?: boolean }[],
+  offered: readonly { kind: string }[],
   {
     gateway,
     category,
@@ -2040,15 +2036,14 @@ export function addableKinds(
     overHttp?: boolean;
     clay?: boolean;
   },
-): Addable[] {
-  const kinds = new Map(offered.map((k) => [k.kind, k])),
+): CatalogEntry[] {
+  const kinds = new Set(offered.map((k) => k.kind)),
     wanted = term.trim().toLowerCase();
-  return CATALOG.flatMap((entry): Addable[] => {
-    const engines = (
+  return CATALOG.flatMap((entry): CatalogEntry[] => {
+    const kind = (
       entry.provider ? DATABASE_PROVIDERS[entry.provider].kinds : [entry.kind]
-    ).flatMap((kind) => kinds.get(kind) ?? []);
-    const first = engines[0];
-    if (!first || (isGatewaySource(entry.kind) && !gateway)) return [];
+    ).find((k) => kinds.has(k));
+    if (!kind || (isGatewaySource(entry.kind) && !gateway)) return [];
     if (entry.kind === "clay" && !clay) return [];
     if (category && connectorCategory(entry.kind) !== category) return [];
     if (
@@ -2058,13 +2053,7 @@ export function addableKinds(
         .includes(wanted)
     )
       return [];
-    return [
-      {
-        ...entry,
-        kind: first.kind as ConnectorKindName,
-        available: engines.some((k) => k.available !== false),
-      },
-    ];
+    return [{ ...entry, kind }];
   });
 }
 
@@ -2092,7 +2081,7 @@ const FEATURED = [
  *   .map(catalogSlug);
  * // ["stripe", "snowflake"]
  */
-export function featuredFirst(kinds: readonly Addable[]) {
+export function featuredFirst(kinds: readonly CatalogEntry[]) {
   const featured = FEATURED.flatMap(
     (slug) => kinds.find((k) => catalogSlug(k) === slug) ?? [],
   );
@@ -2108,7 +2097,7 @@ export function featuredFirst(kinds: readonly Addable[]) {
  *   .map((g) => [g.label, g.kinds.map((k) => k.kind)]);
  * // [["Applications", ["stripe"]], ["From your agent", ["events"]]]
  */
-export function catalogGroups(kinds: readonly Addable[]) {
+export function catalogGroups(kinds: readonly CatalogEntry[]) {
   return CATALOG_GROUPS.map(({ group, label }) => ({
     group,
     label,
@@ -4088,6 +4077,12 @@ export const AMAZON_OPTIONAL_TABLES = [
     "Seller performance",
     "Order defect, late shipment and cancellation rates, A-to-z claims and chargebacks",
     "snapshot",
+  ],
+  [
+    "vat_transactions",
+    "VAT transactions",
+    "Each movement's tax country, VAT rate and invoice number, for all your stores in Europe, the UK, Saudi Arabia and the UAE, whichever marketplaces you choose",
+    "dated",
   ],
 ] as const;
 

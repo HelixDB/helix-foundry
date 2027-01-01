@@ -99,7 +99,7 @@ func (s *Service) StartConnectorSignIn(ctx context.Context, req *foundryv1.Start
 	if err := s.requireSignIn(ctx, workspaceID, caller.UserID, kind); err != nil {
 		return nil, err
 	}
-	if err := s.requireKind(ctx, workspaceID, kind); err != nil {
+	if err := requireOffered(catalog, kind); err != nil {
 		return nil, err
 	}
 	si := &foundrymodel.ConnectorSignIn{ID: id.New(), WorkspaceID: workspaceID, Kind: kind.Name(), CreatedByUserID: caller.UserID}

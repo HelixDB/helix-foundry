@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -71,6 +72,10 @@ type ConnectorsConfig struct {
 	CurrentKey    string `koanf:"current_key"`
 	PreviousKeyID string `koanf:"previous_key_id"`
 	PreviousKey   string `koanf:"previous_key"`
+	// Kinds are the connector kinds the deployment offers, the same on every
+	// plan. Name them where connectors are on; a connector of a kind left
+	// out stays, can't sync, and starts again once the kind is back.
+	Kinds []string `koanf:"kinds"`
 	// AllowPrivateHosts lets database connectors dial loopback and private
 	// addresses. Local installs only: hosted, it would open the host's own network to customers.
 	AllowPrivateHosts bool `koanf:"allow_private_hosts"`
@@ -89,12 +94,34 @@ type ConnectorsConfig struct {
 	GitHubAppInstallURL string `koanf:"github_app_install_url"`
 }
 
+// ConnectorKinds are every connector kind there is, in the order they show.
+func ConnectorKinds() []string {
+	return []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy",
+		"attio", "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift",
+		"databricks", "sap_hana", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "convex", "shopify", "klaviyo",
+		"meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "triple_whale", "paypal", "mollie", "sevdesk", "dealhub", "apollo",
+		"rest", "ebay", "clay", "events", "sharepoint_server"}
+}
+
 var iamRoleARN = regexp.MustCompile(`^arn:aws:iam::\d{12}:role/[\w+=,.@/-]+$`)
 
 // Enabled reports whether connector credentials can be sealed.
 func (c ConnectorsConfig) Enabled() bool { return c.CurrentKey != "" }
 
 func (c ConnectorsConfig) validate() error {
+	if c.Enabled() && len(c.Kinds) == 0 {
+		return fmt.Errorf("foundry.connectors.kinds must name the connector kinds the deployment offers")
+	}
+	known, seen := ConnectorKinds(), map[string]bool{}
+	for _, kind := range c.Kinds {
+		if !slices.Contains(known, kind) {
+			return fmt.Errorf("foundry.connectors.kinds names unknown connector kind %q", kind)
+		}
+		if seen[kind] {
+			return fmt.Errorf("foundry.connectors.kinds names %q twice", kind)
+		}
+		seen[kind] = true
+	}
 	if c.S3RoleARN != "" && !iamRoleARN.MatchString(c.S3RoleARN) {
 		return fmt.Errorf("foundry.connectors.s3_role_arn must be an IAM role ARN, like arn:aws:iam::123456789012:role/name")
 	}

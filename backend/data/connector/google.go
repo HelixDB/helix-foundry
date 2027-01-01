@@ -161,7 +161,7 @@ var googleTranscriptsStream = Stream{Name: "transcripts", Table: "files", Title:
 // document worker reads once, as it reads an uploaded PDF's.
 var googlePDFsStream = Stream{Name: "pdfs", Table: "files", Title: "PDFs", Format: PDF,
 	Description: "Each PDF of at most 3 MiB that the connection's user can open and download in Drive, as the file itself: " +
-		"its text is read once, page by page, as an uploaded PDF's is (up to 150 pages). A scan with no text layer, or an " +
+		"its text is read once, page by page, as an uploaded PDF's is. A scan with no text layer, or an " +
 		"encrypted or damaged PDF, is kept but has no text to read. A larger PDF gets no document, and its files row " +
 		"says too_large in document_exclusion."}
 
@@ -1065,8 +1065,11 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 	version, _ := f["version"].(string)
 	shown := sha256.Sum256([]byte(doc.name + "\x00" + doc.owner + "\x00" + doc.link))
 	revision := "1"
-	if f["mimeType"] == googleExcelType {
+	switch f["mimeType"] {
+	case googleExcelType:
 		revision = "2" // 1 showed the dates of officeEastAsian as numbers
+	case googleWordType:
+		revision = "2" // 1 dropped non-breaking hyphens and kept moved text twice
 	}
 	doc.version = revision + "|" + raw + "|" + version + "|" + hex.EncodeToString(shown[:8])
 	listed, _ := f["size"].(string)

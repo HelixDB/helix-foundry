@@ -576,9 +576,9 @@ func (a *FoundryAgentAction) Shown(now time.Time) FoundryAgentActionStatus {
 type FoundryAgentLimits struct {
 	// Since is the start of the budget's month.
 	Since     time.Time
-	CapMicros int64
+	CapMicros Cap
 	// PerHour is how many messages one principal may send in an hour.
-	PerHour int
+	PerHour Cap
 	// Running is how many of the workspace's turns may run at once.
 	Running int
 }

@@ -12,11 +12,6 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
-// MaxDocumentSets is the most document sets a generation reads: a
-// workspace's cap on the sets it creates, which the agent's turn is sized
-// for. A workspace that inherited more from its ontologies picks among them.
-const MaxDocumentSets = 20
-
 // Store is what resolving a draft's sources reads: the workspace's
 // connectors, their synced tables, its document sets and documents, and a
 // plan step's base generation. The backend's store is one.
@@ -123,18 +118,19 @@ func DraftSet(sets []*model.FoundryDocumentSet, id string) (*model.FoundryDocume
 
 // ReadSets are the ids of the sets, of the workspace's sets in their order,
 // that wanted names: a set deleted since is left out, and each is named
-// once. More than MaxDocumentSets is InvalidArgument.
+// once. More than limit (foundry.ontology.max_document_sets) is
+// InvalidArgument.
 //
-//	ReadSets(sets /* a, b, c */, []string{"c", "a", "gone"}) // ["a", "c"]
-func ReadSets(sets []*model.FoundryDocumentSet, wanted []string) ([]string, error) {
+//	ReadSets(sets /* a, b, c */, []string{"c", "a", "gone"}, 20) // ["a", "c"]
+func ReadSets(sets []*model.FoundryDocumentSet, wanted []string, limit model.Cap) ([]string, error) {
 	var out []string
 	for _, set := range sets {
 		if slices.Contains(wanted, set.ID) {
 			out = append(out, set.ID)
 		}
 	}
-	if len(out) > MaxDocumentSets {
-		return nil, refuse(codes.InvalidArgument, "a generation reads at most %d document sets; choose fewer", MaxDocumentSets)
+	if !limit.Allows(int64(len(out))) {
+		return nil, refuse(codes.InvalidArgument, "a generation reads at most %d document sets; choose fewer", limit)
 	}
 	return out, nil
 }

@@ -141,8 +141,7 @@ func (s *Service) ListFoundryConnectorKinds(
 			continue
 		}
 		out.Kinds = append(out.Kinds, FoundryConnectorKindOutput{
-			Kind: kind.GetKind(), DisplayName: kind.GetDisplayName(), RequiresPro: kind.GetRequiresPro(), Available: kind.GetAvailable(),
-			SignIn: kind.GetSignIn(),
+			Kind: kind.GetKind(), DisplayName: kind.GetDisplayName(), SignIn: kind.GetSignIn(),
 		})
 		switch kind.GetKind() {
 		case foundrymodel.ConnectorKindClay:

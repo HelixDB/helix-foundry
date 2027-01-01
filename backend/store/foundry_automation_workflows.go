@@ -29,16 +29,17 @@ import (
 // ontology, unless it has one, and returns it: named after the automation and
 // made by its owner, whoever asks. ErrNotFound when the automation, or the
 // live ontology, is not the workspace's; ErrLimitExceeded when the ontology
-// holds model.FoundryWorkflowsMax workflows, which is recorded as why the
+// holds max workflows already, which is recorded as why the
 // automation's runs that use it go untracked.
-func (s *mysqlDB) EnsureFoundryAutomationWorkflow(ctx context.Context, workspaceID, automationID, ontologyID string) (*model.FoundryWorkflow, error) {
+func (s *mysqlDB) EnsureFoundryAutomationWorkflow(ctx context.Context, workspaceID, automationID, ontologyID string, max model.Cap) (
+	*model.FoundryWorkflow, error) {
 	var workflowID string
 	err := s.inTx(ctx, func(tx *mysqlDB) error {
 		owner, name, err := tx.shareFoundryAutomation(ctx, workspaceID, automationID)
 		if err != nil {
 			return err
 		}
-		workflowID, err = tx.ensureFoundryAutomationWorkflow(ctx, workspaceID, automationID, owner, name, ontologyID)
+		workflowID, err = tx.ensureFoundryAutomationWorkflow(ctx, workspaceID, automationID, owner, name, ontologyID, max)
 		return err
 	})
 	if errors.Is(err, ErrLimitExceeded) {
@@ -62,7 +63,8 @@ FROM foundry_workflow_runs WHERE automation_run_id=? AND ontology_id=?`, automat
 // the automation's workflow of the ontology, which it makes at need; a run
 // started already is returned as it is. The run is the automation's owner's.
 // ErrNotFound when the automation run isn't live, or the live ontology isn't
-// the workspace's; ErrLimitExceeded as EnsureFoundryAutomationWorkflow.
+// the workspace's; ErrLimitExceeded, as
+// EnsureFoundryAutomationWorkflow says, past start.MaxWorkflows.
 func (s *mysqlDB) StartFoundryAutomationWorkflowRun(ctx context.Context, start model.FoundryAutomationWorkflowStart) (*model.FoundryWorkflowRun, error) {
 	if start.WorkspaceID == "" || start.AutomationRunID == "" || start.OntologyID == "" || strings.TrimSpace(start.Input) == "" ||
 		len(start.Input) > model.FoundryWorkflowInputMaxBytes {
@@ -94,7 +96,7 @@ func (s *mysqlDB) StartFoundryAutomationWorkflowRun(ctx context.Context, start m
 		case !model.FoundryAutomationRunStatus(status).Live():
 			return ErrNotFound
 		}
-		workflowID, err := tx.ensureFoundryAutomationWorkflow(ctx, start.WorkspaceID, automationID, owner, name, start.OntologyID)
+		workflowID, err := tx.ensureFoundryAutomationWorkflow(ctx, start.WorkspaceID, automationID, owner, name, start.OntologyID, start.MaxWorkflows)
 		if err != nil {
 			return err
 		}
@@ -141,7 +143,7 @@ func (s *mysqlDB) shareFoundryAutomation(ctx context.Context, workspaceID, autom
 // the live ontology, made under the ontology's lock (as
 // CreateFoundryWorkflow makes one) when it has none, which clears why the
 // automation went untracked there.
-func (s *mysqlDB) ensureFoundryAutomationWorkflow(ctx context.Context, workspaceID, automationID, owner, name, ontologyID string) (string, error) {
+func (s *mysqlDB) ensureFoundryAutomationWorkflow(ctx context.Context, workspaceID, automationID, owner, name, ontologyID string, max model.Cap) (string, error) {
 	if _, err := s.lockLiveFoundryOntology(ctx, workspaceID, ontologyID); err != nil {
 		return "", err
 	}
@@ -153,11 +155,11 @@ func (s *mysqlDB) ensureFoundryAutomationWorkflow(ctx context.Context, workspace
 	case !errors.Is(err, sql.ErrNoRows):
 		return "", err
 	}
-	var n int
+	var n int64
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_workflows WHERE ontology_id=?`, ontologyID).Scan(&n); err != nil {
 		return "", err
 	}
-	if n >= model.FoundryWorkflowsMax {
+	if !max.Allows(n + 1) {
 		return "", ErrLimitExceeded
 	}
 	workflowID = id.New()

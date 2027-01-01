@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // WorkflowsConfig drives workflows' runs: an agent's request, every call it
@@ -22,7 +24,8 @@ type WorkflowAssessConfig struct {
 	// MonthlyUSD is a workspace's monthly budget for assessments, apart
 	// from its questions' and loads'. An assessment is skipped once what
 	// the month's charged plus MaxUSD would pass it; several workers may
-	// each start one at that edge, so it can pass by MaxUSD a worker.
+	// each start one at that edge, so it can pass by MaxUSD a worker. 0
+	// spends nothing; -1 is no cap, on a self-hosted install.
 	MonthlyUSD float64 `koanf:"monthly_usd"`
 	// MaxUSD is what one attempt is expected to spend at most: the agent
 	// fits the run to the model's context, about 100,000 tokens at most.
@@ -38,15 +41,15 @@ type WorkflowAssessConfig struct {
 }
 
 // MonthlyMicros is MonthlyUSD in millionths of a US dollar.
-func (w WorkflowAssessConfig) MonthlyMicros() int64 { return int64(math.Round(w.MonthlyUSD * 1e6)) }
+func (w WorkflowAssessConfig) MonthlyMicros() model.Cap { return capMicros(w.MonthlyUSD) }
 
 // MaxMicros is MaxUSD in millionths of a US dollar.
 func (w WorkflowAssessConfig) MaxMicros() int64 { return int64(math.Round(w.MaxUSD * 1e6)) }
 
 func (w WorkflowAssessConfig) validate() error {
 	switch {
-	case w.MonthlyUSD < 0 || w.MaxUSD <= 0:
-		return fmt.Errorf("foundry.workflows.assess.monthly_usd must not be negative and max_usd must be positive")
+	case w.MaxUSD <= 0:
+		return fmt.Errorf("foundry.workflows.assess.max_usd must be positive")
 	case w.PollInterval <= 0 || w.RetryBackoff <= 0 || w.MaxAttempts < 1:
 		return fmt.Errorf("foundry.workflows.assess poll_interval, retry_backoff and max_attempts must be positive")
 	case w.Lease < 30*time.Second:
@@ -74,7 +77,8 @@ type ReviewAdviceConfig struct {
 	// Founder's, questions' and loads'. A batch is sent only while what the
 	// month spent plus the batch's worst case fits it; replicas advising
 	// loads of one workspace at once can each pass that check, so a month
-	// may pass it by a batch's worst case a replica.
+	// may pass it by a batch's worst case a replica. 0 spends nothing; -1 is
+	// no cap, on a self-hosted install.
 	MonthlyUSD float64 `koanf:"monthly_usd"`
 	// MaxPerLoad is how many cards one claim of a load sends at most; a
 	// load owed again (made current, or new cards indexed) may send more.
@@ -84,12 +88,10 @@ type ReviewAdviceConfig struct {
 }
 
 // MonthlyMicros is MonthlyUSD in millionths of a US dollar.
-func (r ReviewAdviceConfig) MonthlyMicros() int64 { return int64(math.Round(r.MonthlyUSD * 1e6)) }
+func (r ReviewAdviceConfig) MonthlyMicros() model.Cap { return capMicros(r.MonthlyUSD) }
 
 func (r ReviewAdviceConfig) validate() error {
 	switch {
-	case r.MonthlyUSD < 0 || math.IsNaN(r.MonthlyUSD):
-		return fmt.Errorf("foundry.reviews.advise.monthly_usd must not be negative")
 	case r.CardsPerCall < 1 || r.CardsPerCall > 10:
 		return fmt.Errorf("foundry.reviews.advise.cards_per_call must be 1 to 10")
 	case r.MaxPerLoad < r.CardsPerCall:

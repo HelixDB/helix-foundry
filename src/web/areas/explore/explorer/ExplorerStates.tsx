@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import {
   ArrowUpRight,
   Ban,
-  CreditCard,
   DatabaseZap,
   Loader2,
   Lock,
@@ -16,7 +15,7 @@ import { Button } from "../../../kit";
 import { cn } from "./ui";
 import { Illustration, type IllustrationName } from "../../../kit";
 
-import { queriesPaused } from "../database-query";
+import { ContactHelix } from "../../../shell/feedback";
 import type { QueryFailure } from "./lib/graph-store";
 import type { LabelCount } from "./lib/types";
 import { describeFailure } from "./query/failure";
@@ -132,45 +131,18 @@ export function NoAccessState({
 }
 
 /**
- * The workspace's Helix billing paused the database's queries: why, and the
- * dashboard's billing (Choose a plan when the workspace has none). No Retry:
- * reading again changes nothing until the plan does.
+ * The database's queries are paused. No Retry: reading again changes nothing
+ * until Helix resumes them.
  */
-export function BillingPausedState({
-  billingHref,
-  failure,
-}: {
-  billingHref?: string;
-  failure: QueryFailure;
-}) {
-  const noPlan = queriesPaused(failure) === "no_plan";
+export function PausedState() {
   return (
     <StateCard
-      icon={<CreditCard size={22} />}
+      icon={<DatabaseZap size={22} />}
       tone="amber"
-      title={
-        noPlan
-          ? "Queries are paused: this workspace has no active Helix plan"
-          : "Queries are paused for billing"
-      }
-      actions={
-        billingHref ? (
-          <a
-            href={billingHref}
-            target="_blank"
-            rel="noreferrer"
-            className={PRIMARY_BUTTON}
-          >
-            {noPlan ? "Choose a plan" : "Open Helix billing"}
-            <ArrowUpRight aria-hidden="true" size={14} />
-          </a>
-        ) : null
-      }
-      detail={<FailureDetail failure={failure} />}
+      title="Queries on this database are paused"
+      actions={<ContactHelix />}
     >
-      {noPlan
-        ? "Helix runs a database’s queries only while its workspace has a plan. Choose one in the Helix dashboard, then reload the Explorer."
-        : "The workspace’s Helix plan has paused this database’s queries. Add credit or change the plan, then reload the Explorer."}
+      Contact Helix to turn them back on, then reload the Explorer.
     </StateCard>
   );
 }

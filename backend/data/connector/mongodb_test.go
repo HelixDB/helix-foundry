@@ -768,7 +768,4 @@ func TestMongoDBKind(t *testing.T) {
 	if k.DisplayName() != "MongoDB" || k.Hint("s3cret") != "password set" || k.Hint("") != "no password" {
 		t.Fatalf("kind = %s, %q, %q", k.DisplayName(), k.Hint("s3cret"), k.Hint(""))
 	}
-	if !slices.Contains(KindNames(), "mongodb") {
-		t.Fatal("KindNames lacks mongodb")
-	}
 }

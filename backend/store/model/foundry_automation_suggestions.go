@@ -42,6 +42,8 @@ type FoundryAutomationSuggestions struct {
 	// RequestedAt is when a read last queued it.
 	RequestedAt time.Time
 	UpdatedAt   time.Time
+	// Held is a write that waits because its workspace may start no work.
+	Held bool
 }
 
 // FoundryAutomationSuggestionsEnd is how a write ended: ready with

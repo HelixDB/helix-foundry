@@ -254,7 +254,7 @@ type FoundryFileReadRetry struct {
 // already, plus the new read's worst case, must fit CapMicros.
 type FoundryDeepReadBudget struct {
 	Since           time.Time
-	CapMicros       int64
+	CapMicros       Cap
 	WorstPageMicros int64
 	MaxPages        int
 }

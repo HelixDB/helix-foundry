@@ -1,6 +1,7 @@
 package filesource
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/csv"
 	"errors"
@@ -33,6 +34,7 @@ type csvRecords struct {
 	r      *csv.Reader
 	br     *budgetReader
 	base   int64
+	tsv    bool
 	header []string
 	// maxRecord caps one line, its line ending included.
 	maxRecord int64
@@ -43,7 +45,7 @@ type csvRecords struct {
 }
 
 // newCSVRecords reads the delimiter and header from br.
-func newCSVRecords(br *budgetReader, name string, maxRecord, maxColumns int) (*csvRecords, error) {
+func newCSVRecords(br *budgetReader, name string, maxRecord, maxColumns int, cut bool) (*csvRecords, error) {
 	prefix := make([]byte, sniffBytes)
 	n, err := io.ReadFull(br, prefix)
 	atEOF := errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
@@ -52,12 +54,16 @@ func newCSVRecords(br *budgetReader, name string, maxRecord, maxColumns int) (*c
 	}
 	prefix = prefix[:n]
 	delim, skip := sniffDelimiter(prefix, atEOF, isTSV(name))
-	r := csv.NewReader(io.MultiReader(bytes.NewReader(prefix[skip:]), br))
+	text := io.MultiReader(bytes.NewReader(prefix[skip:]), br)
+	if delim == '\t' {
+		text = &tsvQuotes{r: bufio.NewReader(text), max: maxRecord, cut: cut}
+	}
+	r := csv.NewReader(text)
 	r.Comma = delim
 	r.FieldsPerRecord = -1
 	r.ReuseRecord = true
 	r.LazyQuotes = true
-	c := &csvRecords{r: r, br: br, base: int64(skip), maxRecord: int64(maxRecord)}
+	c := &csvRecords{r: r, br: br, base: int64(skip), tsv: delim == '\t', maxRecord: int64(maxRecord)}
 	header, err := c.read()
 	if errors.Is(err, io.EOF) {
 		return c, nil
@@ -88,6 +94,13 @@ func (c *csvRecords) read() ([]string, error) {
 		return nil, because(ErrRecordTooLarge, "a line over %s", sizeText(c.maxRecord))
 	}
 	c.br.mark(c.base + end)
+	if c.tsv {
+		for i, v := range rec {
+			if v != "" && v[0] == hiddenQuote {
+				rec[i] = `"` + v[1:]
+			}
+		}
+	}
 	return rec, nil
 }
 
@@ -119,6 +132,102 @@ func (c *csvRecords) value(i int) string {
 		return c.fields[i]
 	}
 	return ""
+}
+
+// hiddenQuote stands in for a quote that is text. No UTF-8 holds the byte.
+const hiddenQuote = 0xff
+
+// tsvQuotes keeps encoding/csv from reading a TSV's stray quote as an opening
+// one, which takes the following lines into one value. TSV has no quoting, but
+// some writers, Excel among them, quote a value holding a line break or a
+// quote: a quote opens a value only if the first lone quote after it ends that
+// value. Any other is hidden, byte for byte, so lines and offsets still hold.
+type tsvQuotes struct {
+	r *bufio.Reader
+	// buf is read ahead and starts at a record; out is the checked record.
+	buf bytes.Buffer
+	out []byte
+	err error
+	// max is how far into a record a closing quote is looked for.
+	max int
+	// cut says the text is only a file's start: a value still open at its end
+	// runs to it, so that a sample drops the record it is of, whole.
+	cut bool
+}
+
+func (q *tsvQuotes) Read(p []byte) (int, error) {
+	if len(q.out) == 0 {
+		if !q.has(0) {
+			return 0, q.err
+		}
+		end := q.line(0)
+		if bytes.IndexByte(q.buf.Bytes()[:end], '"') >= 0 {
+			for i := 0; ; i++ { // i is the start of a value
+				if i < end && q.buf.Bytes()[i] == '"' {
+					if j, ok := q.closing(i); ok {
+						if i = j; j >= end { // the value holds a line break
+							end = q.line(j)
+						}
+					} else {
+						q.buf.Bytes()[i] = hiddenQuote
+					}
+				}
+				tab := bytes.IndexByte(q.buf.Bytes()[i:end], '\t')
+				if tab < 0 {
+					break
+				}
+				i += tab
+			}
+		}
+		q.out = q.buf.Next(end)
+	}
+	n := copy(p, q.out)
+	q.out = q.out[n:]
+	return n, nil
+}
+
+// line returns where the line holding byte i ends.
+func (q *tsvQuotes) line(i int) int {
+	for ; q.has(i); i = q.buf.Len() {
+		if n := bytes.IndexByte(q.buf.Bytes()[i:], '\n'); n >= 0 {
+			return i + n + 1
+		}
+	}
+	return q.buf.Len()
+}
+
+// has reads until buf holds byte i; finishing the line could pass the record limit.
+func (q *tsvQuotes) has(i int) bool {
+	for q.err == nil && i >= q.buf.Len() {
+		chunk, err := q.r.ReadSlice('\n')
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			q.err = err
+		}
+		// A real 0xff must not pass for a hidden quote; 0xfe is as invalid.
+		if bytes.IndexByte(chunk, hiddenQuote) >= 0 {
+			chunk = bytes.ReplaceAll(chunk, []byte{hiddenQuote}, []byte{0xfe})
+		}
+		q.buf.Write(chunk)
+	}
+	return i < q.buf.Len()
+}
+
+// closing returns where the value opening at i ends: its closing quote.
+func (q *tsvQuotes) closing(i int) (int, bool) {
+	for j := i + 1; j < q.max && q.has(j); j++ {
+		if q.buf.Bytes()[j] != '"' {
+			continue
+		}
+		q.has(j + 2) // what follows the quote decides
+		rest := q.buf.Bytes()[j+1:]
+		if len(rest) > 0 && rest[0] == '"' {
+			j++
+			continue
+		}
+		return j, len(rest) == 0 || rest[0] == '\t' || rest[0] == '\n' ||
+			bytes.HasPrefix(rest, []byte("\r\n")) || string(rest) == "\r"
+	}
+	return q.buf.Len(), q.cut && q.err != nil
 }
 
 func csvError(err error, br *budgetReader) error {

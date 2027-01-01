@@ -109,7 +109,8 @@ WHERE load_id=? ORDER BY created_at DESC, id DESC LIMIT ?`, loadID, model.Foundr
 // partial, holds a document the model failed with one of classes (or with
 // a class recorded before Foundry kept it), retryable, while no job of the
 // ontology is live: those a re-read may be due for (QueueFoundryReread).
-// Ordered by id, after afterID.
+// None of a workspace that may start no work (Workspaces.Stopped). Ordered
+// by id, after afterID.
 func (s *mysqlDB) ListFoundryRereads(ctx context.Context, classes []string, afterID string, limit int) ([]*model.FoundryOntology, error) {
 	if len(classes) == 0 {
 		return nil, nil
@@ -118,7 +119,7 @@ func (s *mysqlDB) ListFoundryRereads(ctx context.Context, classes []string, afte
 	// (foundry_load_extractions_failed_idx), so a poll reads the failures,
 	// not every document of every current load.
 	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryOntologyColumns+` FROM foundry_ontologies
-WHERE deleted_at IS NULL AND id > ?
+WHERE deleted_at IS NULL AND id > ? AND NOT `+s.workspaces.Stopped("foundry_ontologies.workspace_id")+`
   AND current_load_id IN (SELECT e.load_id FROM foundry_load_extractions e
                           WHERE e.status='failed' AND e.error_code='model' AND e.error_retryable
                             AND (e.model_failure IS NULL OR e.model_failure IN (`+idPlaceholders(len(classes))+`)))

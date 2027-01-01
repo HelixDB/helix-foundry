@@ -23,9 +23,9 @@ import (
 type Failure struct {
 	Message   string
 	Permanent bool
-	// PlanRequired is a kind the workspace's plan no longer includes; buying
-	// the plan again fixes it, so the schedule checks back daily.
-	PlanRequired bool
+	// NotOffered is a kind the deployment has switched off; nothing tells
+	// the connector when it is back, so the schedule checks daily.
+	NotOffered bool
 	// TablesFailed is a sync that published every table but those Message
 	// names, which failed alone (failTable) and kept their snapshots. A
 	// retry would fail them again, so the sync ends now and the schedule

@@ -50,7 +50,14 @@ import { PEOPLE, salesGraphBundle } from "../fixtures/sales-graph";
 import { toldOntology, viewOf } from "../graph/view";
 import { fail, id, now, ok, type MockReply, type MockRoute } from "../http";
 import { decisionsFor, pruneDecisions } from "../review-decisions";
-import { config, db, displayName, onReset } from "../state";
+import {
+  config,
+  db,
+  displayName,
+  onReset,
+  LOCAL_TOKEN,
+  hostedLimit,
+} from "../state";
 import { subgraphDigests } from "../subgraph-digests";
 import { routedSets } from "../graph/scope";
 import { pieceSettings, takesPieces } from "../event-pieces";
@@ -119,7 +126,7 @@ import { stepDefinition, wantedOf } from "./plan-steps";
 // the sets its loads read (documentSetIds): a generated version's are its
 // generation's sets, a revised one's its parent version's scope plus the
 // sets its routes name; storing a version keeps the live ones, once each.
-// A generation reads at most 20 sets.
+// A generation reads at most 20 sets, any number on an install.
 // It is queued for `ontologyStepMs`, runs for as long again, then
 // succeeds or fails as `ontologyOutcome` says. "retry" fails the first attempt
 // in a way Helix retries, as the worker does: queued again with the error and
@@ -207,7 +214,7 @@ import {
   draftFailure,
   foundryPrecondition,
 } from "./ai";
-import { isFoundryPro } from "./billing";
+import { isFoundryPro, stopped } from "./billing";
 import {
   currentLoadVersionId,
   liveJob,
@@ -259,11 +266,12 @@ type Knobs = {
   planStepMs?: number;
 };
 const knobs = config as typeof config & Knobs;
-// The local install's caps on one draft (foundry.yaml), and the backend's
-// continues.
+// The caps on one draft (an install's are foundry.yaml's), and the
+// backend's continues.
 const AGENT_CAPS = {
-  maxSteps: 200,
-  maxUsd: 10,
+  ...(LOCAL_TOKEN
+    ? { maxSteps: 400, maxUsd: 30 }
+    : { maxSteps: 200, maxUsd: 10 }),
   maxWallSecs: 2400,
   maxContinues: 2,
 };
@@ -271,8 +279,8 @@ const STEP_MS = 1500,
   // What a plan step spends a unit (one of its own sources): the backend's
   // default rate, so a step spends what its plan's estimate says.
   STEP_UNIT_USD = 0.25,
-  MAX_TABLES = 200,
-  MAX_SETS = 20,
+  MAX_TABLES = hostedLimit(200),
+  MAX_SETS = hostedLimit(20),
   MAX_GOAL = 2000,
   ANSWER_DAYS = 7,
   MAX_PARTITION_BYTES = 256 << 10,
@@ -889,6 +897,12 @@ function advance(g: StoredGeneration) {
     if (typeof defaults !== "string") resume(g, defaults);
   }
   if (!plan || !live(g)) return;
+  // Queued in a workspace whose plan has ended, it waits: its clock starts
+  // once it may run.
+  if (!g.attempts && stopped(g.workspaceId!)) {
+    plan.from = Date.now();
+    return;
+  }
   const step = plan.stepMs,
     from = plan.from ?? Date.parse(g.createdAt!),
     elapsed = Date.now() - from,
@@ -3021,16 +3035,17 @@ export const ontologyRoutes: MockRoute[] = [
       if (!g) return fail("NOT_FOUND", "ontology generation not found");
       advance(g);
       const generation = generationOut(g);
-      // Only this read says where a queued one stands in the worker's
-      // queue, every workspace's, as the WFE counts it
-      // (CountOntologyGenerationsAhead): those running, and those queued to
-      // start earlier, by nextAttemptAt, then id.
+      // Only this read says how many of its workspace's own are ahead of a
+      // queued one, as the WFE counts them (CountOntologyGenerationsAhead):
+      // those running, and those queued to start earlier, by nextAttemptAt,
+      // then id.
       if (g.status === "ONTOLOGY_GENERATION_STATUS_QUEUED") {
         state.generations.forEach(advance);
         const due = (x: StoredGeneration) =>
           Date.parse(x.nextAttemptAt || x.createdAt!);
         generation.queueAhead = state.generations.filter(
           (x) =>
+            x.workspaceId === g.workspaceId &&
             x.id !== g.id &&
             (x.status === "ONTOLOGY_GENERATION_STATUS_RUNNING" ||
               (x.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" &&

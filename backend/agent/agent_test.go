@@ -1232,6 +1232,7 @@ func newHarness(t *testing.T, steps ...[]llm.Chunk) *harness {
 	require.NoError(t, err)
 	cfg := config.Defaults().Foundry.Agent
 	h.runner = &Runner{DB: h.db, Sessions: h.host, AI: fixedAI{}, Catalog: catalog, Keys: keys, Cfg: cfg, WorkerID: "w1", Now: time.Now, Databases: databases{},
+		MaxWorkflows: model.FoundryWorkflowsMax,
 		Models: func(r ai.Resolved, c *ai.Catalog, pick llm.Pick) (llm.Binding, error) {
 			h.picks = append(h.picks, pick)
 			if _, err := llm.Offered(r, c, pick); err != nil {
@@ -1678,7 +1679,16 @@ func TestPromptKeepsWhatAModelNeeds(t *testing.T) {
 func TestPromptOffersEveryRuntimeAnOwnerMayChoose(t *testing.T) {
 	// An owner who confirmed Codex asks for it: the Assistant must know it is a runtime.
 	assert.Contains(t, systemPrompt, "{runtime}: api, claude_code or codex (codex only once the owner confirmed it in Settings › AI models")
-	assert.Equal(t, "assistant-30", PromptVersion)
+	assert.Equal(t, "assistant-31", PromptVersion)
+}
+
+// The limits on questions differ by deployment (an install has none), so
+// neither prompt names a number: a refusal says its own.
+func TestPromptNamesNoQuestionLimit(t *testing.T) {
+	for _, p := range []string{systemPrompt, granteePrompt} {
+		assert.Contains(t, p, "is refused for a limit, say")
+		assert.NotRegexp(t, `\d+ (questions )?an hour|\$\d|question budget`, p)
+	}
 }
 
 func TestTitle(t *testing.T) {

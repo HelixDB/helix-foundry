@@ -20,6 +20,7 @@ import { ontologyName } from "../ontology/scope";
 import { useSampleOntology } from "../ontology/use-sample-ontology";
 import { useWatchedJobs } from "../ontology/use-watched-jobs";
 import { shownOn } from "../ontology/watched-jobs";
+import { usePlanEnded } from "../workspace/plan-ended";
 import { useReviewSummary } from "./cards-api";
 import {
   dockOffersReview,
@@ -30,7 +31,8 @@ import {
 
 export function ReviewNudge() {
   const { id: ws, role, grantee } = useWorkspace(),
-    { pathname } = useLocation();
+    { pathname } = useLocation(),
+    ended = usePlanEnded();
   const [stored, setStored] = useStoredState(
       `foundry.review.nudge.v1:${ws}`,
       "{}",
@@ -73,7 +75,9 @@ export function ReviewNudge() {
   const open = shown?.open ?? 0;
   // The walk shows the count already, and the ontology's overview its
   // ReviewNotice (./notice.tsx), with the same actions: one prompt a page.
+  // None once the plan has ended: settling starts work, which it refuses.
   const visible =
+    !ended &&
     canManage(role) &&
     !grantee &&
     !!shown &&

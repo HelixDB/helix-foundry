@@ -54,10 +54,10 @@ import (
 //     off, no link of the workspace is served or published.
 
 const (
-	// maxDashboards is the most dashboards a workspace keeps, so a list is
-	// one answer.
+	// maxDashboards is the most dashboards a hosted workspace keeps
+	// (config.Host.Hold), so a list, which holds no specs, is one answer.
 	maxDashboards = 200
-	// maxPinnedDashboards is the most pinned in the sidebar at once.
+	// maxPinnedDashboards is the most a hosted workspace pins at once.
 	maxPinnedDashboards = 20
 	// maxDashboardNameChars and maxDashboardDescriptionChars bound a
 	// dashboard's name and description.
@@ -307,7 +307,7 @@ func (s *Service) ListFoundryDashboards(ctx context.Context, req *foundryv1.List
 	for _, d := range list {
 		if c.ontologies.Limits() {
 			// The list has no specs, which say whose tiles a dashboard has; a
-			// limited member lists the pinned ones, at most maxPinnedDashboards.
+			// limited member lists the pinned ones, few of them.
 			switch _, err := s.visibleDashboard(ctx, c, req.GetWorkspaceId(), d.ID); {
 			case status.Code(err) == codes.NotFound:
 				continue
@@ -416,7 +416,7 @@ func (s *Service) CreateFoundryDashboard(ctx context.Context, req *foundryv1.Cre
 	}
 	d := &foundrymodel.FoundryDashboard{ID: id.New(), WorkspaceID: ws, Name: name, Description: description, Spec: canonical,
 		CreatedByUserID: c.userID, ClientToken: &token}
-	err = s.deps.DB.CreateFoundryDashboard(ctx, d, maxDashboards)
+	err = s.deps.DB.CreateFoundryDashboard(ctx, d, s.deps.Cfg.Host.Hold(maxDashboards))
 	if refused, ok := dashboardRefusal(ws, err); ok {
 		return nil, refused
 	}
@@ -534,7 +534,8 @@ func (s *Service) PinFoundryDashboard(ctx context.Context, req *foundryv1.PinFou
 	if req.GetId() == "" || req.GetExpectedRevision() < 1 {
 		return nil, status.Error(codes.InvalidArgument, "id and expected_revision are required")
 	}
-	err = s.deps.DB.SetFoundryDashboardPinned(ctx, ws, req.GetId(), c.userID, req.GetExpectedRevision(), req.GetPinned(), maxPinnedDashboards)
+	err = s.deps.DB.SetFoundryDashboardPinned(ctx, ws, req.GetId(), c.userID, req.GetExpectedRevision(), req.GetPinned(),
+		s.deps.Cfg.Host.Hold(maxPinnedDashboards))
 	if refused, ok := dashboardRefusal(ws, err); ok {
 		return nil, refused
 	}

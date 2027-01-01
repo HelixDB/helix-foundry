@@ -6,6 +6,7 @@ import type {
   UpdateFoundryEnrichmentRequest,
 } from "../../src/shared/wfe";
 import { CREDITS_PER_PROFILE } from "../../src/web/areas/ontology/enrichment-fields";
+import { companyDomain } from "../../src/web/areas/ontology/model";
 import {
   normIdentifier,
   type Experience,
@@ -73,20 +74,6 @@ const CAP_MAX = 100_000;
 const NOTICE_MAX = 32;
 // A held or accepted result is carried; no match only for 90 days.
 const NOT_FOUND_DAYS = 90;
-const FREE_MAIL = new Set([
-  "gmail.com",
-  "googlemail.com",
-  "yahoo.com",
-  "hotmail.com",
-  "outlook.com",
-  "live.com",
-  "icloud.com",
-  "me.com",
-  "aol.com",
-  "proton.me",
-  "protonmail.com",
-  "gmx.com",
-]);
 const ROLE_MAILBOXES = new Set([
   "sales",
   "info",
@@ -307,9 +294,9 @@ export function planLookups(
       continue;
     }
     const slug = ownUrl ? linkedinSlug(ownUrl) : undefined;
-    const [local = "", domain = ""] = (ownEmail || "").split("@");
+    const local = (ownEmail || "").split("@")[0]!;
     const usable =
-      ownEmail && !FREE_MAIL.has(domain) && !ROLE_MAILBOXES.has(local)
+      ownEmail && companyDomain(ownEmail) && !ROLE_MAILBOXES.has(local)
         ? ownEmail
         : undefined;
     kept.push({

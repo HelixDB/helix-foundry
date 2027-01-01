@@ -310,9 +310,9 @@ type FoundryServiceClient interface {
 	// would cost: only a scanned PDF's, one whose standard read found no text.
 	GetFoundryDeepReadQuote(ctx context.Context, in *GetFoundryDeepReadQuoteRequest, opts ...grpc.CallOption) (*GetFoundryDeepReadQuoteResponse, error)
 	// StartFoundryDeepRead queues a scanned PDF's deep read, which owners and
-	// admins ask for, within the month's deep read budget. Once it reads, the
-	// document reads as its text, as a born-digital PDF does, and the loads
-	// that hold it read it again.
+	// admins ask for, within the month's deep read budget where there is one.
+	// Once it reads, the document reads as its text, as a born-digital PDF
+	// does, and the loads that hold it read it again.
 	StartFoundryDeepRead(ctx context.Context, in *StartFoundryDeepReadRequest, opts ...grpc.CallOption) (*FoundryDocumentResponse, error)
 	// An ontology's documents, read only: what its current load holds and
 	// what its reading version's scope holds, each with its extraction there.
@@ -3139,9 +3139,9 @@ type FoundryServiceServer interface {
 	// would cost: only a scanned PDF's, one whose standard read found no text.
 	GetFoundryDeepReadQuote(context.Context, *GetFoundryDeepReadQuoteRequest) (*GetFoundryDeepReadQuoteResponse, error)
 	// StartFoundryDeepRead queues a scanned PDF's deep read, which owners and
-	// admins ask for, within the month's deep read budget. Once it reads, the
-	// document reads as its text, as a born-digital PDF does, and the loads
-	// that hold it read it again.
+	// admins ask for, within the month's deep read budget where there is one.
+	// Once it reads, the document reads as its text, as a born-digital PDF
+	// does, and the loads that hold it read it again.
 	StartFoundryDeepRead(context.Context, *StartFoundryDeepReadRequest) (*FoundryDocumentResponse, error)
 	// An ontology's documents, read only: what its current load holds and
 	// what its reading version's scope holds, each with its extraction there.
