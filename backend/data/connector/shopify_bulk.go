@@ -635,8 +635,8 @@ var shopifyBusyRE = regexp.MustCompile(`(?i)already in progress|limit|maximum|to
 
 // bulk runs query as a bulk read and waits for it: a running read of the
 // same text (a sync's earlier attempt's) is taken up rather than started
-// again, a read Shopify failed on its side is started again, and its
-// result names its file.
+// again (the sync's cursor is no newer than it: cursorFrom), a read Shopify
+// failed on its side is started again, and its result names its file.
 func (c *shopifyClient) bulk(ctx context.Context, op shopifyOp, query string) (shopifyBulk, error) {
 	id, err := c.running(ctx, query)
 	if err != nil {
@@ -669,25 +669,35 @@ func (c *shopifyClient) bulk(ctx context.Context, op shopifyOp, query string) (s
 // running is the id of the app's bulk read of query still running or
 // created, "" for none.
 func (c *shopifyClient) running(ctx context.Context, query string) (string, error) {
-	var data struct {
-		Ops struct {
-			Nodes []struct {
-				ID    string `json:"id"`
-				Query string `json:"query"`
-			} `json:"nodes"`
-		} `json:"bulkOperations"`
-	}
-	err := c.graphql(ctx, `query Running { bulkOperations(first: 10, query: "operation_type:query AND (status:running OR status:created)") `+
-		`{ nodes { id query } } }`, nil, &data)
+	reads, err := c.underway(ctx)
 	if err != nil {
 		return "", err
 	}
-	for _, op := range data.Ops.Nodes {
-		if op.Query == query {
-			return op.ID, nil
+	for _, r := range reads {
+		if r.Query == query {
+			return r.ID, nil
 		}
 	}
 	return "", nil
+}
+
+// shopifyUnderway is a bulk read of the app that hasn't ended.
+type shopifyUnderway struct {
+	ID        string    `json:"id"`
+	Query     string    `json:"query"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// underway are the app's bulk reads still running or created.
+func (c *shopifyClient) underway(ctx context.Context) ([]shopifyUnderway, error) {
+	var data struct {
+		Ops struct {
+			Nodes []shopifyUnderway `json:"nodes"`
+		} `json:"bulkOperations"`
+	}
+	err := c.graphql(ctx, `query Running { bulkOperations(first: 10, query: "operation_type:query AND (status:running OR status:created)") `+
+		`{ nodes { id query createdAt } } }`, nil, &data)
+	return data.Ops.Nodes, err
 }
 
 // startBulk starts query, waiting for a slot while the app runs as many
