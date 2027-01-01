@@ -173,7 +173,8 @@ type PaidOver struct{}
 type PersonHadTrial struct{}
 
 // CompanyHadTrial is a workspace given no trial: someone else at its owner's
-// company, whose email domain this is, had one.
+// company had one. Domain is that company's email domain, empty once the
+// workspace has no owner to name it by.
 type CompanyHadTrial struct{ Domain string }
 
 func (TrialOver) endedWhy()       {}

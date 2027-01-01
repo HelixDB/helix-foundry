@@ -141,6 +141,21 @@ describe("the mock's trial", () => {
     expect((await research()).body.message).toBe(
       "Someone at example.com has already used the free trial. Ask them to invite you to their workspace, or add a card to use this one.",
     );
+    // With no owner left there is no company to name.
+    db.memberships.splice(
+      0,
+      db.memberships.length,
+      ...db.memberships.map((m) =>
+        m.workspaceId === "ws_acme"
+          ? { ...m, role: "WORKSPACE_ROLE_ADMIN" as const }
+          : m,
+      ),
+    );
+    put({ ended: "company" });
+    expect((await planOf()).ended.companyDomain).toBeUndefined();
+    expect((await research()).body.message).toMatch(
+      /^Someone at your company has already used the free trial\./,
+    );
   });
 });
 

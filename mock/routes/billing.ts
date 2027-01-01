@@ -317,7 +317,7 @@ export function planned(route: MockRoute): MockRoute {
         p.why.why === "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL"
           ? "The owner of this workspace has already had a free trial in another one. An owner or admin can add a card to use Foundry here."
           : p.why.why === "FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL"
-            ? `Someone at ${p.why.companyDomain} has already used the free trial. Ask them to invite you to their workspace, or add a card to use this one.`
+            ? `Someone at ${p.why.companyDomain || "your company"} has already used the free trial. Ask them to invite you to their workspace, or add a card to use this one.`
             : p.why.why === "FOUNDRY_PLAN_ENDED_WHY_PAID_OVER"
               ? `Your Foundry plan ended on ${day}. ${over}`
               : `Your free trial of Foundry ended on ${day}. ${over}`,

@@ -40,14 +40,15 @@ func held(code string) foundryplan.Status {
 }
 
 // stubFoundryPlans answers every call with status (Free when unset) and err,
-// recording checkouts as workspace|plan|promotion code|client token, and the
-// workspaces begun.
+// recording checkouts as workspace|plan|promotion code|client token, the
+// workspaces begun, and those asked whether their plan ended.
 type stubFoundryPlans struct {
 	status    foundryplan.Status
 	checkout  foundryplan.CheckoutResult
 	err       error
 	checkouts []string
 	begun     []string
+	asked     []string
 }
 
 func (s *stubFoundryPlans) current() foundryplan.Status {
@@ -64,6 +65,14 @@ func (s *stubFoundryPlans) Status(context.Context, string) (foundryplan.Status, 
 func (s *stubFoundryPlans) Begin(ctx context.Context, workspaceID string) (foundryplan.Status, error) {
 	s.begun = append(s.begun, workspaceID)
 	return s.Status(ctx, workspaceID)
+}
+
+func (s *stubFoundryPlans) Ended(_ context.Context, workspaceID string) (*foundryplan.Ended, error) {
+	s.asked = append(s.asked, workspaceID)
+	if ended, ok := s.current().State.(foundryplan.Ended); ok && s.err == nil {
+		return &ended, nil
+	}
+	return nil, s.err
 }
 
 func (s *stubFoundryPlans) Checkout(_ context.Context, workspaceID, code, promotionCode, clientToken string) (

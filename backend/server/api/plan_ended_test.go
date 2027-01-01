@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -27,8 +28,9 @@ func planOver(why foundryplan.EndedWhy) foundryplan.Status {
 }
 
 // Every method that starts work is refused in a workspace whose plan has
-// ended, and no other is; the plan is only read for work, and by Begin, which
-// starts a new workspace's trial.
+// ended, and no other is. Work asks only whether the plan ended, never where
+// it stands: that reads the billing system for a workspace with no trial, so
+// its being away would stop them all.
 func TestEndedPlanRefusesWorkAlone(t *testing.T) {
 	ctx := context.Background()
 	for _, m := range servedMethods(t) {
@@ -42,8 +44,8 @@ func TestEndedPlanRefusesWorkAlone(t *testing.T) {
 		plans := &stubFoundryPlans{status: planOver(foundryplan.TrialOver{})}
 		err := foundryPlanService(plans).requirePlan(ctx, method, req)
 		if !work {
-			if err != nil || len(plans.begun) != 0 {
-				t.Errorf("%s of an ended workspace: %v, plan read %d times", m.Name(), err, len(plans.begun))
+			if err != nil || len(plans.asked) != 0 {
+				t.Errorf("%s of an ended workspace: %v, asked %v", m.Name(), err, plans.asked)
 			}
 			continue
 		}
@@ -54,8 +56,8 @@ func TestEndedPlanRefusesWorkAlone(t *testing.T) {
 		trial := foundryplan.Status{Plan: testCatalog().Get("pro"), State: foundryplan.Trialing{End: time.Now().Add(time.Hour)}}
 		for name, current := range map[string]foundryplan.Status{"included": held("free"), "trialing": trial, "paying": held("max")} {
 			plans := &stubFoundryPlans{status: current}
-			if err := foundryPlanService(plans).requirePlan(ctx, method, req); err != nil || !assert.ObjectsAreEqual([]string{"ws-1"}, plans.begun) {
-				t.Errorf("%s while %s: %v, begun %v", m.Name(), name, err, plans.begun)
+			if err := foundryPlanService(plans).requirePlan(ctx, method, req); err != nil || !slices.Equal(plans.asked, []string{"ws-1"}) || plans.begun != nil {
+				t.Errorf("%s while %s: %v, asked %v, begun %v", m.Name(), name, err, plans.asked, plans.begun)
 			}
 		}
 		if err := foundryPlanService(nil).requirePlan(ctx, method, req); err != nil {
@@ -70,6 +72,34 @@ func TestEndedPlanRefusesWorkAlone(t *testing.T) {
 	}
 }
 
+// awayFromBilling is a host whose billing system can't be reached, asked of
+// workspaces that hold no row of a plan.
+type awayFromBilling struct{ stubFoundryPlans }
+
+func (awayFromBilling) Status(context.Context, string) (foundryplan.Status, error) {
+	return foundryplan.Status{}, errors.New("billing is away")
+}
+
+func (p awayFromBilling) Begin(ctx context.Context, workspaceID string) (foundryplan.Status, error) {
+	return p.Status(ctx, workspaceID)
+}
+
+func TestBillingAwayStopsNoWork(t *testing.T) {
+	admitted := 0
+	for _, m := range servedMethods(t) {
+		if !access.NeedsPlan(fullMethod(m)) {
+			continue
+		}
+		req := newMessage(t, m.Input())
+		req.ProtoReflect().Set(m.Input().Fields().ByName("workspace_id"), protoreflect.ValueOfString("ws-1"))
+		if err := foundryPlanService(&awayFromBilling{}).requirePlan(context.Background(), fullMethod(m), req); err != nil {
+			t.Errorf("%s: %v", m.Name(), err)
+		}
+		admitted++
+	}
+	assert.NotZero(t, admitted)
+}
+
 // A refusal says why in words anyone who meets it can act on: an owner, a
 // member, an agent.
 func TestEndedPlanSaysWhy(t *testing.T) {
@@ -81,6 +111,7 @@ func TestEndedPlanSaysWhy(t *testing.T) {
 		"The owner of this workspace has already had a free trial in another one. An owner or admin can add a card to use Foundry here.": foundryplan.PersonHadTrial{},
 		"Someone at acme.example has already used the free trial. Ask them to invite you to their workspace, or add a card to use this one.": foundryplan.CompanyHadTrial{
 			Domain: "acme.example"},
+		"Someone at your company has already used the free trial. Ask them to invite you to their workspace, or add a card to use this one.": foundryplan.CompanyHadTrial{},
 	} {
 		s := foundryPlanService(&stubFoundryPlans{status: planOver(why)})
 		err := s.requirePlan(context.Background(), foundryv1.FoundryService_SyncConnector_FullMethodName, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1"})
@@ -133,6 +164,6 @@ func TestEndedPlanHoldsEveryCaller(t *testing.T) {
 		conn, as := served(t, s)
 		_, err := foundryv1.NewFoundryServiceClient(conn).AskFoundryQuestion(as(member), &foundryv1.AskFoundryQuestionRequest{WorkspaceId: "ws-1", OntologyId: "ont-3"})
 		assert.Equal(t, codes.NotFound, status.Code(err))
-		assert.Empty(t, plans.begun)
+		assert.Empty(t, plans.asked)
 	})
 }

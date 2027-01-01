@@ -305,12 +305,16 @@ type PlanReader interface {
 // API refuses checkout, cancel and resume.
 type Plans interface {
 	PlanReader
-	// Begin is Status as someone opens the workspace or starts work in it: a
-	// workspace the host gives a trial, which has had none, starts it here,
-	// once however many call at a time. It never answers plan.Ended on an old
-	// reading of the billing system, so a payment counts on the payer's next
-	// call. A host that gives no trials answers Status.
+	// Begin is Status as someone opens the workspace: a workspace the host
+	// gives a trial, which has had none, starts it here, once however many call
+	// at a time. A host that gives no trials answers Status.
 	Begin(ctx context.Context, workspaceID string) (plan.Status, error)
+	// Ended is how the workspace's plan ended, asked before each call that
+	// starts work in it; nil while it may. It starts a trial as Begin does. It
+	// answers from what the host keeps, so the billing system being away stops
+	// nobody, and reads that system only before it answers that the plan ended,
+	// so a payment counts on the payer's next call.
+	Ended(ctx context.Context, workspaceID string) (*plan.Ended, error)
 	// Checkout buys the plan with code; clientToken keys the charge, so a
 	// retried click is not a second purchase. Errors: plan.ErrPlanNotSold,
 	// plan.ErrNoCustomer, plan.ErrPromotionCode, plan.ErrDeclined and
