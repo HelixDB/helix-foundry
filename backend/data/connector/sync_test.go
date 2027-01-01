@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -302,6 +304,41 @@ func TestPostHogSync(t *testing.T) {
 		today := time.Now().UTC().Format(time.DateOnly)
 		if !strings.Contains((*seen)[2], "toDateTime('"+today+" 00:00:00', 'UTC')") {
 			t.Fatalf("last window = %q", (*seen)[2])
+		}
+	})
+	// HogQL's timestamp is in the project's time zone; counts are still by UTC day.
+	t.Run("counts UTC days in a project east of UTC", func(t *testing.T) {
+		windowStart := func(sql string) time.Time {
+			start, err := time.Parse(time.DateTime, regexp.MustCompile(`(?s)^.*timestamp >= toDateTime\('([^']*)'.*$`).ReplaceAllString(sql, "$1"))
+			if err != nil {
+				t.Error(err)
+			}
+			return start
+		}
+		for _, page := range []int{10, 1} { // 1 puts a page boundary inside a key
+			shrinkPage(t, page)
+			url, seen := queries(t, func(sql string) string {
+				if strings.Contains(sql, "event > 'signup'") {
+					return `{"results":[]}`
+				}
+				start := windowStart(sql)
+				// SELECT and GROUP BY both need the UTC date, or this answers by Seoul's: two a window.
+				if strings.Count(sql, "toDate(toTimeZone(timestamp, 'UTC'))") == 2 {
+					return fmt.Sprintf(`{"results":[[%q,2,"signup","p1"]]}`, start.Format(time.DateOnly))
+				}
+				return `{"results":[` + strings.Join(strings.Fields(fmt.Sprintf(`[%q,1,"signup","p1"] [%q,1,"signup","p1"]`, start.Format(time.DateOnly), start.AddDate(0, 0, 1).Format(time.DateOnly)))[:min(page, 2)], ",") + `]}`
+			})
+			sink := &rowSink{}
+			if _, err := kindOf(t, catalogFor(url), "posthog").Sync(context.Background(), Source{Secret: "phx_abc", Settings: settings(2)}, Table{Name: "daily_event_counts"}, sink); err != nil {
+				t.Fatal(err)
+			}
+			var want []map[string]any
+			for _, sql := range slices.CompactFunc(*seen, func(a, b string) bool { return windowStart(a) == windowStart(b) }) {
+				want = append(want, map[string]any{"day": windowStart(sql).Format(time.DateOnly), "event": "signup", "person_id": "p1", "events": 2.0})
+			}
+			if len(want) != 2 || fmt.Sprint(sink.rows) != fmt.Sprint(want) {
+				t.Errorf("page %d: rows = %v, want two days %v", page, sink.rows, want)
+			}
 		}
 	})
 	t.Run("names groups by their type", func(t *testing.T) {
