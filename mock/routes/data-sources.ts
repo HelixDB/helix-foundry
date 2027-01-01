@@ -106,7 +106,7 @@ import { layout, type Listed } from "./data-files";
 //   lacks fails the test. One containing "bad" is rejected, "noperm" lacks
 //   ads_read, "noaccount" is assigned no ad account (when none is named),
 //   and "devtier" warns of the development access tier; a history start
-//   before the first whole month Meta still serves (37 months) warns. One
+//   before the first whole month Meta still serves (37 months; 13 by hour) warns. One
 //   containing "nopixels" may not read the accounts' pixels (ads_pixels
 //   and ads_pixel_stats unavailable), and a chosen product catalog other
 //   than 4567890123456789 fails the test.
@@ -9549,13 +9549,13 @@ const utcDay = (d: Date) => d.toISOString().slice(0, 10);
 
 /**
  * meta_ads.go's metaAdsServedFrom: the first of the first whole month Meta
- * still serves on `today` (37 months back, less 3 days).
+ * still serves on `today` (`months` back, less 3 days).
  */
-function metaAdsServedFrom(today: Date): string {
+function metaAdsServedFrom(today: Date, months: number): string {
   const oldest = new Date(
     Date.UTC(
       today.getUTCFullYear(),
-      today.getUTCMonth() - 37,
+      today.getUTCMonth() - months,
       today.getUTCDate() + 3,
     ),
   );
@@ -9695,11 +9695,17 @@ function discoverMetaAds(
     return refused(
       `the system user can't read product catalog ${missing}; assign it the catalog in Business settings › Data sources › Catalogs and generate its token with the catalog_management permission, or remove the catalog from this connector`,
     );
-  const served = metaAdsServedFrom(new Date()),
+  const served = metaAdsServedFrom(new Date(), 37),
+    hours = metaAdsServedFrom(new Date(), 13),
     warnings = [
       ...((s.historyStart || "") < served
         ? [
             `Meta serves insights only from ${served} on, so Foundry never reads the days before it; each day Foundry reads stays once Meta no longer serves it`,
+          ]
+        : []),
+      ...(s.breakdowns?.includes("hourly") && (s.historyStart || "") < hours
+        ? [
+            `Meta serves insights by hour of day only from ${hours} on, so ad_insights_hourly never reads the days before it; each day Foundry reads stays once Meta no longer serves it`,
           ]
         : []),
       ...(s.productInsights && (s.productMonths || 0) > 2
@@ -9759,7 +9765,7 @@ function metaAdsProductMonthsWarning(s: MetaAdsConnectorConfig): string {
         Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1), 1),
       ),
     ),
-    from = [first, s.historyStart || "", metaAdsServedFrom(now)].sort()[2]!,
+    from = [first, s.historyStart || "", metaAdsServedFrom(now, 37)].sort()[2]!,
     days =
       Math.round(
         (Date.parse(utcDay(now) + "T00:00:00Z") -

@@ -44,7 +44,10 @@ import (
 // a month that aged out before a first full read) can't be read, and a
 // table that loses its snapshot (its connector made again) starts from
 // what Meta serves then. Moving the history start later drops whole
-// months before its month; the days of its own month before it stay.
+// months before its month; the days of its own month before it stay. The
+// hourly breakdown is served for 13 months only, and a report that starts
+// earlier comes back empty, its later days too, so ad_insights_hourly does
+// the same from its own first whole month (metaAdsReport.servedFrom).
 //
 // ad_insights_daily holds no ad's day with nothing in it: no spend,
 // impressions, clicks, reach or other number but zero, and no action or
@@ -127,6 +130,10 @@ const (
 	// Meta doesn't say in which time zone it counts.
 	metaAdsServedMonths = 37
 	metaAdsServedMargin = 3
+	// metaAdsHourlyMonths is how far back Meta serves the hourly breakdown.
+	// Its 13 months of unique counts by any breakdown limit no report here:
+	// only ad_insights_daily, which has no breakdown, asks for any.
+	metaAdsHourlyMonths = 13
 	// metaAdsDefaultYears is the history a connector keeps when its
 	// history start is left empty.
 	metaAdsDefaultYears = 2
@@ -419,13 +426,14 @@ var metaAdsWindows = []string{"1d_click", "7d_click", "28d_click", "1d_view"}
 // breakdowns carries each metaAdsFromActions metric by attribution window,
 // as it has no ad_actions_daily rows; option names the
 // breakdowns choice that reads the report, "" for one every connector
-// reads.
+// reads; months is how far back Meta serves it, metaAdsServedMonths when 0.
 type metaAdsReport struct {
 	name       string
 	breakdowns []string
 	actions    bool
 	products   bool
 	option     string
+	months     int
 }
 
 // chosen says s reads the report.
@@ -480,7 +488,7 @@ var metaAdsReports = []metaAdsReport{
 	{name: "ad_insights_impression_device_daily", breakdowns: []string{"impression_device"}, option: "impression_device"},
 	// An ad's day by the hour of the account's time zone it was shown in,
 	// as Meta writes it ("09:00:00 - 09:59:59").
-	{name: "ad_insights_hourly", breakdowns: []string{"hourly_stats_aggregated_by_advertiser_time_zone"}, option: "hourly"},
+	{name: "ad_insights_hourly", breakdowns: []string{"hourly_stats_aggregated_by_advertiser_time_zone"}, option: "hourly", months: metaAdsHourlyMonths},
 }
 
 func metaAdsReportOf(name string) (metaAdsReport, bool) {
@@ -696,12 +704,12 @@ func metaAdsSettingsOf(raw json.RawMessage) (MetaAdsSettings, time.Time, error) 
 func metaAdsDay(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour) }
 
 // metaAdsServedFrom is the first day a read asks Meta for, on today: the
-// first of the first whole month Meta still serves (37 months back, less
+// first of the first whole month Meta still serves (months back, less
 // metaAdsServedMargin days). A month that starts later is read; one before
 // it is kept as stored. Reading whole months only keeps the two apart at
 // any time zone: account_month says which.
-func metaAdsServedFrom(today time.Time) time.Time {
-	oldest := today.AddDate(0, -metaAdsServedMonths, metaAdsServedMargin)
+func metaAdsServedFrom(today time.Time, months int) time.Time {
+	oldest := today.AddDate(0, -months, metaAdsServedMargin)
 	first := time.Date(oldest.Year(), oldest.Month(), 1, 0, 0, 0, 0, time.UTC)
 	if first.Before(oldest) {
 		first = first.AddDate(0, 1, 0)
@@ -710,13 +718,13 @@ func metaAdsServedFrom(today time.Time) time.Time {
 }
 
 // servedFrom is the first day of r a read asks Meta for, on today: the
-// first whole month Meta serves (metaAdsServedFrom), and for catalog
+// first whole month Meta serves of it (metaAdsServedFrom), and for catalog
 // product insights no earlier than the first of the month s's months
 // (product_months, else metaAdsProductMonths) start with, today's the
 // last. Either is a month's first day, so a full read keeps every month
 // before it whole (metaAdsKeptMonths).
 func (r metaAdsReport) servedFrom(today time.Time, s MetaAdsSettings) time.Time {
-	served := metaAdsServedFrom(today)
+	served := metaAdsServedFrom(today, cmp.Or(r.months, metaAdsServedMonths))
 	if !r.products {
 		return served
 	}
@@ -834,9 +842,13 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		d.Tables = append(d.Tables, Table{Name: r.name, Columns: r.columns(), PrimaryKey: r.key(), ForeignKeys: keys, Dense: true})
 	}
 	today := metaAdsDay(metaAdsNow())
-	if served := metaAdsServedFrom(today); start.Before(served) {
+	if served := metaAdsServedFrom(today, metaAdsServedMonths); start.Before(served) {
 		d.Warnings = append(d.Warnings, fmt.Sprintf("Meta serves insights only from %s on, so Foundry never reads the days before it; "+
 			"each day Foundry reads stays once Meta no longer serves it", served.Format(time.DateOnly)))
+	}
+	if hourly, _ := metaAdsReportOf("ad_insights_hourly"); hourly.chosen(s) && start.Before(hourly.servedFrom(today, s)) {
+		d.Warnings = append(d.Warnings, fmt.Sprintf("Meta serves insights by hour of day only from %s on, so ad_insights_hourly never reads "+
+			"the days before it; each day Foundry reads stays once Meta no longer serves it", hourly.servedFrom(today, s).Format(time.DateOnly)))
 	}
 	if products, _ := metaAdsReportOf("ad_insights_product_daily"); s.ProductInsights && s.ProductMonths > metaAdsProductMonths {
 		from := slices.MaxFunc([]time.Time{start, products.servedFrom(today, s)}, time.Time.Compare)

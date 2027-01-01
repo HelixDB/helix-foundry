@@ -377,9 +377,13 @@ func TestMetaAdsServedMonths(t *testing.T) {
 		"2026-11-28": "2023-11-01", // from 2023-10-28 + 3 = 2023-10-31
 		"2026-11-29": "2023-11-01", // from 2023-10-29 + 3 = 2023-11-01: a whole month
 	} {
-		if got := metaAdsServedFrom(day(today)).Format(time.DateOnly); got != want {
+		if got := metaAdsServedFrom(day(today), metaAdsServedMonths).Format(time.DateOnly); got != want {
 			t.Errorf("served from %s = %s, want %s", today, got, want)
 		}
+	}
+	hourly, _ := metaAdsReportOf("ad_insights_hourly")
+	if got := hourly.servedFrom(day("2026-12-14"), MetaAdsSettings{}).Format(time.DateOnly); got != "2025-12-01" {
+		t.Errorf("hours served from %s, want 2025-12-01: Meta serves them from 2025-11-14", got)
 	}
 	if got := metaAdsKeptMonths(day("2023-06-15"), day("2023-12-01")); !slices.Equal(got,
 		[]string{"2023-06", "2023-07", "2023-08", "2023-09", "2023-10", "2023-11"}) {
@@ -897,6 +901,39 @@ func TestMetaAdsSyncReports(t *testing.T) {
 			form.Get("action_attribution_windows") != `["1d_click","7d_click","28d_click","1d_view"]` || form.Has("use_unified_attribution_setting") ||
 			!strings.Contains(form.Get("fields"), "video_p100_watched_actions") {
 			t.Fatalf("form = %v", form)
+		}
+	})
+	t.Run("asks for hours no earlier than Meta serves them and keeps the months before", func(t *testing.T) {
+		const hour = "hourly_stats_aggregated_by_advertiser_time_zone"
+		metaClock(t)
+		f := newMetaFake(t)
+		f.accounts = f.accounts[:1]
+		f.insights = []map[string]any{metaInsight("2026-12-13", hour, map[string]any{hour: "09:00:00 - 09:59:59"})}
+		// Meta answers a report of hours that starts over 13 months ago with
+		// no row at all, its recent days' included.
+		f.status = func(run *metaRun) (string, int, int) {
+			var span struct{ Since string }
+			_ = json.Unmarshal([]byte(run.form.Get("time_range")), &span)
+			if span.Since < "2025-11-14" {
+				f.insights = nil
+			}
+			return "Job Completed", 0, 0
+		}
+		k, src := f.serve(), metaSource(`{"history_start":"2025-09-15","breakdowns":["hourly"]}`)
+		var sink rowSink
+		if _, err := k.Sync(ctx, src, Table{Name: "ad_insights_hourly"}, &sink); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.reports(hour); len(got) != 5 || !strings.HasPrefix(got[0], "1 2025-12-01..") || len(sink.rows) != 1 {
+			t.Fatalf("reports %v, rows %v", got, sink.rows)
+		}
+		if !slices.Equal(sink.kept, []string{"account_month=1:2025-09", "account_month=1:2025-10", "account_month=1:2025-11"}) {
+			t.Fatalf("kept = %v", sink.kept)
+		}
+		d, err := k.Discover(ctx, src)
+		if err != nil || !slices.Equal(d.Warnings, []string{"Meta serves insights by hour of day only from 2025-12-01 on, so ad_insights_hourly " +
+			"never reads the days before it; each day Foundry reads stays once Meta no longer serves it"}) {
+			t.Fatalf("warnings %q, err %v", d.Warnings, err)
 		}
 	})
 	t.Run("keeps nothing while the history start is served", func(t *testing.T) {

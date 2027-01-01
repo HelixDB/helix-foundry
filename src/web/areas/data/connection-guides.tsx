@@ -589,9 +589,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         and placement, and every action by type), archived and deleted ads
         included, as Ads Manager shows them under each ad set’s attribution
         setting. Every sync reads the last 30 days again, since Meta revises
-        them for 28 days. Meta serves only the last 37 months; Foundry keeps the
-        days it has read after that. Remove the system user, or its token, to
-        revoke Foundry’s access.
+        them for 28 days. Meta serves only the last 37 months, 13 by hour of
+        day; Foundry keeps the days it has read after that. Remove the system
+        user, or its token, to revoke Foundry’s access.
       </li>
       <li>
         For catalog ads (Advantage+ catalog ads), tick{" "}
