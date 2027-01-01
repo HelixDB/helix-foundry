@@ -302,18 +302,15 @@ export const sentence = (message: string) =>
 const UNREACHED =
   /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|fetch failed|Network request failed)$/i;
 
-/** What a page says of a call refused as the workspace's plan has ended. */
-export const PLAN_NEEDED = "This workspace needs a Foundry plan.";
-
 /**
  * A failure as a sentence for the screen, never the code's own words: a
  * request that never reached Foundry says to check the connection; an
  * answer with nothing to say, or an error of the page's own code (a
  * TypeError and the like), says to try again; any other is the message as a
  * sentence (the WFE's and the site's own say what happened). An action
- * refused because the plan has ended is only named here: the shell says why
- * and what to do (onPlanEnded). Nothing, as when a query hasn't failed, is
- * "".
+ * refused because the plan has ended says only why here, its first sentence:
+ * the shell says the rest and what to do (onPlanEnded). Nothing, as when a
+ * query hasn't failed, is "".
  *
  * @example
  * errorText(new ApiError("permission denied", 403)); // "Permission denied."
@@ -326,8 +323,9 @@ export function errorText(e: unknown): string {
   if (e == null) return "";
   if (e instanceof TypeError && UNREACHED.test(e.message))
     return "Couldn’t reach Helix Foundry. Check your connection and try again.";
-  if (refusedFor(e, FOUNDRY_PLAN_ENDED)) return PLAN_NEEDED;
   const message = e instanceof Error ? e.message.trim() : "";
+  if (refusedFor(e, FOUNDRY_PLAN_ENDED))
+    return sentence(message.split(". ")[0]!);
   return !message ||
     message === "Request failed" ||
     (!(e instanceof ApiError) &&

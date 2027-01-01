@@ -11,15 +11,15 @@ import { canManage, useWorkspace } from "../../ui";
 import {
   endedNotice,
   planKey,
+  planLine,
   planQuery,
   planSummary,
-  trialLeft,
   type EndedWhy,
   type PlanSummary,
 } from "./plan";
 
-// What the app says of the workspace's plan outside Settings › Plan: a
-// trial's days at the sidebar's foot, and, once a plan has ended, that
+// What the app says of the workspace's plan outside Settings › Plan: where it
+// stands at the sidebar's foot, and, once a plan has ended, that
 // Foundry has stopped and how to start it again, in place of what would
 // start work.
 
@@ -44,32 +44,25 @@ export function usePlanEnded(): EndedWhy | undefined {
 }
 
 /**
- * The plan in a line, at the sidebar's foot: a trial's days left, that
- * Foundry has stopped, or, refused a trial, that there is no plan. Owners
- * and admins open the plan page from it.
+ * The plan in a line, at the sidebar's foot (planLine). Owners and admins
+ * open the plan page from it; anyone else is told who can do something.
  */
 export function PlanLine() {
   const { role } = useWorkspace(),
-    plan = usePlan();
-  if (plan?.state !== "trial" && plan?.state !== "ended") return null;
-  const { text, soon } =
-      plan.state === "trial"
-        ? trialLeft(plan.endsAt)
-        : {
-            text:
-              plan.why.kind === "trialOver" || plan.why.kind === "paidOver"
-                ? "Foundry has stopped"
-                : "No Foundry plan yet",
-            soon: true,
-          },
-    className = cx("wk-plan-line", soon && "is-soon");
+    plan = usePlan(),
+    line = plan && planLine(plan);
+  if (!line) return null;
+  const { text, action } = line,
+    className = cx("wk-plan-line", action && "is-soon");
   return canManage(role) ? (
     <Link className={className} to={paths.settings("billing")}>
-      {soon ? `${text}. ` : text}
-      {soon && <span>Add a card</span>}
+      {action ? `${text}. ` : text}
+      {action && <span>{action}</span>}
     </Link>
   ) : (
-    <p className={className}>{text}</p>
+    <p className={className}>
+      {action ? `${text}. Ask an owner or admin.` : text}
+    </p>
   );
 }
 

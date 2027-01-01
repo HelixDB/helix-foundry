@@ -223,7 +223,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
     try {
       await deleteAgentThread(ws, id);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
       return;
     } finally {
       setDeleting(null);
@@ -236,7 +236,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
   };
   const change = (c: ThreadChange) =>
     void changeThreads(qc, ws, c).catch((e: unknown) =>
-      notify(errorText(e), true),
+      notify(errorText(e), e),
     );
   const patch = (id: string, p: Parameters<typeof moveTo>[1]) => {
     const t = list?.find((x) => x.id === id);
@@ -261,7 +261,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
       const g = await createThreadGroup(qc, ws, value.trim());
       if (n.move) patch(n.move, { kind: "group", id: g.id });
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     }
   };
   const newGroup = (move?: string) =>

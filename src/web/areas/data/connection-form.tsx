@@ -825,7 +825,7 @@ export function ConnectionForm({
       // The first sync starts with the connection; a refusal is reported but
       // the connection is kept.
       await syncConnector(id, created.connector.id, "created").catch((e) =>
-        notify(errorText(e), true),
+        notify(errorText(e), e),
       );
       await onDone(created.connector, "Connected. The first sync is queued");
     });

@@ -328,7 +328,7 @@ export function ConnectorPicker({
       await syncConnector(id, c.id, "setup");
       await qc.invalidateQueries({ queryKey: [id, "connectors"] });
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setSyncing("");
     }

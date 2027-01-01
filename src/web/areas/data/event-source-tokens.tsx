@@ -112,7 +112,7 @@ export function EventSourceTokens({
       notify("API key revoked");
       setRevoking(undefined);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setRevokePending(false);
     }

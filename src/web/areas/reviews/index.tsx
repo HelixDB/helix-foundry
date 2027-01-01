@@ -25,7 +25,8 @@ import { ListChecks } from "lucide-react";
 import type { FoundryReviewDecision } from "../../../shared/wfe";
 import { Button, EmptyState, SkeletonText } from "../../kit";
 import { paths } from "../../paths";
-import { canManage, useWorkspace } from "../../ui";
+import { WorkspaceContext, canManage, useWorkspace } from "../../ui";
+import { PlanEnded, usePlanEnded } from "../workspace/plan-ended";
 import { useReadAccess } from "../explore/graph-reader";
 import { readQueries } from "../explore/reads";
 import { useTenantReads } from "../explore/tenant-reads";
@@ -390,8 +391,12 @@ export type ReviewCards = ReturnType<typeof useReviewCards>;
 
 /** The Review page's Facts tab: the cards `useReviewCards` read, walked. */
 export function FactsReview({ queue: q }: { queue: ReviewCards }) {
-  const { role } = useWorkspace(),
-    { id: o, ontology } = useOntology();
+  const workspace = useWorkspace(),
+    { id: o, ontology } = useOntology(),
+    ended = usePlanEnded(),
+    // Who settles here: nobody once the plan has ended, as settling starts
+    // work. The cards then read as they do for a member.
+    role = ended ? "member" : workspace.role;
   const { access, loads, load, all, failed, retry } = q;
   const [promoting, setPromoting] = useState(false);
   const current = loads.data?.loads?.find((l) => l.current);
@@ -494,12 +499,18 @@ export function FactsReview({ queue: q }: { queue: ReviewCards }) {
               more may come.
             </p>
           )}
-          {!canManage(role) && (
-            <p className="on-muted">Owners and admins settle reviews.</p>
+          {ended ? (
+            <PlanEnded why={ended} />
+          ) : (
+            !canManage(role) && (
+              <p className="on-muted">Owners and admins settle reviews.</p>
+            )
           )}
         </div>
       )}
-      <ReviewWalkthrough queue={q} load={load} />
+      <WorkspaceContext.Provider value={{ ...workspace, role }}>
+        <ReviewWalkthrough queue={q} load={load} />
+      </WorkspaceContext.Provider>
     </>
   );
 }

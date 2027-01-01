@@ -76,6 +76,8 @@ export const mock = {
     // A cancelled Foundry plan has reached its period end: ended from then
     // where trials are on, else Free.
     foundryPeriodEnded?: boolean;
+    // Paid Foundry plans' last invoice is unpaid.
+    foundryPastDue?: boolean;
     // Trials are on (mock/routes/billing.ts): a Free workspace gets one of
     // so many days as someone opens it, or none, as its owner or someone at
     // their company had one; and a workspace put in a state by its id.

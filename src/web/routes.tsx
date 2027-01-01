@@ -141,6 +141,9 @@ export function WorkspaceRoutes({
   const { pathname, search } = useLocation(),
     levels = useAreaLevels(),
     ended = usePlanEnded();
+  // While setting up its first ontology, the wizard alone; once the plan has
+  // ended that wizard can't run, so what it connected is opened instead, to
+  // read or delete.
   const offered = (page: ReactNode) => (onboarding ? <ToOnboarding /> : page);
   const away = grantee ? granteeRedirect(pathname, workflows) : undefined;
   if (away) return <Navigate to={away} replace />;
@@ -166,7 +169,7 @@ export function WorkspaceRoutes({
       <Route
         path="/data/*"
         element={
-          pathname === "/data/slack" || pathname === "/data/gmail" ? (
+          ended || pathname === "/data/slack" || pathname === "/data/gmail" ? (
             <DataRoutes />
           ) : (
             offered(<DataRoutes />)

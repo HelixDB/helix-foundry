@@ -26,7 +26,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { LOCAL, SELF_HOSTED, TEAM } from "../shared/deployment";
-import type { WhoamiResponse } from "../shared/wfe";
+import { FOUNDRY_PLAN_ENDED, type WhoamiResponse } from "../shared/wfe";
 import { signInPath } from "../shared/return-path";
 import {
   identifyUser,
@@ -35,7 +35,7 @@ import {
   trackEvent,
   workspaceOpened,
 } from "./analytics";
-import { ApiError, PLAN_NEEDED, errorText, warmCsrfToken } from "./api";
+import { ApiError, errorText, refusedFor, warmCsrfToken } from "./api";
 import { preloadArea, preloadAreasWhenIdle } from "./area-loaders";
 import { Button, QueuedWhy, SkeletonText, Toaster, useToasts } from "./kit";
 import { Shell } from "./shell/Shell";
@@ -68,6 +68,7 @@ import {
   canManage,
   type ShellUser,
   type ShellWorkspace,
+  type WorkspaceValue,
 } from "./ui";
 import {
   chooseWorkspace,
@@ -178,7 +179,7 @@ type WorkspaceAppProps = {
   current: ShellWorkspace;
   user: ShellUser;
   onSwitch: (id: string) => void;
-  notify: (text: string, error?: boolean) => void;
+  notify: WorkspaceValue["notify"];
 };
 
 // Switching workspaces keeps the shell: the one left stays on screen, its
@@ -421,9 +422,9 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
         current={selected}
         user={user}
         onSwitch={choose}
-        notify={(text, error = false) => {
+        notify={(text, error) => {
           // PlanRefused's dialog has said so.
-          if (text !== PLAN_NEEDED)
+          if (!refusedFor(error, FOUNDRY_PLAN_ENDED))
             toasts.notify(text, { tone: error ? "error" : "info" });
         }}
       />

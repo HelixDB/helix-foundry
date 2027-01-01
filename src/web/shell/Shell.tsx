@@ -26,6 +26,7 @@ import {
   useStoredState,
 } from "../kit";
 import { useWorkspace, type ShellUser, type ShellWorkspace } from "../ui";
+import { usePlanEnded } from "../areas/workspace/plan-ended";
 import { CommandPalette } from "./CommandPalette";
 import { ChromeBoundary } from "./ErrorBoundary";
 import {
@@ -542,11 +543,13 @@ export function Shell({
   // (useShell().togglePanel) hides and shows it for the visit, so another
   // section, or a reload, has it back.
   const section = activeSection(pathname),
+    ended = usePlanEnded(),
     // While onboarding only Settings keeps its panel: the account menu's
     // Settings is the way in, and its pages (AI models, the plan) are
-    // reached from the panel.
+    // reached from the panel. Once the plan has ended, Connectors too: what
+    // the wizard connected is still there.
     given =
-      onboarding && section !== "settings"
+      onboarding && section !== "settings" && !(ended && section === "data")
         ? undefined
         : section && sectionPanels[section],
     levels = useAreaLevels(),

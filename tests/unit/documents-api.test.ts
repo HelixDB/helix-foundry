@@ -37,7 +37,7 @@ describe("uploadDocument", () => {
     );
     expect(await upload()).toEqual({
       step: "failed",
-      error: "client_token is required",
+      error: "client_token is required.",
       retry: false,
     });
   });

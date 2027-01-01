@@ -131,7 +131,7 @@ export function ConnectGitHubPage() {
         } catch (e) {
           // A sync already queued or running reads the install all the same.
           if (!(e instanceof ApiError && e.status === 409))
-            notify(errorText(e), true);
+            notify(errorText(e), e);
         }
         await qc.invalidateQueries({
           queryKey: [install.workspaceId, "connectors"],

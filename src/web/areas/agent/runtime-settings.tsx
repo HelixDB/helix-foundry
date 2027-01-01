@@ -140,7 +140,7 @@ export function AssistantRuntimePanel() {
       );
       notify(`New Founder threads run on ${RUNTIMES[next].on}.`);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setChoosing(undefined);
     }
@@ -219,7 +219,7 @@ export function AssistantRuntimePanel() {
       const made = await pairAgentHelper(ws);
       setPairing({ kind: "code", ...made, before: hosts.map((h) => h.id) });
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     }
   };
   return (
@@ -669,7 +669,7 @@ function HelperRow({ host, min }: { host: FoundryAgentHost; min?: string }) {
               notify(`Revoked ${name}.`);
               setRevoking(false);
             } catch (e) {
-              notify(errorText(e), true);
+              notify(errorText(e), e);
             } finally {
               setPending(false);
             }

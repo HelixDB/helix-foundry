@@ -172,7 +172,7 @@ export function VersionSubgraphs({
       await verifyOntologySubgraph(ws, o, version.id, s.name, s.digest || "");
       notify(`${s.name} is verified.`);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setVerifying("");
       // Every version with its digest reads verified now, and those of its
@@ -665,7 +665,7 @@ function LoadBehind({
         );
       else notify("Applied to the current load.");
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setPending(false);
       await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });

@@ -27,7 +27,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { jobSeen, trackEvent } from "../../analytics";
-import { api, ApiError } from "../../api";
+import { api, ApiError, errorText } from "../../api";
 import { useWorkspace } from "../../ui";
 import { POLL_MS } from "../ontology/queries";
 import {
@@ -426,7 +426,7 @@ export async function uploadDocument(
     // INVALID_ARGUMENT refuses the file itself: trying again can't help.
     return end({
       step: "failed",
-      error: (e as Error).message,
+      error: errorText(e),
       retry: !(e instanceof ApiError && e.code === 3),
     });
   }

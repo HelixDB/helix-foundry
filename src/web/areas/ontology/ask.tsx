@@ -1351,7 +1351,7 @@ export function QuestionCard({
         queryKey: [ws, "ontology", o, "questions"],
       });
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setCancelling(false);
     }

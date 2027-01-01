@@ -482,7 +482,7 @@ export function MakeCurrent({
       setConfirming(false);
     } catch (e) {
       // A stale pointer (someone moved it) says so; the reload shows why.
-      notify(errorText(e), true);
+      notify(errorText(e), e);
       setConfirming(false);
     } finally {
       setPending(false);

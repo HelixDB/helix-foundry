@@ -23,12 +23,12 @@ import {
   forgetCheckout,
   isProRequired,
   pendingCheckout,
+  planLine,
   planQuery,
   planSummary,
   rememberCheckout,
   resumePlan,
   startCheckout,
-  trialLeft,
 } from "@/web/areas/workspace/plan";
 import type { FoundryPlanEndedWhy, FoundryTier } from "@/shared/wfe";
 
@@ -190,7 +190,7 @@ describe("a trial and its end", () => {
       });
     expect(ended("FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER")).toEqual({
       state: "ended",
-      why: { kind: "trialOver" },
+      why: { kind: "trialOver", at: new Date(endsAt) },
     });
     expect(ended("FOUNDRY_PLAN_ENDED_WHY_PAID_OVER")).toEqual({
       state: "ended",
@@ -216,8 +216,12 @@ describe("a trial and its end", () => {
     ] as const)
       expect(ended(why)).toEqual({
         state: "ended",
-        why: { kind: "trialOver" },
+        why: { kind: "trialOver", at: new Date(endsAt) },
       });
+    expect(planSummary({ ended: {} })).toEqual({
+      state: "ended",
+      why: { kind: "trialOver", at: null },
+    });
   });
 
   it("counts the day a trial ends on, and never below none", () => {
@@ -234,16 +238,50 @@ describe("a trial and its end", () => {
   it("names the day for a trial's last three", () => {
     // Noon here, so no zone the tests run in moves the weekday.
     const end = new Date(2027, 0, 28, 12),
-      left = (day: number, hour = 12) =>
-        trialLeft(end, new Date(2027, 0, day, hour).getTime());
-    expect(left(14)).toEqual({ text: "14 days of Pro left", soon: false });
-    expect(left(24)).toEqual({ text: "4 days of Pro left", soon: false });
-    expect(left(24, 13)).toEqual({ text: "4 days of Pro left", soon: false });
-    expect(left(25)).toEqual({ text: "Pro ends Thursday", soon: true });
-    expect(left(27)).toEqual({ text: "Pro ends Thursday", soon: true });
-    expect(left(28, 1)).toEqual({ text: "Pro ends today", soon: true });
+      at = (day: number, hour = 12) => new Date(2027, 0, day, hour).getTime(),
+      left = (day: number, hour?: number) =>
+        planLine({ state: "trial", endsAt: end }, at(day, hour)),
+      action = "Add a card";
+    expect(left(14)).toEqual({ text: "14 days of Pro left" });
+    expect(left(24)).toEqual({ text: "4 days of Pro left" });
+    expect(left(24, 13)).toEqual({ text: "4 days of Pro left" });
+    expect(left(25)).toEqual({ text: "Pro ends Thursday", action });
+    expect(left(27)).toEqual({ text: "Pro ends Thursday", action });
+    expect(left(28, 1)).toEqual({ text: "Pro ends today", action });
     // Past its end until the plan is read again.
-    expect(left(29)).toEqual({ text: "Pro ends today", soon: true });
+    expect(left(29)).toEqual({ text: "Pro ends today", action });
+  });
+
+  it("warns of a cancelled or unpaid plan only where Foundry would stop", () => {
+    const periodEnd = new Date(2027, 0, 28, 12),
+      line = (
+        state: "renewing" | "ending" | "pastDue",
+        next: "free" | "pro" | null,
+        day: number,
+        end: Date | null = periodEnd,
+      ) =>
+        planLine(
+          { state, tier: "max", periodEnd: end, next },
+          new Date(2027, 0, day, 12).getTime(),
+        );
+    expect(line("ending", null, 24)).toBeNull();
+    expect(line("ending", null, 25)).toEqual({
+      text: "Max ends Thursday",
+      action: "Resume Max",
+    });
+    expect(line("ending", null, 28)?.text).toBe("Max ends today");
+    expect(line("ending", null, 25, null)).toBeNull();
+    expect(line("pastDue", null, 2)).toEqual({
+      text: "Payment due",
+      action: "Update card",
+    });
+    // Free, or a plan it switches to, goes on working.
+    for (const next of ["free", "pro"] as const) {
+      expect(line("ending", next, 27)).toBeNull();
+      expect(line("pastDue", next, 27)).toBeNull();
+    }
+    expect(line("renewing", null, 28)).toBeNull();
+    expect(planLine({ state: "free" })).toBeNull();
   });
 
   it("says what stopped, what stays and who can start it again", () => {
@@ -252,28 +290,26 @@ describe("a trial and its end", () => {
       member = { role: "member", name: "Acme" } as const;
     const stays =
       "You can still read everything. We keep your data for at least 60 days.";
-    expect(endedNotice({ kind: "trialOver" }, owner)).toEqual({
+    const at = new Date(2020, 2, 3, 12);
+    expect(endedNotice({ kind: "trialOver", at }, owner)).toEqual({
       title: "Foundry has stopped working on new data",
-      text: stays,
+      text: `Your free trial ended on Mar 3, 2020. ${stays}`,
     });
-    expect(endedNotice({ kind: "trialOver" }, member).text).toBe(
+    expect(endedNotice({ kind: "trialOver", at: null }, member).text).toBe(
       `${stays} Ask an owner or admin of Acme to add a card.`,
     );
-    expect(
-      endedNotice({ kind: "paidOver", at: new Date(2020, 2, 3, 12) }, admin),
-    ).toEqual({
+    expect(endedNotice({ kind: "paidOver", at }, admin)).toEqual({
       title: "Foundry has stopped working on new data",
       text: `Your Foundry plan ended on Mar 3, 2020. ${stays}`,
     });
     expect(endedNotice({ kind: "paidOver", at: null }, owner).text).toBe(stays);
-    expect(endedNotice({ kind: "personHadTrial" }, owner)).toEqual({
-      title: "You’ve already had a free trial in another workspace",
-      text: "Add a card to use Foundry here.",
-    });
-    // It was the owner's: nobody else is told they had one.
-    expect(endedNotice({ kind: "personHadTrial" }, admin).title).toBe(
-      "The owner of this workspace has already had a free trial in another one",
-    );
+    // The same for every reader: a second owner never had it.
+    for (const reader of [owner, admin])
+      expect(endedNotice({ kind: "personHadTrial" }, reader)).toEqual({
+        title:
+          "The owner of this workspace has already had a free trial in another one",
+        text: "Add a card to use Foundry here.",
+      });
     expect(endedNotice({ kind: "personHadTrial" }, member).text).toBe(
       "Ask an owner or admin of Acme to add a card to use Foundry here.",
     );
@@ -291,12 +327,13 @@ describe("a trial and its end", () => {
 describe("work refused because the plan has ended", () => {
   const refusal = {
     code: 9,
-    message: "Your free trial of Foundry ended on 29 January.",
+    message:
+      "Your free trial of Foundry ended on 29 January. Foundry has stopped working on new data. An owner or admin can add a card to start it again.",
     details: [{ reason: "FOUNDRY_PLAN_ENDED" }],
   };
   afterEach(() => vi.unstubAllGlobals());
 
-  it("tells the shell, and is only named where it was asked for", async () => {
+  it("tells the shell, and says only why where it was asked for", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json(refusal, { status: 400 })),
@@ -305,7 +342,13 @@ describe("work refused because the plan has ended", () => {
       stop = onPlanEnded((message) => heard.push(message));
     const error = await api("/v1/x").catch((e) => e);
     expect(refusedFor(error, "FOUNDRY_PLAN_ENDED")).toBe(true);
-    expect(errorText(error)).toBe("This workspace needs a Foundry plan.");
+    expect(errorText(error)).toBe(
+      "Your free trial of Foundry ended on 29 January.",
+    );
+    // A refusal of one sentence keeps its one full stop.
+    expect(
+      errorText(new ApiError("the plan has ended.", 400, 9, refusal.details)),
+    ).toBe("the plan has ended.");
     expect(heard).toEqual([refusal.message]);
     stop();
     await api("/v1/x").catch(() => {});

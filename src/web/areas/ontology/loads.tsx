@@ -1336,7 +1336,7 @@ export function PromoteStagedDialog({
       } catch (e) {
         notify(
           `${v} is the current load, but its version couldn’t be made current: ${errorText(e)} Make it current from the version’s page.`,
-          true,
+          e,
         );
       }
     } else notify(`${v} is the current load`);
@@ -2105,7 +2105,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
       notify("Stopping the lookups");
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
     } catch (err) {
-      notify(errorText(err), true);
+      notify(errorText(err), err);
     } finally {
       setStopping(false);
     }

@@ -1003,7 +1003,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     ontologyName,
   );
   useEffect(() => {
-    if (signIn.error) notify(errorText(signIn.error), true);
+    if (signIn.error) notify(errorText(signIn.error), signIn.error);
   }, [signIn.error]);
   // Leaves the page before the deleted connection is refetched as missing.
   const remove = async () => {
@@ -1023,7 +1023,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       notify("Connection deleted");
     } catch (e) {
       setDeleting("confirm");
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     }
   };
   if (connector.isPending)

@@ -2,6 +2,7 @@ import type { Browser, Page } from "@playwright/test";
 import {
   askAnalyst,
   expect,
+  file,
   loadContracts,
   mock,
   postToWfe,
@@ -17,7 +18,8 @@ import {
 // card is added: everything loaded, asked and made before still reads, what
 // would start work says why it doesn't, and paying carries on what waited.
 // A workspace refused a trial opens on why. None of it shows where trials
-// are off.
+// are off. A paid plan that Foundry will stop over, cancelled or unpaid,
+// warns at the sidebar's foot first.
 
 const DAY = 86_400_000;
 const WS = "/v1/workspaces/ws_acme/foundry";
@@ -99,7 +101,9 @@ test("asks for a card in the trial's last three days", async ({
 
   // A member is told, and can't change the plan.
   const alan = await as(browser, "alan@example.com");
-  await expect(alan.locator(SIDE)).toHaveText(`Pro ends ${weekday}`);
+  await expect(alan.locator(SIDE)).toHaveText(
+    `Pro ends ${weekday}. Ask an owner or admin.`,
+  );
   await expect(alan.locator(`a${SIDE}`)).toHaveCount(0);
   await alan.goto("/settings/billing");
   await expect(
@@ -121,14 +125,17 @@ test("says when a trial starts, on the plan page alone", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: /Foundry Free/ }),
   ).toBeVisible();
-  const day = (n: number) =>
-    new Date(Date.now() + n * DAY).toLocaleDateString("en-US", {
+  // The year only where it isn't this one.
+  const day = (n: number) => {
+    const at = new Date(Date.now() + n * DAY);
+    return at.toLocaleDateString("en-US", {
       month: "short",
       day: "numeric",
-      year: "numeric",
+      ...(at.getFullYear() !== new Date().getFullYear() && { year: "numeric" }),
     });
+  };
   await expect(page.getByRole("main")).toContainText(
-    `Your free trial of Pro starts on ${day(10)} and ends on ${day(24)}.`,
+    `Your free trial of Pro starts on ${day(10)} and ends on ${day(24)}. After that it needs a card to keep syncing and answering.`,
   );
   await expect(page.locator(SIDE)).toHaveCount(0);
 });
@@ -201,7 +208,7 @@ test("an ended trial still reads all it held, and starts nothing", async ({
   // Founder's composer, on its page and beside another, says why instead.
   await page.goto("/ask/ont_acme_contracts");
   await expect(composerNote(page)).toContainText(
-    "You can still read everything. We keep your data for at least 60 days.",
+    /Your free trial ended on \w+ \d+(, \d+)?\. You can still read everything\. We keep your data for at least 60 days\./,
   );
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
   await page.goto(O);
@@ -236,7 +243,7 @@ test("an ended trial still reads all it held, and starts nothing", async ({
   await expect(refused).toContainText("You can still read everything.");
   // Once: no toast repeats it.
   await expect(
-    page.getByText("This workspace needs a Foundry plan."),
+    page.locator(".hf-toast").filter({ hasText: /free trial/ }),
   ).toHaveCount(0);
   await refused.getByRole("button", { name: "Not now" }).click();
   await expect(refused).toBeHidden();
@@ -315,7 +322,7 @@ test("a workspace refused a trial opens on why, not on the wizard", async ({
   const main = page.getByRole("main");
   await expect(
     main.getByRole("heading", {
-      name: "You’ve already had a free trial in another workspace",
+      name: "The owner of this workspace has already had a free trial in another one",
     }),
   ).toBeVisible();
   await expect(main).toContainText("Add a card to use Foundry here.");
@@ -355,6 +362,156 @@ test("a workspace refused a trial opens on why, not on the wizard", async ({
   ).toBeVisible();
 });
 
+test("a workspace whose trial ended before its first ontology still opens what it connected", async ({
+  page,
+}) => {
+  await mock.configure({ foundryTrialDays: 14 });
+  await signInToNewWorkspace(page);
+  const { workspaces } = await (
+    await page.request.get("/papi/v1/workspaces")
+  ).json();
+  const ws: string = workspaces[0].id;
+  const nav = page.getByRole("navigation", { name: "Main navigation" });
+  await expect(nav.getByRole("link", { name: "Connectors" })).toHaveCount(0);
+  await postToWfe(page, `/v1/workspaces/${ws}/foundry/connectors`, {
+    name: "Billing",
+    config: { stripe: { apiKey: "rk_test_billing" } },
+  });
+  await mock.configure({ foundryPlans: { [ws]: { ended: "trial" } } });
+  await page.goto("/");
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: STOPPED }),
+  ).toBeVisible();
+  await nav.getByRole("link", { name: "Connectors" }).click();
+  await expect(page).toHaveURL(/\/data$/);
+  await expect(
+    page.getByRole("complementary", { name: "Connectors" }),
+  ).toBeVisible();
+  await page
+    .getByRole("main")
+    .getByRole("row")
+    .filter({ hasText: "Billing" })
+    .getByRole("link")
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/data\/connections\//);
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete connection" }).click();
+  await page
+    .getByRole("dialog", { name: "Delete “Billing”?" })
+    .getByRole("button", { name: "Delete connection" })
+    .click();
+  await expect(page).toHaveURL(/\/data$/);
+  await expect(page.getByText("Connection deleted")).toBeVisible();
+});
+
+test("the review cards still read once the plan has ended, and settle nothing", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await mock.configure({ loadStepMs: 100 });
+  await signIn(page);
+  await uploadAndLoadContract(page, [
+    file(
+      "variant.md",
+      "# Hedged deal\n\nUmbrella Holdings was copied. Globex Corporation and Initech may have signed.\n",
+    ),
+  ]);
+  const nudge = page.getByRole("status", { name: "Cards to review" });
+  const card = page.getByRole("article");
+  await page.goto(O);
+  await expect(page.getByRole("main")).toContainText("to decide");
+  await page.goto(`${O}/review`);
+  await expect(card.getByRole("list", { name: "Choices" })).toBeVisible();
+
+  await end("trial");
+  await page.reload();
+  const title = card.getByRole("heading", { level: 2 });
+  await expect(title).toBeVisible();
+  await expect(composerNote(page)).toContainText("Add a card");
+  await expect(card.getByRole("list", { name: "Choices" })).toHaveCount(0);
+  const before = (await mock.stats()).requests.length,
+    first = await title.textContent();
+  // No key decides; the arrows still read on.
+  for (const key of ["1", "x", "n", "Enter"]) await page.keyboard.press(key);
+  await expect(title).toHaveText(first!);
+  await page.keyboard.press("ArrowRight");
+  await expect(title).not.toHaveText(first!);
+  expect(
+    (await mock.stats()).requests
+      .slice(before)
+      .filter((r) => r.includes("ettle")),
+  ).toEqual([]);
+
+  // Nothing asks for a review that can't be done.
+  await page.goto(O);
+  await expect(page.locator(SIDE)).toContainText("Foundry has stopped");
+  await expect(page.getByRole("main")).not.toContainText("to decide");
+  await page.goto("/dashboards");
+  await expect(page.locator(SIDE)).toContainText("Foundry has stopped");
+  await expect(nudge).toHaveCount(0);
+});
+
+test("an upload refused as the plan ended says why on its card, in words", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/data/documents");
+  await expect(
+    page.getByRole("button", { name: /^Upload/ }).first(),
+  ).toBeEnabled();
+  await end("trial");
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles(file("notes.md", "# Notes\n\nGlobex.\n"));
+  const refused = page.getByRole("dialog", { name: STOPPED });
+  await expect(refused).toBeVisible();
+  await refused.getByRole("button", { name: "Not now" }).click();
+  await expect(
+    page
+      .getByRole("listitem", { name: "notes.md" })
+      .getByText(/ · Your free trial of Foundry ended on \d+ \w+\.$/),
+  ).toBeVisible();
+});
+
+test("an unpaid or cancelled plan warns before Foundry stops, and says what stops", async ({
+  page,
+  browser,
+}) => {
+  await mock.configure({ foundryTrialDays: 14, foundryPastDue: true });
+  await signIn(page);
+  await expect(page.locator(SIDE)).toHaveText("Payment due. Update card");
+  await page.locator(SIDE).click();
+  const main = page.getByRole("main");
+  await expect(main).toContainText(
+    "The last invoice wasn’t paid. Update the payment method, or Foundry stops working on new data.",
+  );
+  const alan = await as(browser, "alan@example.com");
+  await expect(alan.locator(SIDE)).toHaveText(
+    "Payment due. Ask an owner or admin.",
+  );
+  await alan.goto("/settings/billing");
+  await expect(alan.getByRole("main")).toContainText(
+    "Ask an owner or admin of Acme to update the payment method, or Foundry stops working on new data.",
+  );
+  await alan.context().close();
+
+  // Cancelling says so before it is done.
+  await mock.configure({ foundryPastDue: false });
+  await page.reload();
+  await expect(page.locator(SIDE)).toHaveCount(0);
+  await page.getByRole("button", { name: "Cancel Pro" }).click();
+  const cancel = page.getByRole("dialog");
+  await expect(cancel).toContainText(
+    "After that Foundry stops working on new data. You can still read everything.",
+  );
+  await cancel.getByRole("button", { name: "Cancel Pro" }).click();
+  await expect(main).toContainText("Ending");
+  // Its period ends in weeks: nothing to say yet.
+  await expect(page.locator(SIDE)).toHaveCount(0);
+});
+
 test("a member is told who can add a card, a restricted one the refusal's words", async ({
   page,
   browser,
@@ -383,7 +540,9 @@ test("a member is told who can add a card, a restricted one the refusal's words"
     "Ask an owner or admin of Acme to add a card.",
   );
   await expect(alan.getByRole("link", { name: "Add a card" })).toHaveCount(0);
-  await expect(alan.locator(SIDE)).toHaveText("Foundry has stopped");
+  await expect(alan.locator(SIDE)).toHaveText(
+    "Foundry has stopped. Ask an owner or admin.",
+  );
   await alan.context().close();
 
   // She can't read the plan, so she learns of it from what is refused.

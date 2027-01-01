@@ -119,7 +119,7 @@ function standing(
       return {
         title: "Foundry Free",
         tag: <Tag>Free</Tag>,
-        text: `Your free trial of Pro starts on ${planDay(s.startsAt)} and ends on ${planDay(s.endsAt)}.`,
+        text: `Your free trial of Pro starts on ${planDay(s.startsAt)} and ends on ${planDay(s.endsAt)}. After that it needs a card to keep syncing and answering.`,
       };
     case "trial":
       return {
@@ -146,7 +146,7 @@ function standing(
               }
             : {
                 tag: <Tag tone="danger">Payment due</Tag>,
-                text: `The last invoice wasn’t paid. Update the payment method to keep ${name}.`,
+                text: `The last invoice wasn’t paid. ${canManage(ws.role) ? "Update the payment method" : `Ask an owner or admin of ${ws.name} to update the payment method`}, or ${s.next === null ? "Foundry stops working on new data" : `${ws.name} loses ${name}`}.`,
               }),
       };
     }
@@ -463,7 +463,7 @@ export function BillingTab() {
       notify(message(next));
       setCancelling(false);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setBusy(null);
     }
@@ -475,7 +475,7 @@ export function BillingTab() {
       await trackBeforeLeaving("billing_portal_opened");
       window.location.assign(url);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
       setBusy(null);
     }
   };
@@ -539,7 +539,7 @@ export function BillingTab() {
     <>
       <Panel
         title="Plan"
-        subtitle="Billed per workspace, separately from Helix Cloud."
+        subtitle="Billed per workspace."
         actions={
           manager && (
             <Button

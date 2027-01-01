@@ -66,9 +66,26 @@ describe("the sidebar's plan line", () => {
     for (const plan of [trial(2.5), ENDED]) {
       const html = line(plan, { role: "member" });
       expect(html).toContain("wk-plan-line");
+      expect(html).toContain("Ask an owner or admin.");
       expect(html).not.toContain("Add a card");
       expect(html).not.toContain("href");
     }
+    // Nothing to ask for yet.
+    expect(line(trial(11.5), { role: "member" })).not.toContain("Ask");
+  });
+
+  it("warns of an unpaid invoice, and of a cancelled plan's last days", () => {
+    const paid = {
+      tier: "FOUNDRY_TIER_PRO",
+      currentPeriodEnd: days(2),
+    } as const;
+    expect(line({ ...paid, pastDue: true })).toMatch(
+      /Payment due\. <span>Update card/,
+    );
+    expect(line({ ...paid, cancelAtPeriodEnd: true })).toContain("Resume Pro");
+    expect(
+      line({ ...paid, cancelAtPeriodEnd: true, nextPlanCode: "free" }),
+    ).toBe("");
   });
 
   it("shows nothing on Free, on a paid plan, before a trial starts, or until the plan is read", () => {

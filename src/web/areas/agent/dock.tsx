@@ -433,7 +433,7 @@ export function RuntimeLine({
       );
       notify(`New Founder threads run on ${RUNTIMES.api.on}.`);
     } catch (e) {
-      notify(errorText(e), true);
+      notify(errorText(e), e);
     } finally {
       setMoving(false);
     }

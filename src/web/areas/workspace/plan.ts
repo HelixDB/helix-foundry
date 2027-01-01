@@ -71,8 +71,7 @@ const WFE_TIER: Record<PaidTier, FoundryPaidTier> = {
 
 /** Why a workspace's plan ended, or why it was given no trial. */
 export type EndedWhy =
-  | { kind: "trialOver" }
-  | { kind: "paidOver"; at: Date | null }
+  | { kind: "trialOver" | "paidOver"; at: Date | null }
   | { kind: "personHadTrial" }
   | { kind: "companyHadTrial"; domain: string };
 
@@ -110,7 +109,7 @@ const dateOf = (value?: string) => {
  * planSummary({ tier: "FOUNDRY_TIER_MAX", cancelAtPeriodEnd: true });
  * // { state: "ending", tier: "max", periodEnd: null, next: null }
  * planSummary({ ended: { why: "FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER" } });
- * // { state: "ended", why: { kind: "trialOver" } }
+ * // { state: "ended", why: { kind: "trialOver", at: null } }
  */
 export function planSummary(plan: FoundryPlan | undefined): PlanSummary {
   if (plan?.ended) {
@@ -129,7 +128,7 @@ export function planSummary(plan: FoundryPlan | undefined): PlanSummary {
           },
         };
       default:
-        return { state: "ended", why: { kind: "trialOver" } };
+        return { state: "ended", why: { kind: "trialOver", at: dateOf(at) } };
     }
   }
   const tier = PAID_TIERS.find((t) => WFE_TIER[t] === plan?.tier),
@@ -184,24 +183,53 @@ export const daysLeft = (endsAt: Date, now = Date.now()) =>
   Math.max(0, Math.ceil((endsAt.getTime() - now) / 86_400_000));
 
 /**
- * How a trial reads in a line: its days, or for its last three the day it
- * ends on, when it is worth adding a card.
+ * The plan in a line, and what to do about it where something should be: a
+ * trial's days, the day Foundry stops for its last three (a trial's or a
+ * cancelled plan's), an unpaid invoice it will stop over, or that it has
+ * stopped. Null while there is nothing to say, as where Free follows.
  *
  * @example
- * trialLeft(endsAt, now); // { text: "11 days of Pro left", soon: false }
- * trialLeft(endsAt, now); // { text: "Pro ends Thursday", soon: true }
+ * planLine({ state: "trial", endsAt }, now); // { text: "11 days of Pro left" }
+ * planLine({ state: "trial", endsAt }, now); // { text: "Pro ends Thursday", action: "Add a card" }
+ * planLine({ state: "free" }); // null
  */
-export function trialLeft(
-  endsAt: Date,
+export function planLine(
+  plan: PlanSummary,
   now = Date.now(),
-): { text: string; soon: boolean } {
-  const days = daysLeft(endsAt, now);
-  if (days > 3) return { text: `${days} days of Pro left`, soon: false };
-  const today = new Date(now).toDateString() === endsAt.toDateString();
-  return {
-    text: `Pro ends ${today || !days ? "today" : endsAt.toLocaleDateString("en-US", { weekday: "long" })}`,
-    soon: true,
+): { text: string; action?: string } | null {
+  const ends = (name: string, at: Date) => {
+    const today = new Date(now).toDateString() === at.toDateString();
+    return `${name} ends ${today || !daysLeft(at, now) ? "today" : at.toLocaleDateString("en-US", { weekday: "long" })}`;
   };
+  switch (plan.state) {
+    case "trial": {
+      const days = daysLeft(plan.endsAt, now);
+      return days > 3
+        ? { text: `${days} days of Pro left` }
+        : { text: ends("Pro", plan.endsAt), action: "Add a card" };
+    }
+    case "ending": {
+      const { tier, periodEnd, next } = plan,
+        name = TIER_NAME[tier];
+      return next === null && periodEnd && daysLeft(periodEnd, now) <= 3
+        ? { text: ends(name, periodEnd), action: `Resume ${name}` }
+        : null;
+    }
+    case "pastDue":
+      return plan.next === null
+        ? { text: "Payment due", action: "Update card" }
+        : null;
+    case "ended":
+      return {
+        text:
+          plan.why.kind === "trialOver" || plan.why.kind === "paidOver"
+            ? "Foundry has stopped"
+            : "No Foundry plan yet",
+        action: "Add a card",
+      };
+    default:
+      return null;
+  }
 }
 
 /**
@@ -209,7 +237,7 @@ export function trialLeft(
  * may add a card, so a button beside it says so; anyone else is told who can.
  *
  * @example
- * endedNotice({ kind: "trialOver" }, { role: "owner", name: "Acme" }).title;
+ * endedNotice({ kind: "trialOver", at: null }, { role: "owner", name: "Acme" }).title;
  * // "Foundry has stopped working on new data"
  */
 export function endedNotice(
@@ -221,10 +249,10 @@ export function endedNotice(
   switch (why.kind) {
     case "personHadTrial":
       return {
+        // The owner it names may not be the one reading: a workspace may
+        // have several.
         title:
-          role === "owner"
-            ? "You’ve already had a free trial in another workspace"
-            : "The owner of this workspace has already had a free trial in another one",
+          "The owner of this workspace has already had a free trial in another one",
         text: `${member ? ask : "Add a card"} to use Foundry here.`,
       };
     case "companyHadTrial":
@@ -238,9 +266,8 @@ export function endedNotice(
       return {
         title: "Foundry has stopped working on new data",
         text: [
-          why.kind === "paidOver" &&
-            why.at &&
-            `Your Foundry plan ended on ${planDay(why.at)}.`,
+          why.at &&
+            `Your ${why.kind === "trialOver" ? "free trial" : "Foundry plan"} ended on ${planDay(why.at)}.`,
           "You can still read everything. We keep your data for at least 60 days.",
           member && `${ask}.`,
         ]

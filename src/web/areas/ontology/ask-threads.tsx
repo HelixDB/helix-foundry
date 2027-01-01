@@ -49,7 +49,7 @@ export function ShowMore({
         onClick={() => {
           setPending(true);
           void read()
-            .catch((e: unknown) => notify(errorText(e), true))
+            .catch((e: unknown) => notify(errorText(e), e))
             .finally(() => setPending(false));
         }}
       >
