@@ -72,12 +72,10 @@ func (o NewDatabaseOntologyOperation) CanonicalPayload() []byte { return mustCan
 func (o NewDatabaseOntologyOperation) Execute(ctx context.Context, s *Service, identity *Identity, confirmationID string) (any, error) {
 	database := o.payload.Database
 	made := func(err error, what, next string) error {
-		reason := string(stableErrorCode(err))
-		var detailed detailedToolError
-		if errors.As(FoundryError(err), &detailed) {
-			reason = detailed.message
-		}
-		return detailedToolError{code: stableErrorCode(err), message: what + ": " + reason + "; " + next}
+		refused := detailedToolError{code: stableErrorCode(err), message: string(stableErrorCode(err))}
+		errors.As(FoundryError(err), &refused)
+		refused.message = what + ": " + strings.TrimSuffix(refused.message, ".") + "; " + next
+		return refused
 	}
 	unsure := func(err error) bool {
 		switch status.Code(err) {
