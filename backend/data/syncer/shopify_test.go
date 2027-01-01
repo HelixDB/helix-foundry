@@ -2051,7 +2051,7 @@ func TestShopifyBundles(t *testing.T) {
 				defer s.mu.Unlock()
 				s.components = components
 			}
-			want := func(rows ...string) {
+			held := func(rows ...string) {
 				t.Helper()
 				var got []string
 				if f.store.tables[table].RowCount > 0 {
@@ -2062,6 +2062,10 @@ func TestShopifyBundles(t *testing.T) {
 				if slices.Sort(got); !slices.Equal(got, rows) {
 					t.Fatalf("components = %q, want %q", got, rows)
 				}
+			}
+			want := func(rows ...string) {
+				t.Helper()
+				held(rows...)
 				if got := f.snapshotRows(t, "product_variants"); len(got) != 3 {
 					t.Fatalf("product_variants = %v, want 3", got)
 				}
@@ -2088,8 +2092,25 @@ func TestShopifyBundles(t *testing.T) {
 			sync("sync-edited", true)
 			want(row(1, 2, 5), row(3, 2, 1))
 
-			// A table stored under the key it had before the components' ids,
-			// by a bundle that now holds one variant three times.
+			// A table stored before it had the components' ids, in its rows, its
+			// columns or its key, by a bundle that now holds one variant three times.
+			old := f.snapshotRows(t, table)
+			for i, raw := range old {
+				var fields map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(raw), &fields); err != nil || fields["id"] == nil {
+					t.Fatalf("row = %s, %v", raw, err)
+				}
+				delete(fields, "id")
+				b, _ := json.Marshal(fields)
+				old[i] = string(b)
+			}
+			f.storeRows(table, old)
+			var columns []connector.Column
+			if err := json.Unmarshal(f.store.tables[table].Columns, &columns); err != nil {
+				t.Fatal(err)
+			}
+			columns = slices.DeleteFunc(columns, func(c connector.Column) bool { return c.Name == "id" })
+			f.store.tables[table].Columns, _ = json.Marshal(columns)
 			f.store.tables[table].PrimaryKey = json.RawMessage(`["product_variant_id","component_variant_id"]`)
 			set(map[string]int{"1 2": 1, "1 2 1": 1, "1 2 2": 1, "3 2": 1})
 			sync("sync-positions", true)
@@ -2120,6 +2141,7 @@ func TestShopifyBundles(t *testing.T) {
 				if got := f.snapshotRows(t, "product_variants"); len(got) != 4 {
 					t.Fatalf("%s: product_variants = %v, want 4", name, got)
 				}
+				held(row(1, 2, 5), row(3, 2, 1))
 				s.mu.Lock()
 				s.deniedComponents, s.components = false, map[string]int{"1 2": 5, "3 2": 1}
 				delete(s.products, 4)

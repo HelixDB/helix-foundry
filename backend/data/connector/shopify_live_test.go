@@ -148,9 +148,6 @@ func TestShopifyLive(t *testing.T) {
 				continue // aggregate rows are keyed by day or month, not object ID
 			}
 			ids[name] = map[any]bool{}
-			if name == shopifyVariantComponents {
-				continue // keyed by its two variants
-			}
 			for _, row := range rows {
 				if id, _ := row["id"].(string); !strings.HasPrefix(id, "gid://shopify/") {
 					t.Errorf("%s has a row without a global id: %v", name, row)

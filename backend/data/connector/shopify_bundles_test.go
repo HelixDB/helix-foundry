@@ -183,7 +183,7 @@ func shopifyTestBundlePage(variant string) string {
 }
 
 // A read of the components that fails, takes too long or holds what can't be
-// one row a pair fails its table alone: the variants and transfers are written.
+// one row a component fails its table alone: the variants and transfers are written.
 func TestShopifyBundlesFailAlone(t *testing.T) {
 	for name, c := range map[string]struct {
 		set func(*shopifyStore)
