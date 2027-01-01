@@ -1069,7 +1069,7 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 	case googleExcelType:
 		revision = "2" // 1 showed the dates of officeEastAsian as numbers
 	case googleWordType:
-		revision = "2" // 1 dropped non-breaking hyphens
+		revision = "2" // 1 dropped non-breaking hyphens and kept moved text twice
 	}
 	doc.version = revision + "|" + raw + "|" + version + "|" + hex.EncodeToString(shown[:8])
 	listed, _ := f["size"].(string)

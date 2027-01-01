@@ -384,9 +384,11 @@ func wordText(ctx context.Context, z *zip.Reader, out *officeOutput) error {
 				line.WriteString(s)
 			case "Fallback": // an older form of the Choice before it, as a text box's
 				return d.Skip()
+			case "del", "moveFrom": // what a tracked change took from here
+				return d.Skip()
 			case "tabs": // a paragraph's tab stops, which are no text
 				return d.Skip()
-			case "tab", "br":
+			case "tab", "br", "cr":
 				line.WriteByte(' ')
 			case "noBreakHyphen": // Word keeps it as an element, not as text
 				line.WriteByte('-')

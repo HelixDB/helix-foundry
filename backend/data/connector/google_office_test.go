@@ -535,6 +535,22 @@ func TestGoogleOfficeNonBreakingHyphen(t *testing.T) {
 	}
 }
 
+// What a tracked change deleted or moved away is no text; a line break of
+// either kind keeps the words around it apart.
+func TestGoogleOfficeTrackedChanges(t *testing.T) {
+	for document, want := range map[string]string{
+		`<r><t>555</t></r><del><r><noBreakHyphen/><delText>0142</delText></r></del><ins><r><noBreakHyphen/><t>0199</t></r></ins>`: "555-0199",
+		`<pPr><rPr><del/></rPr></pPr><r><t>Call us.</t></r><del><r><noBreakHyphen/><tab/></r></del>`:                              "Call us.",
+		`<moveFrom><r><t>moved</t></r></moveFrom><r><t>X </t></r><moveTo><r><t>moved</t></r></moveTo>`:                            "X moved",
+		`<r><t>Bill to</t><cr/><t>Acme</t></r>`: "Bill to Acme",
+	} {
+		got, err := officeRead(t, map[string]string{"word/document.xml": "<d><p>" + document + "</p></d>"}, wordText)
+		if err != nil || got != want {
+			t.Errorf("%s: got %q, %v, want %q", document, got, err, want)
+		}
+	}
+}
+
 // Sheets Drive can't export never fail the sync, however many: the Sheets,
 // Docs and Office files after them are still read, and what the stream holds
 // of the failed ones stays.
