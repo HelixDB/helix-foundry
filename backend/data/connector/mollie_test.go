@@ -85,10 +85,19 @@ func TestMollieReadsEachPaymentProfile(t *testing.T) {
 		settled.rows[1]["id"] != "tr_b" || settled.rows[1]["profile_id"] != "pfl_b" {
 		t.Fatalf("settlement payments: %#v", settled.rows)
 	}
-	// A row of a profile the token doesn't list has no pass of its own.
+	// A row of a profile the token doesn't list has no pass of its own: it is
+	// kept once, with its own profile.
 	foreign = true
-	if _, err := k.Sync(ctx, src, tables["settlement_payments"], new(mollieTestRows)); err == nil {
-		t.Fatal("settlement payment of an unlisted profile was dropped")
+	settled = new(mollieTestRows)
+	if _, err := k.Sync(ctx, src, tables["settlement_payments"], settled); err != nil {
+		t.Fatal(err)
+	}
+	var pairs []any
+	for _, row := range settled.rows {
+		pairs = append(pairs, row["id"], row["profile_id"])
+	}
+	if want := []any{"tr_a", "pfl_a", "tr_c", "pfl_c", "tr_b", "pfl_b"}; !reflect.DeepEqual(pairs, want) {
+		t.Fatalf("settlement payments with an unlisted profile's: %v", pairs)
 	}
 	foreign = false
 	captures := new(mollieTestRows)
@@ -147,7 +156,7 @@ func TestMollieSettlementRead(t *testing.T) {
 			if got := r.URL.Query().Get("embed"); got != "payment" {
 				t.Errorf("embed = %q", got)
 			}
-			page("captures", `{"id":"cpt_1","paymentId":"tr_k","amount":{"value":"6.01","currency":"EUR"}},{"id":"cpt_2","paymentId":"tr_k","amount":null},{"id":"cpt_3","paymentId":"tr_c","amount":{"value":"7.97","currency":"EUR"},"_embedded":{"payment":{"id":"tr_c","method":"creditcard","amount":{"value":"50.00","currency":"EUR"}}}}`, "null")
+			page("captures", `{"id":"cpt_1","paymentId":"tr_k","amount":{"value":"6.01","currency":"EUR"}},{"id":"cpt_2","paymentId":"tr_k","amount":null},{"id":"cpt_3","paymentId":"tr_c","amount":{"value":"7.97","currency":"EUR"},"_embedded":{"payment":{"id":"tr_c","method":"creditcard","amount":{"value":"50.00","currency":"EUR"}}}},{"id":"cpt_4","paymentId":"tr_n","amount":null,"_embedded":{"payment":{"id":"tr_n","method":null}}}`, "null")
 		case "/v2/settlements/stl_last/captures":
 			page("captures", "", "null")
 		case "/v2/payments/tr_k":
@@ -200,7 +209,7 @@ func TestMollieSettlementRead(t *testing.T) {
 		for _, row := range captures {
 			pairs = append(pairs, row["method"], row["amount_value"])
 		}
-		if want := []any{"klarna", json.Number("6.01"), "klarna", nil, "creditcard", json.Number("7.97")}; !reflect.DeepEqual(pairs, want) {
+		if want := []any{"klarna", json.Number("6.01"), "klarna", nil, "creditcard", json.Number("7.97"), nil, nil}; !reflect.DeepEqual(pairs, want) {
 			t.Fatalf("captures: %#v", captures)
 		}
 		var payments []string
