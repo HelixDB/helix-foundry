@@ -24,6 +24,10 @@ func TestGapLines(t *testing.T) {
 	}{
 		"none":            {map[string][]connector.ReadGap{"a": nil}, nil},
 		"asked for as is": {map[string][]connector.ReadGap{"a": {{Reason: "no report"}, {Reason: "no report"}}}, []string{"a: no report"}},
+		"one reason of several tables": {map[string][]connector.ReadGap{"a": {{Reason: "lost"}}, "b": {{Reason: "lost"}, {Reason: "closed"}}, "c": {gap("lost", "2026-11-01", "2026-11-02")}},
+			[]string{"a, b: lost", "b: closed", "c: lost (2026-11-01)"}},
+		"one reason of more tables than it names": {map[string][]connector.ReadGap{"a": {{Reason: "lost"}}, "b": {{Reason: "lost"}}, "c": {{Reason: "lost"}}, "d": {{Reason: "lost"}}, "e": {{Reason: "lost"}}},
+			[]string{"a, b, c and 2 more: lost"}},
 		"periods that meet": {map[string][]connector.ReadGap{"b": {gap("cancelled", "2026-11-01", "2026-12-01"), gap("cancelled", "2026-10-01", "2026-11-01"), gap("cancelled", "2026-08-01", "2026-08-02")}},
 			[]string{"b: cancelled (2026-08-01, 2026-10-01 to 2026-11-30)"}},
 		"a line for each reason": {map[string][]connector.ReadGap{"b": {gap("failed", "2026-11-01", "2026-12-01"), gap("cancelled", "2026-10-01", "2026-11-01")}, "a": {gap("failed", "2026-10-01", "2026-11-01")}},

@@ -383,6 +383,8 @@ type ChangeSet struct {
 	buf   *bufio.Writer
 	ops   int
 	where []deleteWhere
+	// spared are the rows no DeleteWhere removes (Spare).
+	spared columnValues
 	// Columns are the keys the upserted rows carried, in the order first seen.
 	Columns []string
 	seen    map[string]bool
@@ -580,6 +582,18 @@ func (c *ChangeSet) DeleteWhere(column string, value any) error {
 	return nil
 }
 
+// Spare keeps every previous row whose column holds value whatever
+// DeleteWhere says, before or after: a part of the source the read got
+// nothing about. An upsert or a delete by key still changes it.
+func (c *ChangeSet) Spare(column string, value any) error {
+	raw, err := encodeValue(value)
+	if err != nil {
+		return fmt.Errorf("encode value: %w", err)
+	}
+	c.spared.add(column, raw)
+	return nil
+}
+
 // spool appends one change. The row is written verbatim: json.Marshal would
 // compact a database's JSON and change the row's hash.
 func (c *ChangeSet) spool(op spooled) error {
@@ -738,9 +752,15 @@ func Merge(prevPath string, set *ChangeSet, w *Writer, batch *BatchWriter, versi
 				}
 				return nil
 			}
-			if gone, err := where.match(fields); err != nil {
+			gone, err := where.match(fields)
+			if err != nil {
 				return err
-			} else if gone {
+			}
+			spared, err := set.spared.match(fields)
+			if err != nil {
+				return err
+			}
+			if gone && !spared {
 				counts.Deletes++
 				return batch.delete(fields, key)
 			}
