@@ -15913,7 +15913,7 @@
         },
         "tool": {
           "type": "string",
-          "description": "Google's name for what it asks about: create_draft, update_draft or\nsend_message."
+          "description": "Google's name for what it asks about: create_draft or send_message."
         },
         "message": {
           "type": "string",

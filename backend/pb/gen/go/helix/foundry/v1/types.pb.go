@@ -31822,8 +31822,7 @@ type FoundryGmailDraftQuestion struct {
 	unknownFields protoimpl.UnknownFields
 
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Google's name for what it asks about: create_draft, update_draft or
-	// send_message.
+	// Google's name for what it asks about: create_draft or send_message.
 	Tool string `protobuf:"bytes,2,opt,name=tool,proto3" json:"tool,omitempty"`
 	// Markdown.
 	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`

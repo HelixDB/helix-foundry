@@ -6116,8 +6116,7 @@ enum FoundryGmailDraftLineKind {
 // says: untrusted.
 message FoundryGmailDraftQuestion {
   string id = 1;
-  // Google's name for what it asks about: create_draft, update_draft or
-  // send_message.
+  // Google's name for what it asks about: create_draft or send_message.
   string tool = 2;
   // Markdown.
   string message = 3;
