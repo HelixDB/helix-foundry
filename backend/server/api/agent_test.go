@@ -26,6 +26,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // agentStore keeps the Assistant's rows in memory. The MySQL tests hold the
@@ -493,7 +494,7 @@ func newAgentFixture(t *testing.T) agentFixture {
 	reviews := &agentReviews{reviews: []*foundryv1.FoundryReview{{ReviewKey: "r-1", Reason: "low_confidence",
 		Settle: foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_RELEASE, DocId: "doc-1", Link: "signed_with", StatementHash: agentStatement}}}
 	host := &agentHost{service: (&integration.Service{Foundry: reviews, Actions: loads, Confirmations: confirm, Directory: agentDirectory{}}).ForAgent()}
-	s := &Service{deps: &runtimeDeps{Cfg: &cfg, DB: store, AI: hostedAI(t), ConnectorKeys: aiKeyring(t), AgentSessions: host, Databases: agentDatabases{}}}
+	s := &Service{deps: &runtimeDeps{Cfg: &cfg, DB: store, AI: hostedAI(t), Allowance: (&allowancetest.Ledger{}).Meter(), ConnectorKeys: aiKeyring(t), AgentSessions: host, Databases: agentDatabases{}}}
 	return agentFixture{s: s, store: store, loads: loads, confirm: confirm, host: host, reviews: reviews}
 }
 

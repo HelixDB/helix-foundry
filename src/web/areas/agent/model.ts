@@ -47,7 +47,6 @@ import { reviewCopy } from "../documents/model";
 import { aType, notInDataText } from "../reviews/choices";
 import { BLOCKING } from "../reviews/queue";
 import { entityId } from "../explore/model";
-import { LOAD_LIMITS } from "../ontology/model";
 import { ontologyPaths } from "../ontology/paths";
 import {
   DEFINITION_KINDS,
@@ -2291,9 +2290,7 @@ const VIEWS: {
     does: d.staged
       ? "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The current load keeps serving until this one is made current."
       : "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The newest load that finishes ready becomes current.",
-    cost: LOAD_LIMITS
-      ? `Reading documents costs at most $${LOAD_LIMITS.jobUsd} for this load and $${LOAD_LIMITS.monthUsd} a month for the workspace.`
-      : "Reading its documents uses the workspace’s AI model, up to a load’s spending cap.",
+    cost: "Reading its documents uses the workspace’s AI model, up to a load’s spending cap.",
     run: d.staged ? "Stage" : "Load",
     target: nameOf(d.ontology),
   }),

@@ -19,6 +19,11 @@ export const TEAM = process.env.NEXT_PUBLIC_FOUNDRY_MODE === "team";
 // enrichment. LOCAL alone means one owner and no sign-in.
 export const SELF_HOSTED = LOCAL || TEAM;
 
+// Whether pages say what AI work cost, in dollars: an install's own money. A
+// hosted plan includes its AI, which pages say only as a share of it
+// (Settings › Usage).
+export const SHOWS_COST = SELF_HOSTED;
+
 // Whether this build has Founder (areas/agent; NEXT_PUBLIC_FOUNDRY_ASSISTANT,
 // set in next.config.ts: every build). With it, a member who isn't a grantee asks
 // Founder on /ask; the Analyst answers under it.

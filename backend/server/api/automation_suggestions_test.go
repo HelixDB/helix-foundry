@@ -19,6 +19,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // suggestionStore is one ontology, its current version and the version's
@@ -176,7 +177,7 @@ func suggestionService(t *testing.T) (*Service, *suggestionStore) {
 		setupErr: map[string]error{},
 		perHour:  suggest.PerHour,
 	}
-	return &Service{deps: &runtimeDeps{Cfg: &cfg, DB: store, People: dashboardPeople{"user-ada": ports.RoleMember}, AI: hostedAI(t)}}, store
+	return &Service{deps: &runtimeDeps{Cfg: &cfg, DB: store, People: dashboardPeople{"user-ada": ports.RoleMember}, AI: hostedAI(t), Allowance: (&allowancetest.Ledger{}).Meter()}}, store
 }
 
 func listSuggestions(t *testing.T, s *Service) *foundryv1.ListFoundryAutomationSuggestionsResponse {

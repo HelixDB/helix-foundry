@@ -127,9 +127,9 @@ func TestOnlyAGranteeIsToldItReadsOnly(t *testing.T) {
 	}
 	assert.Contains(t, granteePrompt, "leave load_id empty")
 	assert.Contains(t, granteePrompt, "an owner or admin does it in Foundry")
-	assert.Contains(t, granteePrompt, "the limit on their questions about the data, not your own budget")
+	assert.Contains(t, granteePrompt, "when one is refused for a limit, say so in the refusal's words")
 	assert.NotContains(t, granteePrompt, "Analyst")
-	assert.Equal(t, "assistant-31", PromptVersion)
+	assert.Equal(t, "assistant-32", PromptVersion)
 }
 
 // Access that can't be read fails the attempt closed, to retry: no model

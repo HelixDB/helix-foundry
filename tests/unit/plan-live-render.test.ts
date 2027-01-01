@@ -524,7 +524,7 @@ describe("a plan in the job dock", () => {
     expect(html).toContain('aria-label="Jobs in progress"');
     expect(html).toContain("A subgraph plan is waiting");
     expect(html).toContain("Sales graph");
-    expect(html).toContain("It reached the ceiling on its spend.");
+    expect(html).toContain("It has used more AI than it was expected to.");
     expect(html).toContain('href="/ontology/ont_2/plans/plan_9"');
     expect(html).not.toContain("plan_3");
     expect(html).toContain('aria-label="Dismiss A subgraph plan is waiting"');

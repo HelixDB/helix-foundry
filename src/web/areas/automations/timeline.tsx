@@ -1,3 +1,4 @@
+import { SHOWS_COST } from "../../../shared/deployment";
 import type { CSSProperties, ReactNode } from "react";
 import { GitBranch } from "lucide-react";
 import type {
@@ -184,19 +185,21 @@ export function Timeline({
         </div>
         {laneRows(lanes[0]!, 0)}
       </div>
-      <Spend
-        run={run}
-        // Only Founder steps spend: the others would be empty rows.
-        order={order.filter(
-          (id) =>
-            byId.get(id)!.kind === "assistant" ||
-            Number(steps.get(id)?.usdMicros || 0) > 0,
-        )}
-        byId={byId}
-        steps={steps}
-        names={names}
-        email={email}
-      />
+      {SHOWS_COST && (
+        <Spend
+          run={run}
+          // Only Founder steps spend: the others would be empty rows.
+          order={order.filter(
+            (id) =>
+              byId.get(id)!.kind === "assistant" ||
+              Number(steps.get(id)?.usdMicros || 0) > 0,
+          )}
+          byId={byId}
+          steps={steps}
+          names={names}
+          email={email}
+        />
+      )}
     </section>
   );
 }
@@ -365,7 +368,7 @@ function ToolRows({
 }
 
 /**
- * What each step spent of the run: a bar per step that spends (only Founder
+ * What each step spent of the run, on an install: a bar per step that spends (only Founder
  * steps do) against the run's total, with its tokens to whoever may see its
  * output.
  */

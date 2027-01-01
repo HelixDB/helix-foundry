@@ -424,7 +424,7 @@ func TestAtlassianLive(t *testing.T) {
 				return false, fmt.Sprintf("comments %v, log %v", comments, w.log)
 			case pages[edited.ID] == nil || pages[edited.ID]["version"] != 2.0:
 				return false, fmt.Sprintf("page %s: %v", edited.ID, pages[edited.ID])
-			case doc == nil || !strings.Contains(string(doc.Text), "Second draft") || doc.Version != "1|2":
+			case doc == nil || !strings.Contains(string(doc.Text), "Second draft") || doc.Version != "2|2":
 				return false, fmt.Sprintf("documents %v", w.puts)
 			case pages[trashed.ID] != nil:
 				return false, fmt.Sprintf("trashed page in the change read: %v", pages[trashed.ID])

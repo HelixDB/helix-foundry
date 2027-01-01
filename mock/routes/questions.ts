@@ -45,12 +45,14 @@ import {
 } from "../http";
 import { tracked } from "./workflows";
 import {
-  PROD_STAMP,
   config,
   onReset,
   LOCAL_TOKEN,
   hostedLimit,
+  isReply,
+  membership,
 } from "../state";
+import { aiUsedUp, allowanceRefusal, usedUpWords } from "../allowance";
 import { PLAN_ENDED, stopped } from "./billing";
 import { tenantGraph } from "./databases";
 import { currentLoadId, ontologyLoad, validAtRefusal } from "./loads";
@@ -72,18 +74,14 @@ import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 // An ontology's questions, as the backend's API and foundry-ask-worker
 // run them: a question about one ready or partial
 // load (the current one when unset) is queued, claimed oldest first once
-// its workspace runs fewer than 4 and the month's questions budget can hold
-// its reservation ($0.50 of $30 a month, none on an install; else it waits,
-// queued), runs as
+// its workspace runs fewer than 4 (else it waits, queued), runs as
 // the engine's Ask stream (events the page polls by afterSeq, with the
 // question's status and last seq), and ends with the engine's result, its
 // spend settled. Hosted, Ask is refused past 200 questions an hour per
-// workspace (RESOURCE_EXHAUSTED), and once what the month spent plus a
-// question's cap passes the budget (FAILED_PRECONDITION), with the WFE's
-// messages; an install refuses neither. Hosted, a grantee also has limits of
-// its own (`GRANTEE_LIMITS`, its live questions counting at
-// their caps), which the list's budget gives instead of the workspace's, and
-// its refusals don't tell it what the workspace asked or spent.
+// workspace (RESOURCE_EXHAUSTED), a grantee past 10 of its own, and once the
+// AI its plan includes is used up (../allowance.ts), which also fails what is
+// still queued; an install refuses none. A grantee's refusals don't tell it
+// what the workspace asked or used.
 //
 // The mock's agent answers from what the load wrote, in the engine's
 // shapes exactly (contract/ontology_agent/ask_event.json and
@@ -131,8 +129,7 @@ import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 // or null for a result stored before then, which names none) or "failed"
 // (the model failed); `askMarkup` puts links, an image and HTML in the answer, as a
 // misbehaving model might; `askVisuals: false` answers as a 3.10.0 engine
-// did, without outputs or visuals; `askSpentUsdMicros` is what the month
-// spent before.
+// did, without outputs or visuals.
 //
 // Of a version split into subgraphs (Contracts by area,
 // ../fixtures/subgraphs.ts), a question reads where its scope says
@@ -153,11 +150,9 @@ import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 //
 // On a model priced free (`aiAskFree`: an Ollama default, `aiDefaultKind:
 // "ollama"`, or a setting whose ask model is free) a question is charged
-// nothing, as the worker charges it: it reserves nothing once running, its
-// result's usage is $0, a cancel charges nothing, a stop at its limits names
-// no dollars, and the list's budget says `unmetered`; a month spent before
-// (`askSpentUsdMicros`) refuses, fails and holds back none of its questions. A question a claim
-// holds back says which limit in its error, in the backend's words.
+// nothing, as the worker charges it: it reserves nothing once running, and
+// its result's usage is $0. A question a claim holds back says why in its
+// error, in the backend's words.
 
 type Outcome = "answered" | "cannot_answer" | "budget_exhausted" | "failed";
 type Knobs = {
@@ -167,24 +162,17 @@ type Knobs = {
   askBudgetLimit?: AskLimit | null;
   askMarkup?: boolean;
   askVisuals?: boolean;
-  askSpentUsdMicros?: number;
-  askGranteeSpentUsdMicros?: number;
   // A routed question of a version with subgraphs searches every type
   // before it opens the subgraph it needs, so the open widens.
   askScopeWiden?: boolean;
 };
 const knobs = config as typeof config & Knobs;
 
-// foundry.ask's grantee_monthly_usd and grantee_per_hour.
-const GRANTEE_LIMITS = {
-  monthlyUsdMicros: hostedLimit(10_000_000),
-  hourly: hostedLimit(10),
-};
-// foundry.ask: the workspace's month (dev's $30, or prod's $15 with
-// MOCK_STAMP=prod) and a question's caps, the same on both; an install's
-// caps are foundry.yaml's.
+// foundry.ask.grantee_per_hour.
+const GRANTEE_HOURLY = hostedLimit(10);
+// foundry.ask: the workspace's hour and a question's caps; an install's caps
+// are foundry.yaml's.
 export const ASK_LIMITS = {
-  monthlyUsdMicros: hostedLimit(PROD_STAMP ? 15_000_000 : 30_000_000),
   hourly: hostedLimit(200),
   concurrent: 4,
   ...(LOCAL_TOKEN
@@ -200,12 +188,11 @@ const STEP_MS = 700,
  * backend/server/workers/foundry-ask-worker/run.go), at the mock's caps.
  */
 function budgetMessage(limit: AskLimit | undefined): string {
-  const { questionUsdMicros, maxSteps, maxWallSecs } = ASK_LIMITS,
-    usd = "$" + (questionUsdMicros / 1e6).toFixed(2),
+  const { maxSteps, maxWallSecs } = ASK_LIMITS,
     narrower = " before an answer; ask something narrower";
   switch (limit) {
     case "spend":
-      return `the question reached its spending limit of ${usd}${narrower}`;
+      return `the question reached its spending limit${narrower}`;
     case "steps":
       return `the question used its ${maxSteps} steps${narrower}`;
     case "wall_time":
@@ -213,7 +200,7 @@ function budgetMessage(limit: AskLimit | undefined): string {
     case "context":
       return `the question grew too long for the model's context window${narrower}`;
     case undefined:
-      return `the question reached its limit of ${usd}, ${maxSteps} steps or ${maxWallSecs} seconds${narrower}`;
+      return `the question reached its spending limit, or its limit of ${maxSteps} steps or ${maxWallSecs} seconds,${narrower}`;
   }
 }
 
@@ -288,8 +275,6 @@ onReset(() => {
   delete knobs.askBudgetLimit;
   delete knobs.askMarkup;
   delete knobs.askVisuals;
-  delete knobs.askSpentUsdMicros;
-  delete knobs.askGranteeSpentUsdMicros;
   delete knobs.askScopeWiden;
 });
 
@@ -305,67 +290,43 @@ const ofWorkspace = (workspaceId: string) =>
  * latest claim fell in (`startedAt`, the backend's charged_at), so one
  * still queued counts nowhere.
  */
-export function spend(workspaceId: string, grantee?: string) {
+function spend(workspaceId: string, grantee?: string) {
   const mine = ofWorkspace(workspaceId).filter(
     (q) =>
       q.startedAt?.startsWith(month()) && (!grantee || q.grantee === grantee),
   );
   return {
-    spent:
-      (grantee
-        ? knobs.askGranteeSpentUsdMicros || 0
-        : knobs.askSpentUsdMicros || 0) +
-      mine.reduce((n, q) => n + q.usdMicros, 0),
+    spent: mine.reduce((n, q) => n + q.usdMicros, 0),
     reserved: mine.reduce((n, q) => n + q.reservedMicros, 0),
   };
 }
 
 /**
- * The workspace's spend() by the UTC day (YYYY-MM-DD) of each question's
- * latest claim, as the backend's ListFoundryUsageDays groups charged_at;
- * what the month spent before (`askSpentUsdMicros`) falls on its first day.
- */
-export function spendDays(workspaceId: string) {
-  const days = new Map<string, number>(),
-    first = `${month()}-01`;
-  if (knobs.askSpentUsdMicros) days.set(first, knobs.askSpentUsdMicros);
-  for (const q of ofWorkspace(workspaceId)) {
-    const day = q.startedAt?.slice(0, 10);
-    if (day?.startsWith(month()))
-      days.set(day, (days.get(day) || 0) + q.usdMicros);
-  }
-  return days;
-}
-
-/**
- * What the list says of the budget: a grantee's own, or the workspace's. An
- * install's is unmetered, its month and hour 0 as the backend sends no cap.
+ * What the list says of the budget: no month binds a question, which
+ * `unmetered` says. An install has no hour either, 0 as the backend sends no
+ * cap.
  */
 function budget(workspaceId: string, grantee?: string): QuestionBudget {
-  const { spent, reserved } = spend(workspaceId, grantee),
-    { monthlyUsdMicros, hourly } = grantee ? GRANTEE_LIMITS : ASK_LIMITS;
+  const { spent, reserved } = spend(workspaceId, grantee);
   return {
-    ...((LOCAL_TOKEN || aiAskFree(workspaceId)) && { unmetered: true }),
-    monthlyUsdMicros: LOCAL_TOKEN ? "0" : String(monthlyUsdMicros),
+    unmetered: true,
+    monthlyUsdMicros: "0",
     spentUsdMicros: String(spent),
     reservedUsdMicros: String(reserved),
     questionUsdMicros: String(ASK_LIMITS.questionUsdMicros),
     maxSteps: ASK_LIMITS.maxSteps,
     maxWallSecs: ASK_LIMITS.maxWallSecs,
     concurrentLimit: ASK_LIMITS.concurrent,
-    hourlyLimit: LOCAL_TOKEN ? 0 : hourly,
+    hourlyLimit: LOCAL_TOKEN ? 0 : grantee ? GRANTEE_HOURLY : ASK_LIMITS.hourly,
   };
 }
 
-/** Why the workspace and, for a grantee, its own limits refuse a new question. */
+/** Why the hour, the workspace's or a grantee's own, refuses a new question. */
 function askRefusal(workspaceId: string, grantee?: string) {
   const hourAgo = Date.now() - 3_600_000,
     asked = ofWorkspace(workspaceId).filter(
       (q) => Date.parse(q.createdAt) >= hourAgo,
-    ),
-    // A model priced free spends nothing, so no money cap refuses it.
-    fits = (spent: number, cap: number) =>
-      aiAskFree(workspaceId) || spent + ASK_LIMITS.questionUsdMicros <= cap;
+    );
   if (asked.length >= ASK_LIMITS.hourly)
     return fail(
       "RESOURCE_EXHAUSTED",
@@ -373,33 +334,13 @@ function askRefusal(workspaceId: string, grantee?: string) {
         ? "too many questions have been asked here in the last hour; try again later"
         : `the workspace has asked ${asked.length} questions in the last hour; try again later`,
     );
-  if (!fits(spend(workspaceId).spent, ASK_LIMITS.monthlyUsdMicros))
-    return fail(
-      "FAILED_PRECONDITION",
-      grantee
-        ? "this workspace's questions are used up for the month"
-        : SPENT_MONTH,
-    );
-  if (!grantee) return undefined;
-  const ownHour = asked.filter((q) => q.grantee === grantee).length;
-  if (ownHour >= GRANTEE_LIMITS.hourly)
-    return fail(
-      "RESOURCE_EXHAUSTED",
-      `you have asked ${ownHour} questions in the last hour; try again later`,
-    );
-  // Its live questions count at their caps.
-  const liveCaps =
-    ofWorkspace(workspaceId).filter((q) => q.grantee === grantee && live(q))
-      .length * ASK_LIMITS.questionUsdMicros;
-  return fits(
-    spend(workspaceId, grantee).spent + liveCaps,
-    GRANTEE_LIMITS.monthlyUsdMicros,
-  )
-    ? undefined
-    : fail(
-        "FAILED_PRECONDITION",
-        `you have spent this month's $${(GRANTEE_LIMITS.monthlyUsdMicros / 1e6).toFixed(2)} of questions`,
-      );
+  const own = asked.filter((q) => q.grantee === grantee).length;
+  return grantee && own >= GRANTEE_HOURLY
+    ? fail(
+        "RESOURCE_EXHAUSTED",
+        `you have asked ${own} questions in the last hour; try again later`,
+      )
+    : undefined;
 }
 
 // ---------------------------------------------------------------- the agent
@@ -1902,13 +1843,11 @@ function routed(
 
 // ---------------------------------------------------------------- the worker
 
-const SPENT_MONTH = `the workspace has spent this month's $${(ASK_LIMITS.monthlyUsdMicros / 1e6).toFixed(2)} of questions`;
-
 /**
  * Brings a question up to now: its claim, the events due, and its end. A
- * claim fails a question the month can no longer fit, and holds one back
- * while its workspace runs as many as it may or their reservations leave
- * too little; otherwise it runs, reserving its cap.
+ * claim fails a question once the workspace's AI is used up, and holds one
+ * back while its workspace runs as many as it may; otherwise it runs,
+ * reserving its cap.
  */
 function advance(q: StoredQuestion) {
   const t = Date.now();
@@ -1923,16 +1862,14 @@ function advance(q: StoredQuestion) {
       });
       return;
     }
-    const { spent, reserved } = spend(q.workspaceId),
-      // A model priced free spends nothing, so the month holds none back.
-      free = aiAskFree(q.workspaceId);
-    if (
-      !free &&
-      spent + ASK_LIMITS.questionUsdMicros > ASK_LIMITS.monthlyUsdMicros
-    ) {
+    if (aiUsedUp(q.workspaceId)) {
+      const m = membership(q.workspaceId, q.askedByUserId);
       Object.assign(q, {
         status: "failed",
-        error: SPENT_MONTH,
+        error: usedUpWords(
+          q.workspaceId,
+          q.grantee ? "restricted" : isReply(m) ? undefined : m.role,
+        ),
         finishedAt: now(),
       });
       return;
@@ -1940,20 +1877,12 @@ function advance(q: StoredQuestion) {
     const running = ofWorkspace(q.workspaceId).filter(
       (x) => x.status === "running",
     ).length;
-    if (
-      running >= ASK_LIMITS.concurrent ||
-      (!free &&
-        spent + reserved + ASK_LIMITS.questionUsdMicros >
-          ASK_LIMITS.monthlyUsdMicros)
-    ) {
-      // Which limit holds it back, as the claim's deferral words it.
+    if (running >= ASK_LIMITS.concurrent) {
+      // Why it is held back, as the claim's deferral words it.
       q.heldAt = t;
-      q.error =
-        running < ASK_LIMITS.concurrent
-          ? "waiting: this month's question budget can't hold it until running questions settle"
-          : q.grantee
-            ? "waiting: the workspace runs as many questions at once as it may"
-            : `waiting: ${running} of the workspace's questions are running, the most at once`;
+      q.error = q.grantee
+        ? "waiting: the workspace runs as many questions at once as it may"
+        : `waiting: ${running} of the workspace's questions are running, the most at once`;
       return;
     }
     // A claim from the queue clears the error an attempt before left, as
@@ -2177,6 +2106,8 @@ export function askQuestion(req: MockRequest): MockReply {
           "INVALID_ARGUMENT",
           "client_token was already used for another question",
         );
+  const used = allowanceRefusal(s.m.workspaceId, req);
+  if (used) return used;
   // A grantee asks only the load its grants were checked against.
   const granted = req.grantee?.load?.loadId;
   if (granted && body.loadId && body.loadId !== granted)
@@ -2464,11 +2395,11 @@ export const questionRoutes: MockRoute[] = [
       if (!isQuestion(q)) return q;
       if (q.status !== "cancelled" && !live(q))
         return fail("FAILED_PRECONDITION", "the question already ended");
-      // A running question is charged what it reserved.
+      // Charged what it reported spending, which the mock counts only as a
+      // question ends.
       if (live(q))
         Object.assign(q, {
           status: "cancelled",
-          usdMicros: q.usdMicros + q.reservedMicros,
           reservedMicros: 0,
           finishedAt: now(),
         });

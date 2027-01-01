@@ -29,6 +29,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 var testNow = time.Date(2026, 10, 19, 23, 30, 0, 0, time.FixedZone("UTC-5", -5*3600))
@@ -223,6 +224,7 @@ type harness struct {
 	gateway *gateway
 	store   *store
 	ai      *ai.Resolver
+	ledger  *allowancetest.Ledger
 }
 
 func newHarness(t *testing.T) *harness {
@@ -269,10 +271,11 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ledger := &allowancetest.Ledger{}
 	return &harness{
-		reader: &reader{db: s, dbs: s, cfg: cfg, agent: client, ai: resolver, proxy: proxy, limit: newWorkspaceLimit(MaxReadsPerWorkspace),
+		reader: &reader{db: s, dbs: s, cfg: cfg, agent: client, ai: resolver, meter: ledger.Meter(), proxy: proxy, limit: newWorkspaceLimit(MaxReadsPerWorkspace),
 			titles: newWorkspaceLimit(MaxTitlesPerWorkspace), now: func() time.Time { return testNow }},
-		agent: agent, gateway: g, store: s, ai: resolver,
+		agent: agent, gateway: g, store: s, ai: resolver, ledger: ledger,
 	}
 }
 

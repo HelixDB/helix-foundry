@@ -1,6 +1,6 @@
 # Every setting this module reads, at the key a deployment sets it under,
 # with its default. A setting with no default is shown empty ("", 0, false,
-# [] or {}): set it where the feature it belongs to is used.
+# null, [] or {}): set it where the feature it belongs to is used.
 #
 # These are the settings every deployment has. A standalone or team install
 # has more of its own (its database, its site, sign-in, mail, storage) and a
@@ -1086,6 +1086,9 @@ billing:
             reconcile_every: 0s
             # RefreshEvery is the least time between two refreshes of one ontology.
             refresh_every: 24h0m0s
+          # AIAllowanceUSD is what a workspace's AI work may come to in one billing
+          # period, or in a month on the plan nobody buys.
+          ai_allowance_usd: 0
         - code: "pro"
           display_name: "Pro"
           autumn_plan_id: ""
@@ -1100,6 +1103,9 @@ billing:
             reconcile_every: 24h0m0s
             # RefreshEvery is the least time between two refreshes of one ontology.
             refresh_every: 1h0m0s
+          # AIAllowanceUSD is what a workspace's AI work may come to in one billing
+          # period, or in a month on the plan nobody buys.
+          ai_allowance_usd: 0
         - code: "max"
           display_name: "Max"
           autumn_plan_id: ""
@@ -1114,8 +1120,21 @@ billing:
             reconcile_every: 24h0m0s
             # RefreshEvery is the least time between two refreshes of one ontology.
             refresh_every: 15m0s
+          # AIAllowanceUSD is what a workspace's AI work may come to in one billing
+          # period, or in a month on the plan nobody buys.
+          ai_allowance_usd: 0
       # ReturnURL is the Foundry page Stripe Checkout sends the customer back to.
       return_url: ""
+      # AllowanceFrom is the moment workspaces' AI allowances start to decide
+      # what runs on Helix's model key; what was spent before it counts toward
+      # none. With it set, the trial and every plan need their amount. Until
+      # then, and unset, what work costs is only recorded and the monthly
+      # budgets under foundry decide; from then those bind nothing
+      # (Config.FoundryAt). An install never sets it.
+      allowance_from: null
+      # TrialAIAllowanceUSD is what a workspace's AI work may come to over its
+      # whole trial, whichever plan it tries.
+      trial_ai_allowance_usd: 0
 
 backend:
   foundry_read:

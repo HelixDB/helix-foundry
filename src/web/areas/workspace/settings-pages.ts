@@ -173,13 +173,13 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
             tab: "usage",
             label: "Usage",
             icon: Gauge,
-            terms: "spend cost daily this month",
+            terms: "ai used percent reset questions loads agents",
           },
           {
             tab: "limits",
             label: "Limits",
             icon: Ruler,
-            terms: "caps monthly budget documents sets tables questions",
+            terms: "caps documents sets tables questions",
           },
         ]
       : [],

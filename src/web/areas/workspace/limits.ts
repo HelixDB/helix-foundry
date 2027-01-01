@@ -3,63 +3,53 @@ import type {
   FoundryDocument,
   FoundryDocumentSet,
   FoundryLimits,
-  FoundryUsage,
 } from "../../../shared/wfe";
 import { formatNumber } from "../../kit/util";
 import { formatBytes, isEventSource } from "../data/model";
-import { formatUsd } from "../documents/model";
-import { TASKS, USAGE_WARNING, capBars, usageView, type Level } from "./usage";
-
-// What a task's reservation holds money for.
-const heldFor = (task: string) =>
-  TASKS.find((t) => t.task === task)?.heldFor ?? "work running";
+import type { Level } from "./meter";
 
 // Settings › Limits' content, pure (in test:coverage): one table of rows,
 // each a limit's name, what is used of it when something counts against
-// it, and the limit. This month's spend against each monthly cap
-// (FoundryUsage's tasks) comes first; then the fixed limits every
-// workspace has (FoundryLimits), in sections, where the ones that count
-// something the workspace holds (its uploaded documents, its own document
-// sets and its API sources) carry their use too. Both come from the
-// backend's GetFoundryUsage, which reads each where the check that
-// enforces it does. Nothing here holds a limit of its own. Every row keeps
-// its key (a FoundryUsageTask, or a FoundryLimits field), so a limit a
-// workspace may change one day is found by it.
+// it, and the limit. They are the fixed limits every workspace has
+// (FoundryLimits), in sections, where the ones that count something the
+// workspace holds (its uploaded documents, its own document sets and its API
+// sources) carry their use too. How much AI it used is Settings › Usage's.
+// They come from the backend's GetFoundryUsage, which reads each where the
+// check that enforces it does: nothing here holds a limit of its own. Every
+// row keeps its key (a FoundryLimits field), so a limit a workspace may
+// change one day is found by it.
 
 /** What a value shows until it is read. */
 export const PLACEHOLDER = "—";
 
+/** From this share of a limit on, its bar warns. */
+const NEAR = 0.8;
+
 /**
- * What is used of a limit. `fill` is the share used, 0 to 1, and `held`
- * the share running work holds back on top of it (a cap's questions);
- * together never past 1. `said` puts it all in words for the bar's value
- * text, status included ("12% used", "Limit reached"), so the bar's colour
- * is never alone.
+ * What is used of a limit: `fill` is the share used, 0 to 1. `said` puts it
+ * all in words for the bar's value text, status included ("12% used",
+ * "Limit reached"), so the bar's colour is never alone.
  */
 export type LimitUse = {
-  // "$12.40", "37", a dash until it is read, or why it couldn't be.
+  // "37", a dash until it is read, or why it couldn't be.
   used: string;
   fill: number;
-  held: number;
   level: Level;
-  // What running questions hold back, in words, when they hold anything.
-  note?: string;
   said: string;
 };
 
 /** A limit's row: what it bounds, maybe more in words, its use, the limit. */
 export type LimitRow = {
-  key: keyof FoundryLimits | (typeof TASKS)[number]["task"];
+  key: keyof FoundryLimits;
   label: string;
   hint?: string;
-  // "$100.00", "200", "No limit", or a dash until it is read.
+  // "200", "1 MB", "No limit", or a dash until it is read.
   limit: string;
   use?: LimitUse;
 };
 
 /** The fixed limits' sections, in order. */
 export type LimitSectionLabel =
-  | "Each load and question"
   | "Documents"
   | "Synced data"
   | "Ontologies"
@@ -70,14 +60,6 @@ export type LimitSection = {
   label: LimitSectionLabel;
   rows: LimitRow[];
   level: Level;
-};
-
-/** Settings › Limits: when the caps reset, this month's caps, the rest. */
-export type LimitsView = {
-  // "January 1", or empty until the month is read.
-  resets: string;
-  month: LimitRow[];
-  sections: LimitSection[];
 };
 
 /**
@@ -155,7 +137,6 @@ function countUse(
     return {
       used: count === null ? "Couldn’t count" : PLACEHOLDER,
       fill: 0,
-      held: 0,
       level: "room",
       said:
         count === null
@@ -167,8 +148,7 @@ function countUse(
   return {
     used: formatNumber(count),
     fill,
-    held: 0,
-    level: fill >= 1 ? "full" : fill >= USAGE_WARNING ? "warn" : "room",
+    level: fill >= 1 ? "full" : fill >= NEAR ? "warn" : "room",
     said: `${formatNumber(count)} of ${limit}, ${status}`,
   };
 }
@@ -182,33 +162,23 @@ const fullest = (rows: LimitRow[]): Level =>
       : "room";
 
 /**
- * Settings › Limits of the usage answer and what the workspace holds.
- *
- * - `month`: each capped task's spend this month against its cap, in
- *   Usage's order (capBars), API sources' saying it is part of Loads'.
- *   Until the month is read every task shows dashes and an empty bar, so
- *   the page keeps its shape; a task the WFE doesn't send, or without a
- *   cap, has no row.
- * - `sections`: the fixed limits, in order: Each load and question,
- *   Documents, Synced data, Ontologies and Analyst, with uploaded
- *   documents and document sets (Documents) and API sources (Synced data)
- *   against what the workspace holds (heldCounts). Until the limits are
- *   read every limit is a dash; a field the WFE leaves out is zero
- *   (grpc-gateway drops defaults), and a draft's tables at zero have no
- *   limit.
+ * Settings › Limits' sections of the fixed limits and what the workspace
+ * holds, in order: Documents, Synced data, Ontologies and Analyst, with
+ * uploaded documents and document sets (Documents) and API sources (Synced
+ * data) against what it holds (heldCounts). Until the limits are read every
+ * limit is a dash; a field the WFE leaves out is zero (grpc-gateway drops
+ * defaults), and a draft's tables at zero have no limit.
  *
  * @example
- * limitsView(undefined, { questionsPerHour: 30 }, {})
- *   .sections.find((s) => s.label === "Analyst")?.rows[0];
+ * limitSections({ questionsPerHour: 30 }, {})
+ *   .find((s) => s.label === "Analyst")?.rows[0];
  * // { key: "questionsPerHour", label: "Questions asked an hour", limit: "30", hint: "Across the workspace" }
  */
-export function limitsView(
-  usage: FoundryUsage | undefined,
+export function limitSections(
   limits: FoundryLimits | undefined,
   counts: HeldCounts,
-): LimitsView {
+): LimitSection[] {
   const l = limits,
-    usd = (v: string | undefined) => (l ? formatUsd(v) : PLACEHOLDER),
     bytes = (v: string | undefined) => (l ? formatBytes(v) : PLACEHOLDER),
     count = (v: number | string | undefined) =>
       l ? formatNumber(v ?? 0) : PLACEHOLDER,
@@ -219,61 +189,7 @@ export function limitsView(
       limit: count(l?.[key]),
       use: countUse(l && (l[key] ?? 0), counts[key]),
     });
-  const month: LimitRow[] = usage
-    ? capBars(usage).map((b) => ({
-        key: b.task,
-        label: b.label,
-        hint: b.within
-          ? "Part of Loads’ cap"
-          : TASKS.find((t) => t.task === b.task)?.hint,
-        limit: formatUsd(b.cap),
-        use: {
-          used: formatUsd(b.spent),
-          fill: b.spentPct / 100,
-          held: b.heldPct / 100,
-          level: b.level,
-          ...(b.held > 0 && {
-            note: `${formatUsd(b.held)} held for ${heldFor(b.task)}`,
-          }),
-          said: `${b.value}${b.held > 0 ? `, ${formatUsd(b.held)} held for ${heldFor(b.task)}` : ""}, ${b.status}`,
-        },
-      }))
-    : TASKS.filter((t) => !t.whenSent).map((t) => ({
-        key: t.task,
-        label: t.label,
-        hint: t.within ? "Part of Loads’ cap" : t.hint,
-        limit: PLACEHOLDER,
-        use: {
-          used: PLACEHOLDER,
-          fill: 0,
-          held: 0,
-          level: "room",
-          said: "Not read yet",
-        },
-      }));
   const sections: Omit<LimitSection, "level">[] = [
-    {
-      label: "Each load and question",
-      rows: [
-        {
-          key: "loadMaxUsdMicros",
-          label: "One load",
-          limit: usd(l?.loadMaxUsdMicros),
-          hint: "A load or extract stops once it has spent this",
-        },
-        {
-          key: "questionMaxUsdMicros",
-          label: "One question",
-          limit: usd(l?.questionMaxUsdMicros),
-        },
-        {
-          key: "granteeQuestionsMonthlyUsdMicros",
-          label: "A restricted member’s questions each month",
-          limit: usd(l?.granteeQuestionsMonthlyUsdMicros),
-          hint: "Within the workspace’s cap",
-        },
-      ],
-    },
     {
       label: "Documents",
       rows: [
@@ -399,9 +315,5 @@ export function limitsView(
       ],
     },
   ];
-  return {
-    resets: usageView(usage).resets,
-    month,
-    sections: sections.map((s) => ({ ...s, level: fullest(s.rows) })),
-  };
+  return sections.map((s) => ({ ...s, level: fullest(s.rows) }));
 }

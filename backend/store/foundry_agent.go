@@ -43,7 +43,7 @@ const foundryAgentThreadReads = `, COALESCE((SELECT u.surface FROM foundry_agent
 const foundryAgentTurnColumns = `id, workspace_id, thread_id, principal_kind, user_id, runtime, kind, surface, read_only, slack_user_id, slack_private, input,
        model, effort, automation_run_id, automation_node_id, page_context,
        asked, answers, status, error, client_token,
-       lease_owner, lease_until, attempts, next_attempt_at, max_usd_micros, reserved_micros, usd_micros, lost_micros, input_tokens,
+       lease_owner, lease_until, attempts, next_attempt_at, max_usd_micros, reserved_micros, usd_micros, input_tokens,
        output_tokens, steps, last_seq, created_at, started_at, finished_at`
 
 const foundryAgentActionColumns = `id, turn_id, thread_id, workspace_id, principal_kind, user_id, operation, target, payload, payload_hash, display,
@@ -56,10 +56,6 @@ const ownedFoundryAgentTurn = ` WHERE id=? AND status='running' AND lease_owner=
 // (its two arguments): queued and due since then, or running under a lease
 // that ran out then.
 const unclaimedFoundryAgentTurn = `((status='queued' AND next_attempt_at < ?) OR (status='running' AND lease_until < ?))`
-
-// endedFoundryAgentTurn is what ending a turn sets, whatever its status: it
-// gives back its lease and charges its reservation.
-const endedFoundryAgentTurn = `lease_owner=NULL, lease_until=NULL, usd_micros=usd_micros+reserved_micros, reserved_micros=0, finished_at=NOW(6)`
 
 // dueFoundryAgentTurn is a turn a claim may take: queued and due, or running
 // under a lease that ran out.
@@ -241,7 +237,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 				Detail: fmt.Sprintf("you have sent %d messages in the last hour; try again later", lastHour)}
 		case maxMicros > 0 && !limits.CapMicros.Allows(settled+maxMicros):
 			return model.FoundryAgentRefusal{Reason: model.FoundryAgentBudget,
-				Detail: fmt.Sprintf("the workspace has spent this month's $%.2f of Founder", float64(limits.CapMicros)/1e6)}
+				Detail: "the workspace has spent this month's budget for Founder"}
 		}
 		if t.LeavesHelper {
 			// The thread is locked and idle (busyFoundryAgentThread): no helper
@@ -805,8 +801,7 @@ func (s *mysqlDB) DeleteFoundryAgentThread(ctx context.Context, workspaceID stri
 		if err := tx.lockFoundryAgentThread(ctx, workspaceID, p, id); err != nil {
 			return err
 		}
-		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_turns SET status='cancelled', `+endedFoundryAgentTurn+`
-WHERE thread_id=? AND status IN ('held', 'queued', 'running')`, id); err != nil {
+		if err := tx.cancelFoundryAgentTurns(ctx, "", `thread_id=?`, id); err != nil {
 			return err
 		}
 		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_threads SET deleted_at=NOW(6) WHERE id=?`, id); err != nil {
@@ -831,15 +826,16 @@ WHERE thread_id=? AND status IN ('held', 'queued', 'running')`, id); err != nil 
 
 // purgeFoundryAgentThreadText erases what the thread id says, whose lock the
 // caller holds, and hides it: its live and held turns are cancelled
-// (charging what the live one reserved); its messages, events and actions
+// (cancelFoundryAgentTurns); its messages, events and actions
 // are deleted; its turns are kept for the spend sums that read them, with
 // their text blanked; what Google asked in them and the emails drafted in it
 // are deleted; its title is blanked; and the mark that it read Gmail goes, so
 // SweepFoundryGmail never takes an erased thread again.
 func (s *mysqlDB) purgeFoundryAgentThreadText(ctx context.Context, id string) error {
+	if err := s.cancelFoundryAgentTurns(ctx, "", `thread_id=?`, id); err != nil {
+		return err
+	}
 	for _, stmt := range []string{
-		`UPDATE foundry_agent_turns SET status='cancelled', ` + endedFoundryAgentTurn + `
-WHERE thread_id=? AND status IN ('held', 'queued', 'running')`,
 		`DELETE e FROM foundry_agent_events e JOIN foundry_agent_turns t ON t.id=e.turn_id WHERE t.thread_id=?`,
 		`DELETE a FROM foundry_gmail_approvals a JOIN foundry_agent_turns t ON t.id=a.turn_id WHERE t.thread_id=?`,
 		`DELETE FROM foundry_gmail_drafts WHERE thread_id=?`,
@@ -934,7 +930,7 @@ func scanFoundryAgentTurn(scanner rowScanner) (*model.FoundryAgentTurn, error) {
 	if err := scanner.Scan(&t.ID, &t.WorkspaceID, &t.ThreadID, &principalKind, &owner, &runtime, &kind, &surface, &t.ReadOnly, &slackUser, &slackPrivate,
 		&t.Input, &picked, &effort, &automationRun, &automationNode, &pageContext,
 		&asked, &answers, &status, &errText, &clientToken,
-		&leaseOwner, &leaseUntil, &t.Attempts, &t.NextAttemptAt, &t.MaxUSDMicros, &t.ReservedMicros, &spend.USDMicros, &t.LostMicros, &spend.InputTokens,
+		&leaseOwner, &leaseUntil, &t.Attempts, &t.NextAttemptAt, &t.MaxUSDMicros, &t.ReservedMicros, &spend.USDMicros, &spend.InputTokens,
 		&spend.OutputTokens, &t.Steps, &t.LastSeq, &t.CreatedAt, &startedAt, &finishedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound

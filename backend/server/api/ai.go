@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
@@ -20,12 +21,15 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // A workspace's model provider (Settings › AI models). Everyone reads where
@@ -49,6 +53,54 @@ func (s *Service) requireAI(ctx context.Context, workspaceID string) error {
 		return status.Errorf(codes.Unavailable, "read the AI setting: %v", err)
 	}
 	return nil
+}
+
+// requireAllowance refuses model work before anything is queued for it, once
+// the workspace has used the AI its plan includes: FAILED_PRECONDITION,
+// reason FOUNDRY_AI_ALLOWANCE_USED (allowanceUsed). Work that would run on
+// another key than Helix's goes on, and so does everything until the
+// allowance decides and on an install (allowance.Meter.NewWork).
+func (s *Service) requireAllowance(ctx context.Context, workspaceID string) error {
+	stands, err := s.newWork(ctx, workspaceID)
+	if err != nil || stands == nil || stands.UsedUp == nil {
+		return err
+	}
+	return s.allowanceUsed(ctx, workspaceID, *stands.UsedUp)
+}
+
+// newWork is how workspaceID stands for new model work
+// (allowance.Meter.NewWork): nil where nothing limits it.
+func (s *Service) newWork(ctx context.Context, workspaceID string) (*allowance.Status, error) {
+	stands, err := s.deps.Allowance.NewWork(ctx, &ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI, Plans: s.deps.AIPlans}, workspaceID)
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "read how much AI the workspace has used: %v", err)
+	}
+	return stands, nil
+}
+
+// allowanceUsed is the API's answer once workspaceID's AI is used up, in
+// words for the caller by what they can do about it: a restricted person
+// reads nothing of how the workspace is doing, and an agent's key or a
+// channel's bot reads as a member. resets_at, in its metadata, is when the
+// allowance starts over, left out when nothing says it will.
+func (s *Service) allowanceUsed(ctx context.Context, workspaceID string, used allowance.UsedUp) error {
+	reader, userID := allowance.ReaderMember, actor(ctx).UserID
+	if g, ok := access.GranteeFrom(ctx); ok && g.Principal.Kind == access.PrincipalUser {
+		reader = allowance.ReaderRestricted
+	} else if s.deps.People != nil && userID != "" && actor(ctx).ServiceCredentialID == "" {
+		// A role that can't be read says what a member may do.
+		switch person, _ := s.deps.People.Member(ctx, workspaceID, userID); person.Role {
+		case ports.RoleOwner:
+			reader = allowance.ReaderOwner
+		case ports.RoleAdmin:
+			reader = allowance.ReaderAdmin
+		}
+	}
+	metadata := map[string]string{"workspace_id": workspaceID}
+	if used.ResetsAt != nil {
+		metadata["resets_at"] = used.ResetsAt.UTC().Format(time.RFC3339)
+	}
+	return refusal(codes.FailedPrecondition, foundryDomain, "FOUNDRY_AI_ALLOWANCE_USED", used.Words(reader), metadata)
 }
 
 // mayManageAI reports whether the caller may change ws's AI setting, so may

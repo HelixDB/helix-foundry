@@ -17,6 +17,7 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
+import { SHOWS_COST } from "../../../shared/deployment";
 import type * as wfe from "../../../shared/wfe";
 import { ApiError, errorText, sentence } from "../../api";
 import {
@@ -45,6 +46,7 @@ import {
   SettingsLinked,
   useAiConfigured,
 } from "../workspace/ai-gate";
+import { AllowanceStopped } from "../workspace/allowance";
 import { readAgentBundle } from "./model";
 import { Callout, MakeCurrent } from "./parts";
 import {
@@ -307,7 +309,7 @@ function PlanView({
               label={PLAN_STATE_WORDS[plan.state]}
             />
             <span>{plural(entries.length, "subgraph")}</span>
-            {plan.state !== "proposed" && (
+            {SHOWS_COST && plan.state !== "proposed" && (
               <span>
                 {formatUsd(spent)} spent
                 {ceiling > 0 && ` of the ${formatUsd(ceiling)} ceiling`}
@@ -558,7 +560,8 @@ function ProposedPlan({
   const sources = usePlanSourceOptions(useSampleOntology()?.id === o),
     options = sources.state === "ready" ? sources.options : undefined;
   // The run's settings, until Confirm.
-  // The ceiling follows the newest estimate until the person types one
+  // The ceiling (an install's, in its own dollars; a hosted plan runs to the
+  // estimate's without naming it) follows the newest estimate until the person types one
   // (null until then): Confirm then sends none, and the WFE takes the
   // estimate's.
   const suggested = Number(plan.estimate?.ceilingUsdMicros || 0);
@@ -772,26 +775,28 @@ function ProposedPlan({
           {line && <p>{line}</p>}
           {manages && (
             <>
-              <label className="hf-field on-plan-ceiling">
-                <span>Ceiling</span>
-                <input
-                  inputMode="decimal"
-                  value={ceilingText}
-                  placeholder="The estimate’s"
-                  aria-invalid={ceiling === null || undefined}
-                  onChange={(e) => setCeilingText(e.target.value)}
-                />
-                {ceiling === null ? (
-                  <small className="on-error-text">
-                    Enter an amount in dollars, above $0.
-                  </small>
-                ) : (
-                  <small>
-                    The run stops for you once it has spent this. It may pass it
-                    by up to one step.
-                  </small>
-                )}
-              </label>
+              {SHOWS_COST && (
+                <label className="hf-field on-plan-ceiling">
+                  <span>Ceiling</span>
+                  <input
+                    inputMode="decimal"
+                    value={ceilingText}
+                    placeholder="The estimate’s"
+                    aria-invalid={ceiling === null || undefined}
+                    onChange={(e) => setCeilingText(e.target.value)}
+                  />
+                  {ceiling === null ? (
+                    <small className="on-error-text">
+                      Enter an amount in dollars, above $0.
+                    </small>
+                  ) : (
+                    <small>
+                      The run stops for you once it has spent this. It may pass
+                      it by up to one step.
+                    </small>
+                  )}
+                </label>
+              )}
               <label className="checkbox">
                 <input
                   type="checkbox"
@@ -986,9 +991,13 @@ function HoldCallout({
   ) => void;
 }) {
   const { id: o } = useOntology();
-  const raise = hold.actions.find(
-    (a): a is Extract<HoldAction, { kind: "raise" }> => a.kind === "raise",
-  );
+  // The ceiling a person may set as they continue: an install's. A hosted
+  // plan names no amount, and goes on to the one suggested.
+  const raise = SHOWS_COST
+    ? hold.actions.find(
+        (a): a is Extract<HoldAction, { kind: "raise" }> => a.kind === "raise",
+      )
+    : undefined;
   const [raiseText, setRaiseText] = useState(
     raise ? usdField(raise.suggestedUsdMicros) : "",
   );
@@ -997,16 +1006,21 @@ function HoldCallout({
   const title =
     hold.kind === "pausing"
       ? "Pausing"
-      : hold.kind === "review"
-        ? "Waiting for your review"
-        : hold.kind === "failed" || hold.kind === "refused"
-          ? "The plan stopped"
-          : "Waiting for you";
-  const text = hold.settingsLinked ? (
-    <SettingsLinked text={sentence(hold.text)} />
-  ) : (
-    hold.text
-  );
+      : hold.kind === "allowance"
+        ? "Waiting for more AI"
+        : hold.kind === "review"
+          ? "Waiting for your review"
+          : hold.kind === "failed" || hold.kind === "refused"
+            ? "The plan stopped"
+            : "Waiting for you";
+  const text =
+    hold.kind === "allowance" ? (
+      <AllowanceStopped text={hold.text} resumes />
+    ) : hold.settingsLinked ? (
+      <SettingsLinked text={sentence(hold.text)} />
+    ) : (
+      hold.text
+    );
   const buttons = manages
     ? hold.actions.map((a) => {
         if (a.kind === "review")
@@ -1027,7 +1041,7 @@ function HoldCallout({
             variant={a.kind === "skip" ? "secondary" : "primary"}
             pending={acting === a.kind}
             disabled={
-              !!acting || (a.kind === "raise" && (raiseTo === null || raiseLow))
+              !!acting || (a === raise && (raiseTo === null || raiseLow))
             }
             onClick={() => cont && onContinue(a, { continue: cont })}
           >

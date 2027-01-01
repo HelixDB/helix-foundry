@@ -8,6 +8,12 @@ import { ButtonLink, cx } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { PLAN_PRICE } from "./plan";
+import {
+  AllowanceRefusal,
+  AllowanceStopped,
+  isAllowanceUsed,
+} from "./allowance";
+import { stoppedByAllowance } from "./usage";
 import { ProGate, isProRequired } from "./pro-gate";
 import {
   aiKey,
@@ -101,7 +107,8 @@ export function OwnKeyGate() {
  * Where model work shows its error (generating, asking): <AiGate/> while no
  * AI provider is set up, as useAiConfigured() (`ready`) says or as the WFE
  * said in refusing it (`error`); <OwnKeyGate/> when the WFE refused the
- * workspace's own key off Pro; else `children`, the error as the page
+ * workspace's own key off Pro; <AllowanceRefusal/> when the workspace has
+ * used the AI its plan includes; else `children`, the error as the page
  * shows it. A refusal for want of a provider reads the setting again, so
  * `ready` follows it. The page clears `error` when it tries again, and the
  * gate goes with it.
@@ -131,12 +138,14 @@ export function AiRefusal({
   }, [error]);
   if (ready === false || refused) return <AiGate action={action} />;
   if (isProRequired(error)) return <OwnKeyGate />;
+  if (isAllowanceUsed(error)) return <AllowanceRefusal error={error} />;
   return children;
 }
 
 /**
  * A failure's text with "Settings › AI models", where the WFE's copy says
- * an owner can fix it, linked to the AI settings. `onNavigate` runs as the
+ * an owner can fix it, linked to the AI settings; one that says the
+ * workspace's AI had run out is <AllowanceStopped/>'s. `onNavigate` runs as a
  * link is followed (a phone's drawer closes).
  *
  * @example
@@ -149,6 +158,8 @@ export function SettingsLinked({
   text: string;
   onNavigate?: () => void;
 }) {
+  if (stoppedByAllowance(text))
+    return <AllowanceStopped text={text} onNavigate={onNavigate} />;
   return (
     <>
       {splitSettingsLink(text).map((part, i) =>

@@ -87,7 +87,6 @@ describe("an install", () => {
       ).body.load;
       vi.setSystemTime(Date.now() + 10_000);
       await call("GET", `${O}/loads/${load.id}`);
-      Object.assign(state.config, { askSpentUsdMicros: 500_000_000 });
       for (let i = 0; i < 201; i++) {
         const r = await call("POST", `${O}/questions`, {
           question: "Which invoices are unpaid?",
@@ -99,7 +98,7 @@ describe("an install", () => {
       expect(budget).toEqual({
         unmetered: true,
         monthlyUsdMicros: "0",
-        spentUsdMicros: "500000000",
+        spentUsdMicros: expect.any(String),
         reservedUsdMicros: "0",
         questionUsdMicros: "2000000",
         maxSteps: 40,
@@ -115,6 +114,22 @@ describe("an install", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("has no allowance of AI to show or to use up", async () => {
+    Object.assign(state.config, { aiUsedPermille: 1000 });
+    const { ai } = (await call("GET", "/v1/workspaces/ws_acme/foundry/usage"))
+      .body;
+    expect(ai).toBeUndefined();
+    const sent = await call(
+      "POST",
+      "/v1/workspaces/ws_acme/foundry/agent/turns",
+      {
+        text: "Hello",
+        clientToken: "t",
+      },
+    );
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
   });
 
   it("drafts from any number of document sets", async () => {

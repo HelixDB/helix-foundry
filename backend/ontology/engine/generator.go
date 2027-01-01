@@ -95,6 +95,8 @@ type agent interface {
 type Draft struct {
 	Models TurnModels
 	Key    ModelKey
+	// Payer is whose key Key is.
+	Payer model.AIPayer
 	// Rates are what the agent charges Models.Draft's tokens at.
 	Rates Rates
 	// Failure is the attempt's *drafting.Failure for a turn whose model
@@ -117,6 +119,17 @@ type drafter interface {
 	Draft(ctx context.Context, workspaceID string, providers []string) (Draft, error)
 }
 
+// Spend is an attempt's row of the ledger of AI work, by its running total in
+// micro-USD.
+type Spend interface {
+	Record(ctx context.Context, usdMicros int64)
+	// Close ends the row, written even when ctx has ended.
+	Close(ctx context.Context, usdMicros int64)
+	// UsedUp reports whether another attempt would be refused for what the
+	// workspace has spent, what was Recorded here included.
+	UsedUp(ctx context.Context) bool
+}
+
 // DocumentStore reads an uploaded document's original, or the text its read
 // stored (document.Store); a missing one is document.ErrMissing.
 type DocumentStore interface {
@@ -134,6 +147,10 @@ type Generator struct {
 	Agent     agent
 	// AI resolves, every attempt, the models and key the turn runs on.
 	AI drafter
+	// Pay opens what an attempt of gen is about to spend on payer's key, just
+	// before its model is called. An attempt it refuses, with a
+	// *drafting.Failure, calls none.
+	Pay func(ctx context.Context, gen *model.OntologyGeneration, payer model.AIPayer) (Spend, error)
 	// WorkDir is the agent's files root. Snapshots are decompressed into
 	// WorkDir/GenerationCache, one file per snapshot key.
 	WorkDir string
@@ -279,6 +296,10 @@ func LoadRefusal(v *model.OntologyVersion) (string, error) {
 // failed (Draft.CallFailure's words, the attempt before's until the model
 // answers). The result carries the attempt's last progress.
 //
+// Spend. What the turn spends, and never what the turns before did, goes in
+// the ledger (Pay) with each of those reports, and at its end, however it
+// ends: an attempt cut off midway leaves its last report.
+//
 // Continues. A generation whose last turn stopped short holds that turn's
 // state with where to resume it (gen.Progress.Resume): its turn sends a
 // continue from that draft revision with the state, as request id
@@ -289,7 +310,8 @@ func LoadRefusal(v *model.OntologyVersion) (string, error) {
 // with time (unavailable, rate limited, timed out, malformed) returns its
 // state with where to resume it, and no version, to be continued
 // (Progress.Continues: at most MaxContinues times, with a tenth of the
-// caps left; after a model failure, in modelContinueWait). Past that, a
+// caps left; after a model failure, in modelContinueWait). Past that, or
+// with the workspace's AI used up (Spend.UsedUp), as at the spending cap, a
 // budget_exhausted draft is stored as it stopped, its state kept for a
 // later generation to continue, and a model failure fails the attempt as
 // before.
@@ -465,6 +487,12 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		return result, &drafting.Failure{Message: fmt.Sprintf("this draft's request to the ontology agent is larger than %d MiB: choose fewer tables", MaxMessageBytes>>20), Permanent: true}
 	}
 
+	spend, err := g.Pay(ctx, gen, draft.Payer)
+	if err != nil {
+		return result, err
+	}
+	defer func() { spend.Close(ctx, result.SpentUSDMicros) }()
+
 	var events int
 	var spent Usage
 	turnCtx, cancelTurn := context.WithTimeout(ctx, time.Duration(progress.TurnLimits().MaxWallSecs)*time.Second+TurnTail)
@@ -486,6 +514,7 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 			case <-tick.C:
 				mu.Lock()
 				report(ctx, progress.View(g.Now()))
+				spend.Record(ctx, usdMicros(progress.usd))
 				mu.Unlock()
 			}
 		}
@@ -545,6 +574,11 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	case StatusDone:
 	case StatusBudgetExhausted:
 		stop := progress.Stop(turn.Usage)
+		// What the turn spent counts toward whether another may start.
+		spend.Record(ctx, result.SpentUSDMicros)
+		if spend.UsedUp(ctx) {
+			stop = model.GenerationStopUSD
+		}
 		if stopped(stop) {
 			return result, nil
 		}
@@ -896,8 +930,10 @@ func (g *Generator) enrichmentSource(ctx context.Context, gen *model.OntologyGen
 // and its price in micro-USD.
 func tokens(result *drafting.Result, u Usage) {
 	result.InputTokens, result.OutputTokens = int(u.Input+u.CacheRead+u.CacheWrite), int(u.Output)
-	result.SpentUSDMicros = int64(math.Round(max(u.USD, 0) * 1e6))
+	result.SpentUSDMicros = usdMicros(u.USD)
 }
+
+func usdMicros(usd float64) int64 { return int64(math.Round(max(usd, 0) * 1e6)) }
 
 // InternalAttempts is the most attempts a generation, graph job or question
 // gets when the agent ends its call with INTERNAL, whatever the worker's

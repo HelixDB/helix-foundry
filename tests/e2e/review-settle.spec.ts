@@ -718,23 +718,23 @@ test("says why the load kept an approved claim held", async ({ page }) => {
 });
 
 // Contract 4.17.0: a release asks no model, so writing an approval in place
-// costs nothing: the document's cost to read stays what its commit spent,
-// and its facts gain the one written.
-test("writes an approval in place at no cost", async ({ page }) => {
+// costs nothing (tests/unit/foundry-mock.test.ts), and no cost shows here.
+test("writes an approval in place", async ({ page }) => {
   const { held } = await hedged(page);
-  const row = (label: string) =>
-    page.locator(".hf-kv-row").filter({
-      has: page.getByRole("term").filter({ hasText: new RegExp(`^${label}$`) }),
-    });
+  const written = page
+    .locator(".hf-kv-row")
+    .filter({
+      has: page.getByRole("term").filter({ hasText: /^Facts written$/ }),
+    })
+    .getByRole("definition");
   await page.getByRole("tab", { name: /^Details/ }).click();
-  await expect(row("Facts written").getByRole("definition")).toHaveText("0");
-  const cost = await row("Cost to read").getByRole("definition").textContent();
+  await expect(written).toHaveText("0");
+  await expect(page.getByText("Cost to read")).toHaveCount(0);
   await page.getByRole("tab", { name: /^Needs review/ }).click();
   await approve(held);
   await expect(page.getByText("Nothing needs review.")).toBeVisible();
   await page.getByRole("tab", { name: /^Details/ }).click();
-  await expect(row("Facts written").getByRole("definition")).toHaveText("1");
-  await expect(row("Cost to read").getByRole("definition")).toHaveText(cost!);
+  await expect(written).toHaveText("1");
 });
 
 // Contract 4.17.0: the load holds the claim's document with other text than

@@ -44,8 +44,7 @@ FROM foundry_agent_turns WHERE thread_id=? ORDER BY created_at DESC, id DESC LIM
 }
 
 // CancelFoundryAgentTurn ends the principal's held, queued or running turn as
-// cancelled, charging what it reserved; its attempt loses its lease and
-// records nothing. A live turn's end queues the thread's oldest held turn
+// cancelled, charged what its attempts reported (closeFoundryAgentTurn). A live turn's end queues the thread's oldest held turn
 // (endedFoundryAgentThread); a held turn's leaves the live one as it is.
 // Cancelling a cancelled turn returns it; ErrConflict means it ended
 // otherwise.
@@ -58,7 +57,7 @@ func (s *mysqlDB) CancelFoundryAgentTurn(ctx context.Context, workspaceID string
 		case !t.Status.Live() && t.Status != model.FoundryAgentTurnHeld:
 			return false, ErrConflict
 		}
-		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_turns SET status='cancelled', `+endedFoundryAgentTurn+` WHERE id=?`, id); err != nil {
+		if err := tx.closeFoundryAgentTurn(ctx, id, model.FoundryAgentTurnCancelled, ""); err != nil {
 			return false, err
 		}
 		return true, tx.endedFoundryAgentThread(ctx, t.ThreadID)
@@ -127,8 +126,8 @@ FROM foundry_agent_turns WHERE id=? FOR UPDATE`, id))
 // turns, or whose reservations leave too little, defers it; otherwise it
 // runs, reserving its cap. A turn of a deleted thread is cancelled, and one of
 // a workspace that may start no work (Workspaces.Stopped) fails. Nil means
-// none is due, or none of the first few could run. A reservation an attempt
-// left unsettled (its lease ran out) is charged, and counted lost.
+// none is due, or none of the first few could run. An attempt whose lease ran
+// out is charged what it last reported (foundry_ai_spend).
 func (s *mysqlDB) ClaimFoundryAgentTurn(ctx context.Context, workerID string, claim model.FoundryAgentClaim) (*model.FoundryAgentTurn, error) {
 	if workerID == "" || claim.Runtime == "" || claim.Lease <= 0 || claim.Defer <= 0 || claim.Limits.Running < 1 ||
 		claim.Runtime == model.FoundryAgentRuntimeAPI && claim.Automations.Running < 1 {
@@ -203,22 +202,27 @@ FROM foundry_agent_turns WHERE workspace_id=? AND id<>? AND (status='running' OR
 				}
 				settled += suggestions
 			}
-			own := t.Spend.USDMicros + t.ReservedMicros + t.MaxUSDMicros
+			spent, err := tx.closeFoundryAISpendOf(ctx, t.ID)
+			if err != nil {
+				return err
+			}
+			spent = max(spent, t.Spend.USDMicros)
+			own := spent + t.MaxUSDMicros
 			switch {
 			case !l.CapMicros.Allows(settled + own):
 				return tx.endFoundryAgentTurn(ctx, t, model.FoundryAgentTurnFailed,
-					fmt.Sprintf("the workspace has spent this month's $%.2f of %s", float64(l.CapMicros)/1e6, pool))
+					"the workspace has spent this month's budget for "+pool)
 			case running >= l.Running || !l.CapMicros.Allows(settled+reserved+own):
 				_, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_turns
-SET status='queued', lease_owner=NULL, lease_until=NULL, usd_micros=usd_micros+reserved_micros,
-    lost_micros=lost_micros+reserved_micros, reserved_micros=0, next_attempt_at=NOW(6) + INTERVAL ? MICROSECOND
-WHERE id=?`, claim.Defer.Microseconds(), t.ID)
+SET status='queued', lease_owner=NULL, lease_until=NULL, usd_micros=?, reserved_micros=0,
+    next_attempt_at=NOW(6) + INTERVAL ? MICROSECOND
+WHERE id=?`, spent, claim.Defer.Microseconds(), t.ID)
 				return err
 			}
 			if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_turns
-SET status='running', attempts=attempts+1, lease_owner=?, lease_until=?, usd_micros=usd_micros+reserved_micros,
-    lost_micros=lost_micros+reserved_micros, reserved_micros=max_usd_micros, charged_at=NOW(6), started_at=COALESCE(started_at, NOW(6))
-WHERE id=?`, workerID, time.Now().UTC().Add(claim.Lease), t.ID); err != nil {
+SET status='running', attempts=attempts+1, lease_owner=?, lease_until=?, usd_micros=?,
+    reserved_micros=max_usd_micros, charged_at=NOW(6), started_at=COALESCE(started_at, NOW(6))
+WHERE id=?`, workerID, time.Now().UTC().Add(claim.Lease), spent, t.ID); err != nil {
 				return err
 			}
 			claimed, err = scanFoundryAgentTurn(tx.db.QueryRowContext(ctx, "SELECT "+foundryAgentTurnColumns+` FROM foundry_agent_turns WHERE id=?`, t.ID))
@@ -234,14 +238,50 @@ WHERE id=?`, workerID, time.Now().UTC().Add(claim.Lease), t.ID); err != nil {
 	return nil, nil
 }
 
-// endFoundryAgentTurn ends a live turn of the locked thread for good,
-// charging any reservation, and queues the thread's oldest held turn.
+// endFoundryAgentTurn ends a live turn of the locked thread for good
+// (closeFoundryAgentTurn), and queues the thread's oldest held turn.
 func (s *mysqlDB) endFoundryAgentTurn(ctx context.Context, t *model.FoundryAgentTurn, status model.FoundryAgentTurnStatus, why string) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_agent_turns SET status=?, error=?, `+endedFoundryAgentTurn+` WHERE id=?`,
-		string(status), why, t.ID); err != nil {
+	if err := s.closeFoundryAgentTurn(ctx, t.ID, status, why); err != nil {
 		return err
 	}
 	return s.endedFoundryAgentThread(ctx, t.ThreadID)
+}
+
+// closeFoundryAgentTurn ends the turn id, whose lock the caller holds, with
+// status and, when it is given, why. It is charged what its attempts
+// reported, a running one's last report included: that attempt loses its
+// lease, stops, and records nothing more of the turn.
+func (s *mysqlDB) closeFoundryAgentTurn(ctx context.Context, id string, status model.FoundryAgentTurnStatus, why string) error {
+	spent, err := s.closeFoundryAISpendOf(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE foundry_agent_turns
+SET status=?, error=COALESCE(?, error), lease_owner=NULL, lease_until=NULL, usd_micros=GREATEST(usd_micros, ?), reserved_micros=0,
+    finished_at=NOW(6)
+WHERE id=?`, string(status), nullString(why), spent, id)
+	return err
+}
+
+// cancelFoundryAgentTurns cancels the held, queued and running turns that
+// match, a condition on args, for why, when it is given: each as
+// closeFoundryAgentTurn ends one.
+func (s *mysqlDB) cancelFoundryAgentTurns(ctx context.Context, why, match string, args ...any) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_agent_turns
+WHERE `+match+` AND status IN ('held', 'queued', 'running') ORDER BY id FOR UPDATE`, args...)
+	if err != nil {
+		return err
+	}
+	turns, err := scanStrings(rows)
+	if err != nil {
+		return err
+	}
+	for _, id := range turns {
+		if err := s.closeFoundryAgentTurn(ctx, id, model.FoundryAgentTurnCancelled, why); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RenewFoundryAgentTurnLease extends the lease; ErrNotFound means workerID
@@ -462,8 +502,7 @@ func (s *mysqlDB) SetFoundryAgentThreadSession(ctx context.Context, turnID, work
 // EndUnclaimedFoundryAgentTurns fails runtime's turns that waited for a
 // claim since before, with why: queued and due since then, or running under
 // a lease that ran out then. Only a helper's runtime: Foundry's worker
-// claims its own. A reservation is charged as any end charges it (a
-// helper's turns reserve nothing), and each end queues its thread's oldest
+// claims its own. Each end queues its thread's oldest
 // held turn, which then waits for a claim in turn. It returns how many it
 // ended.
 func (s *mysqlDB) EndUnclaimedFoundryAgentTurns(ctx context.Context, runtime model.FoundryAgentRuntime, before time.Time, why string) (int64, error) {
@@ -495,16 +534,16 @@ func (s *mysqlDB) EndUnclaimedFoundryAgentTurns(ctx context.Context, runtime mod
 				return err
 			}
 			// Claimed since it was read: it stays.
-			res, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_turns SET status='failed', error=?, `+endedFoundryAgentTurn+`
-WHERE id=? AND `+unclaimedFoundryAgentTurn, why, u.id, before.UTC(), before.UTC())
+			t, err := scanFoundryAgentTurn(tx.db.QueryRowContext(ctx, "SELECT "+foundryAgentTurnColumns+`
+FROM foundry_agent_turns WHERE id=? AND `+unclaimedFoundryAgentTurn+` FOR UPDATE`, u.id, before.UTC(), before.UTC()))
+			if errors.Is(err, ErrNotFound) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
-			if n, err := res.RowsAffected(); err != nil || n == 0 {
-				return err
-			}
 			ended++
-			return tx.endedFoundryAgentThread(ctx, u.threadID)
+			return tx.endFoundryAgentTurn(ctx, t, model.FoundryAgentTurnFailed, why)
 		})
 		if err != nil {
 			return ended, err

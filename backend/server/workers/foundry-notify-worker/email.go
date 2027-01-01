@@ -180,7 +180,7 @@ func loadReady(start, ask, overview string) message {
 // model failing them. Without why, it was the budget, as a partial load
 // always was before the model's failures made one.
 func loadPartial(start, why, ask, overview string) message {
-	first := start + " is loaded, though the load stopped at this month's budget, so some of its documents weren't read."
+	first := start + " is loaded, though the load stopped before it read all of its documents."
 	if why = sentence(why); why != "" {
 		first = start + " is loaded, though not all of its documents were read: " + why
 	}

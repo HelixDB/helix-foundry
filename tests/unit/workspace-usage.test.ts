@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
@@ -5,449 +6,308 @@ import type * as wfe from "@/shared/wfe";
 import {
   UPLOAD_COUNTS_MS,
   heldCounts,
-  limitsView,
+  limitSections,
+  type LimitSection,
 } from "@/web/areas/workspace/limits";
 import {
-  USAGE_WARNING,
-  capBars,
-  daysNote,
-  usageDays,
+  aiUsage,
+  saysAiUsed,
+  stoppedByAllowance,
+  tooLittleLeft,
   usageQuery,
-  usageView,
+  usedUpText,
+  workOf,
 } from "@/web/areas/workspace/usage";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
-import { config, db, resetState } from "../../mock/state";
+import { db, resetState } from "../../mock/state";
 
-// Settings › Usage and Limits: the month's AI spend by task against each
-// cap and by UTC day, and the fixed limits, read from the WFE's
-// GetFoundryUsage, and the mock's route.
+// Settings › Usage and Limits: how much of its plan's AI a workspace has
+// used and the fixed limits, read from the WFE's GetFoundryUsage, and the
+// mock's route.
 
-const entry = (
-  task: wfe.FoundryUsageTask,
-  spent: number,
-  capMicros?: number,
-  reserved = 0,
-): wfe.FoundryUsageEntry => ({
-  task,
-  spentUsdMicros: String(spent),
-  reservedUsdMicros: String(reserved),
-  ...(capMicros === undefined ? {} : { capUsdMicros: String(capMicros) }),
-});
+describe("aiUsage", () => {
+  const ai = (a: wfe.FoundryAIAllowance = {}): wfe.FoundryAIAllowance => ({
+    usedPermille: 620,
+    resetsAt: "2027-01-14T23:30:00Z",
+    period: "FOUNDRY_AI_PERIOD_BILLING",
+    shares: [
+      { work: "FOUNDRY_AI_WORK_LOADS", usedPermille: 616 },
+      { work: "FOUNDRY_AI_WORK_DRAFTS", usedPermille: 4 },
+    ],
+    ...a,
+  });
 
-describe("usageView", () => {
-  it("shows every task's spend of its cap, API sources within loads", () => {
-    expect(
-      usageView({
-        monthStart: "2026-10-01T00:00:00Z",
-        resetsAt: "2026-11-01T00:00:00Z",
-        totalUsdMicros: "17200000",
-        tasks: [
-          entry("FOUNDRY_USAGE_TASK_LOADS", 12_400_000, 50_000_000),
-          entry("FOUNDRY_USAGE_TASK_API_SOURCES", 1_200_000, 20_000_000),
-          entry("FOUNDRY_USAGE_TASK_QUESTIONS", 4_800_000, 15_000_000),
-        ],
-      }),
-    ).toEqual({
-      total: "$17.20",
-      resets: "November 1",
-      rows: [
+  it("says the percent used, the UTC day it resets and each kind of work's part", () => {
+    expect(aiUsage(ai())).toEqual({
+      title: "AI usage",
+      until: "Resets 14 January",
+      fill: 0.62,
+      used: "62%",
+      usedUp: false,
+      ownKey: false,
+      shares: [
         {
-          task: "FOUNDRY_USAGE_TASK_LOADS",
+          work: "FOUNDRY_AI_WORK_LOADS",
           label: "Loads",
           hint: "Reading documents into your ontologies",
-          within: false,
-          spent: "$12.40",
-          cap: { of: "of $50.00", fill: 0.248, level: "room" },
+          used: "62%",
         },
         {
-          task: "FOUNDRY_USAGE_TASK_API_SOURCES",
-          label: "API sources",
-          hint: "Part of Loads: reading API sources’ records no one asked for",
-          within: true,
-          spent: "$1.20",
-          cap: { of: "of $20.00", fill: 0.06, level: "room" },
-        },
-        {
-          task: "FOUNDRY_USAGE_TASK_QUESTIONS",
-          label: "Questions",
-          hint: "Answering questions about the data",
-          within: false,
-          spent: "$4.80",
-          cap: { of: "of $15.00", fill: 0.32, level: "room" },
+          work: "FOUNDRY_AI_WORK_DRAFTS",
+          label: "Drafts",
+          hint: "Writing and changing ontologies",
+          used: "under 1%",
         },
       ],
     });
   });
 
-  it("fills a question's bar with what running ones hold, and says how much", () => {
-    const [row] = usageView({
-      tasks: [
-        entry("FOUNDRY_USAGE_TASK_QUESTIONS", 250_000, 15_000_000, 500_000),
-      ],
-    }).rows;
-    expect(row).toMatchObject({
-      spent: "$0.25",
-      held: "$0.50",
-      cap: { of: "of $15.00", fill: 0.05, level: "room" },
+  it("says 100% only once it is all used, and never nothing of something", () => {
+    for (const [usedPermille, used] of [
+      [undefined, "0%"],
+      [0, "0%"],
+      [1, "under 1%"],
+      [9, "under 1%"],
+      [10, "1%"],
+      [15, "2%"],
+      [994, "99%"],
+      [999, "99%"],
+      [1000, "100%"],
+      // A WFE that sent more than the whole, or less than none.
+      [1340, "100%"],
+      [-3, "0%"],
+    ] as const)
+      expect(aiUsage(ai({ usedPermille })).used, `${usedPermille}`).toBe(used);
+    expect(aiUsage(ai({ usedPermille: 1340 })).fill).toBe(1);
+    // Whether it is used up is the WFE's word, as its refusals'.
+    expect(aiUsage(ai({ usedPermille: 1000 })).usedUp).toBe(false);
+    expect(aiUsage(ai({ usedUp: true })).usedUp).toBe(true);
+  });
+
+  it("says when a trial ends, which its plan knows", () => {
+    const trial = ai({
+      period: "FOUNDRY_AI_PERIOD_TRIAL",
+      resetsAt: undefined,
+    });
+    expect(aiUsage(trial, new Date("2027-01-14T09:00:00Z"))).toMatchObject({
+      title: "AI used in your trial",
+      until: "Trial ends 14 January",
+    });
+    // The plan isn't read yet.
+    expect(aiUsage(trial)).toMatchObject({
+      title: "AI used in your trial",
+      until: "",
     });
   });
 
-  it("warns from 80% of a cap and is full once spent, never past it", () => {
-    const at = (spent: number, reserved = 0) =>
-      usageView({
-        tasks: [entry("FOUNDRY_USAGE_TASK_LOADS", spent, 10_000_000, reserved)],
-      }).rows[0]!.cap;
-    expect(USAGE_WARNING).toBe(0.8);
-    expect(at(7_999_999)?.level).toBe("room");
-    expect(at(8_000_000)).toEqual({
-      of: "of $10.00",
-      fill: 0.8,
-      level: "warn",
-    });
-    expect(at(6_000_000, 2_000_000)?.level).toBe("warn");
-    expect(at(10_000_000)).toEqual({ of: "of $10.00", fill: 1, level: "full" });
-    expect(at(12_000_000)?.fill).toBe(1);
+  it("says no day when nothing says it starts over", () => {
+    for (const resetsAt of [undefined, null, "", "soon"])
+      expect(aiUsage(ai({ resetsAt })).until).toBe("");
   });
 
-  it("leaves the bar out for a task without a cap", () => {
-    for (const capUsdMicros of [undefined, null, "0", "nope"]) {
-      const [row] = usageView({
-        tasks: [
-          {
-            task: "FOUNDRY_USAGE_TASK_LOADS",
-            spentUsdMicros: "2000000",
-            capUsdMicros,
-          },
-        ],
-      }).rows;
-      expect(row, String(capUsdMicros)).toEqual({
-        task: "FOUNDRY_USAGE_TASK_LOADS",
-        label: "Loads",
-        hint: "Reading documents into your ontologies",
-        within: false,
-        spent: "$2.00",
+  it("reads an empty answer, work it doesn't know, and a part under a thousandth", () => {
+    expect(aiUsage({})).toEqual({
+      title: "AI usage",
+      until: "",
+      fill: 0,
+      used: "0%",
+      usedUp: false,
+      ownKey: false,
+      shares: [],
+    });
+    expect(
+      aiUsage(
+        ai({
+          shares: [
+            { work: "FOUNDRY_AI_WORK_CHECKS" },
+            {
+              work: "FOUNDRY_AI_WORK_X" as wfe.FoundryAIWork,
+              usedPermille: 50,
+            },
+            { usedPermille: 20 },
+          ],
+        }),
+      ).shares.map((s) => [s.work, s.label, s.used]),
+    ).toEqual([
+      ["FOUNDRY_AI_WORK_CHECKS", "Checks", "under 1%"],
+      ["FOUNDRY_AI_WORK_UNSPECIFIED", "Other work", "5%"],
+      ["FOUNDRY_AI_WORK_UNSPECIFIED", "Other work", "2%"],
+    ]);
+  });
+});
+
+describe("the parts of what is used", () => {
+  it("add up to the percent the bar says", () => {
+    const used = (...parts: number[]) =>
+      aiUsage({
+        usedPermille: parts.reduce((n, p) => n + p, 0),
+        shares: parts.map((usedPermille) => ({
+          work: "FOUNDRY_AI_WORK_LOADS",
+          usedPermille,
+        })),
       });
+    expect(used(335, 335, 330).shares.map((s) => s.used)).toEqual([
+      "34%",
+      "33%",
+      "33%",
+    ]);
+    for (const parts of [
+      [335, 335, 330],
+      [206, 206, 206],
+      [455, 255, 155, 85, 45],
+      [333, 333, 333],
+    ]) {
+      const { shares, used: whole } = used(...parts);
+      expect(
+        shares.reduce((n, s) => n + parseInt(s.used, 10), 0),
+        `${parts}`,
+      ).toBe(parseInt(whole, 10));
     }
   });
+});
 
-  it("reads an empty month, and fields at their defaults, as nothing spent", () => {
-    const view = usageView({
-      tasks: [
-        { task: "FOUNDRY_USAGE_TASK_LOADS", capUsdMicros: "50000000" },
-        { task: "FOUNDRY_USAGE_TASK_QUESTIONS", spentUsdMicros: "-5" },
-      ],
-    });
-    expect(view.total).toBe("$0");
-    expect(view.resets).toBe("");
-    expect(view.rows.map((r) => [r.spent, r.cap?.fill, r.held])).toEqual([
-      ["$0", 0, undefined],
-      ["$0", undefined, undefined],
-    ]);
-  });
-
-  it("keeps the WFE's tasks it knows, in its own order", () => {
-    const view = usageView({
-      resetsAt: "not a date",
-      tasks: [
-        entry("FOUNDRY_USAGE_TASK_QUESTIONS", 1, 15_000_000),
-        entry("FOUNDRY_USAGE_TASK_UNSPECIFIED", 1, 1),
-        entry("FOUNDRY_USAGE_TASK_DRAFTS" as wfe.FoundryUsageTask, 1, 1),
-        entry("FOUNDRY_USAGE_TASK_LOADS", 1, 50_000_000),
-      ],
-    });
-    expect(view.resets).toBe("");
-    expect(view.rows.map((r) => r.label)).toEqual(["Loads", "Questions"]);
-    expect(usageView({}).rows).toEqual([]);
-  });
-
-  it("shows every task with a dash and an empty bar until it is read", () => {
-    const view = usageView(undefined);
-    expect(view.total).toBe("—");
-    expect(view.resets).toBe("");
-    expect(
-      view.rows.map((r) => [r.task, r.label, r.within, r.spent, r.cap]),
-    ).toEqual(
-      [
-        ["FOUNDRY_USAGE_TASK_LOADS", "Loads", false],
-        ["FOUNDRY_USAGE_TASK_API_SOURCES", "API sources", true],
-        ["FOUNDRY_USAGE_TASK_QUESTIONS", "Questions", false],
-        ["FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS", "Run assessments", false],
-        ["FOUNDRY_USAGE_TASK_REVIEW_ADVICE", "Review suggestions", false],
-      ].map((r) => [...r, "—", { of: "", fill: 0, level: "room" }]),
-    );
+describe("saysAiUsed", () => {
+  it("is so once it decides, or can't be read", () => {
+    expect(saysAiUsed()).toBe(false);
+    expect(saysAiUsed({ limits: {}, ai: null })).toBe(false);
+    expect(saysAiUsed({ ai: {} })).toBe(true);
+    expect(saysAiUsed({ aiUnread: true })).toBe(true);
   });
 });
 
-describe("usageDays", () => {
-  const month = {
-    monthStart: "2026-12-01T00:00:00Z",
-    resetsAt: "2027-01-01T00:00:00Z",
-  };
-  const day = (
-    d: string,
-    task: wfe.FoundryUsageTask,
-    micros: number | string,
-  ) =>
-    ({
-      day: `2026-12-${d}T00:00:00Z`,
-      task,
-      spentUsdMicros: String(micros),
-    }) as const;
-  // The days of a month the WFE sent them for.
-  const daysOf = (...args: Parameters<typeof usageDays>) => {
-    const view = usageDays(...args);
-    if (view.kind !== "days") throw new Error(`no days: ${view.kind}`);
-    return view.days;
-  };
-
-  it("gives every day from the month's first through today, zeros filled, each task stacked", () => {
-    const days = daysOf(
-      {
-        ...month,
-        days: [
-          day("01", "FOUNDRY_USAGE_TASK_LOADS", 2_000_000),
-          day("01", "FOUNDRY_USAGE_TASK_QUESTIONS", 300_000),
-          day("03", "FOUNDRY_USAGE_TASK_QUESTIONS", 120_000),
-        ],
-      },
-      new Date("2026-12-04T23:59:59Z"),
-    );
-    expect(days).toEqual([
-      {
-        day: "2026-12-01",
-        label: "Dec 1",
-        loads: 2_000_000,
-        questions: 300_000,
-        total: 2_300_000,
-      },
-      { day: "2026-12-02", label: "Dec 2", loads: 0, questions: 0, total: 0 },
-      {
-        day: "2026-12-03",
-        label: "Dec 3",
-        loads: 0,
-        questions: 120_000,
-        total: 120_000,
-      },
-      { day: "2026-12-04", label: "Dec 4", loads: 0, questions: 0, total: 0 },
-    ]);
-  });
-
-  it("stops at the month's last day once it is over, and reaches a day the WFE spent on past a lagging clock", () => {
-    const over = daysOf(month, new Date("2027-02-10T00:00:00Z"));
-    expect(over).toHaveLength(31);
-    expect(over.at(-1)?.day).toBe("2026-12-31");
-    const lagging = daysOf(
-      { ...month, days: [day("05", "FOUNDRY_USAGE_TASK_LOADS", 1)] },
-      new Date("2026-11-30T12:00:00Z"),
-    );
-    expect(lagging.map((d) => d.day)).toEqual([
-      "2026-12-01",
-      "2026-12-02",
-      "2026-12-03",
-      "2026-12-04",
-      "2026-12-05",
-    ]);
-  });
-
-  it("adds entries of one day, and leaves out other months, other tasks, bad days and negative spend", () => {
-    const days = daysOf(
-      {
-        ...month,
-        days: [
-          day("02", "FOUNDRY_USAGE_TASK_LOADS", 1_000_000),
-          day("02", "FOUNDRY_USAGE_TASK_LOADS", 500_000),
-          day("02", "FOUNDRY_USAGE_TASK_QUESTIONS", -40),
-          day("02", "FOUNDRY_USAGE_TASK_QUESTIONS", "nope"),
-          day("02", "FOUNDRY_USAGE_TASK_REVIEW_ADVICE", 9),
-          {
-            day: "2026-11-30T00:00:00Z",
-            task: "FOUNDRY_USAGE_TASK_LOADS",
-            spentUsdMicros: "7",
-          },
-          {
-            day: "2027-01-01T00:00:00Z",
-            task: "FOUNDRY_USAGE_TASK_LOADS",
-            spentUsdMicros: "7",
-          },
-          {
-            day: "never",
-            task: "FOUNDRY_USAGE_TASK_LOADS",
-            spentUsdMicros: "7",
-          },
-          { task: "FOUNDRY_USAGE_TASK_LOADS", spentUsdMicros: "7" },
-        ],
-      },
-      new Date("2026-12-02T08:00:00Z"),
-    );
-    expect(days.map((d) => [d.day, d.loads, d.questions])).toEqual([
-      ["2026-12-01", 0, 0],
-      ["2026-12-02", 1_500_000, 0],
-    ]);
-  });
-
-  it("is pending until the month is read, and reads a month without its reset as 31 days", () => {
-    expect(usageDays(undefined)).toEqual({ kind: "pending" });
-    expect(usageDays({})).toEqual({ kind: "pending" });
-    expect(usageDays({ monthStart: "garbage" })).toEqual({ kind: "pending" });
-    const noReset = daysOf(
-      { monthStart: "2026-12-01T00:00:00Z" },
-      new Date("2027-03-01T00:00:00Z"),
-    );
-    expect(noReset[0]?.day).toBe("2026-12-01");
-    expect(noReset).toHaveLength(31);
-    // A clock before the month still shows its first day.
-    expect(
-      daysOf(month, new Date("2026-11-01T00:00:00Z")).map((d) => d.day),
-    ).toEqual(["2026-12-01"]);
-  });
-
-  it("says the days weren't sent when loads or questions spent without them, and zeros a month that spent nothing", () => {
-    const at = new Date("2026-12-02T08:00:00Z");
-    // A WFE before FoundryUsage.days: the month spent, no day says so.
-    for (const task of [
-      "FOUNDRY_USAGE_TASK_LOADS",
-      "FOUNDRY_USAGE_TASK_QUESTIONS",
-    ] as const)
-      for (const days of [undefined, []])
-        expect(
-          usageDays({ ...month, tasks: [entry(task, 12_400_000)], days }, at),
-        ).toEqual({ kind: "unsent" });
-    // Spend the chart doesn't stack, or none at all, is days of zeros
-    // (grpc-gateway leaves an empty list out).
-    for (const tasks of [
-      [entry("FOUNDRY_USAGE_TASK_REVIEW_ADVICE", 250_000)],
-      [
-        entry("FOUNDRY_USAGE_TASK_LOADS", 0),
-        entry("FOUNDRY_USAGE_TASK_QUESTIONS", 0),
-      ],
-      undefined,
-    ])
+describe("stoppedByAllowance", () => {
+  // Work that stopped has no sign of why but its words: the backend's are
+  // read from its source, so a change there fails here.
+  const words = readFileSync("backend/workspace/allowance/words.go", "utf8"),
+    constant = (name: string) => {
+      const said = words.match(new RegExp(`\\b${name}\\s*=\\s*"([^"]+)"`))?.[1];
+      expect(said, name).toBeTruthy();
+      return said!;
+    };
+  it("knows the backend's own words, and nothing else's", () => {
+    for (const name of ["usedForPeriod", "usedInTrial"])
       expect(
-        daysOf({ ...month, ...(tasks ? { tasks } : {}) }, at).map(
-          (d) => d.total,
-        ),
-      ).toEqual([0, 0]);
-    // Days sent: drawn, whatever the tasks say.
-    expect(
-      daysOf(
-        {
-          ...month,
-          tasks: [entry("FOUNDRY_USAGE_TASK_LOADS", 12_400_000)],
-          days: [day("02", "FOUNDRY_USAGE_TASK_LOADS", 12_400_000)],
-        },
-        at,
-      ).map((d) => d.loads),
-    ).toEqual([0, 12_400_000]);
+        stoppedByAllowance(constant(name) + constant("haveStopped")),
+        name,
+      ).toBe(true);
+    const little = constant("TooLittleWords");
+    expect(stoppedByAllowance(little)).toBe(true);
+    expect(tooLittleLeft(little)).toBe(true);
+    expect(tooLittleLeft(constant("usedForPeriod"))).toBe(false);
+    for (const other of [
+      undefined,
+      null,
+      "",
+      constant("HeldWords"),
+      "The load reached its spending cap.",
+      "Questions are paused here until 14 January.",
+    ])
+      expect(stoppedByAllowance(other), `${other}`).toBe(false);
   });
 });
 
-describe("capBars", () => {
-  it("draws each capped task's spend and holds as percents of its cap, in Usage's order", () => {
+describe("usedUpText", () => {
+  const ai = { usedUp: true, resetsAt: "2027-01-14T23:30:00Z" },
+    stopped =
+      "This workspace has used its AI for this period, so questions, Founder, loads, drafts and agents have stopped.",
+    day = new Date("2027-02-01T00:00:00Z"),
+    paid = { periodEnd: day, next: null };
+
+  it("says what each role can do on each plan", () => {
+    for (const [plan, owner, admin, member] of [
+      [
+        { state: "renewing", tier: "pro", ...paid },
+        "To go on now, upgrade to Max or add your own model key.",
+        "To go on now, upgrade to Max or ask an owner to add a model key.",
+        "An owner can upgrade to Max or add a model key.",
+      ],
+      [
+        { state: "ending", tier: "max", ...paid },
+        "To go on now, add your own model key.",
+        "To go on now, ask an owner to add a model key.",
+        "An owner can add a model key.",
+      ],
+      // Free, and before a trial starts: a key needs a plan that is sold.
+      ...(
+        [
+          { state: "free" },
+          { state: "scheduled", startsAt: day, endsAt: day },
+        ] as const
+      ).map(
+        (plan) =>
+          [
+            plan,
+            "To go on now, upgrade to Pro.",
+            "To go on now, upgrade to Pro.",
+            "An owner can upgrade to Pro.",
+          ] as const,
+      ),
+    ] as const)
+      for (const [role, can] of [
+        ["owner", owner],
+        ["admin", admin],
+        ["member", member],
+      ] as const)
+        expect(usedUpText(ai, plan, role), `${plan.state} ${role}`).toBe(
+          `${stopped} It resets on 14 January. ${can}`,
+        );
+  });
+
+  it("says a trial's is gone, which never starts over", () => {
+    const trial = { state: "trial", endsAt: day } as const;
+    expect(usedUpText(ai, trial, "owner")).toBe(
+      "This workspace has used the AI in its trial, so questions, Founder, loads, drafts and agents have stopped. To go on now, add a card or add your own model key.",
+    );
+    expect(usedUpText(ai, trial, "member")).toBe(
+      "This workspace has used the AI in its trial, so questions, Founder, loads, drafts and agents have stopped. An owner can add a card or add a model key.",
+    );
+  });
+
+  it("names no day it wasn't given", () => {
+    for (const resetsAt of [undefined, null, "", "soon"])
+      expect(usedUpText({ ...ai, resetsAt }, { state: "free" }, "owner")).toBe(
+        `${stopped} To go on now, upgrade to Pro.`,
+      );
+  });
+});
+
+describe("workOf", () => {
+  it("names the work each route that may be refused starts", () => {
+    const W = "/v1/workspaces/w/foundry",
+      O = `${W}/ontologies/o`;
     expect(
-      capBars({
-        tasks: [
-          entry("FOUNDRY_USAGE_TASK_QUESTIONS", 3_000_000, 15_000_000, 600_000),
-          entry("FOUNDRY_USAGE_TASK_LOADS", 12_500_000, 50_000_000),
-        ],
-      }),
+      [
+        `${O}/questions`,
+        `${W}/agent/turns`,
+        `${W}/company-research`,
+        `${W}/company-research/r:draft-goal`,
+        `${O}/loads`,
+        `${O}/loads/l:continue`,
+        `${W}/documents/d:deep-read`,
+        `${O}:generate`,
+        `${O}/plans:propose`,
+        `${O}/plans/p:continue`,
+        `${O}/generations/g:answer`,
+      ].map(workOf),
     ).toEqual([
-      {
-        task: "FOUNDRY_USAGE_TASK_LOADS",
-        label: "Loads",
-        within: false,
-        spent: 12_500_000,
-        held: 0,
-        cap: 50_000_000,
-        spentPct: 25,
-        heldPct: 0,
-        level: "room",
-        value: "$12.50 of $50.00",
-        status: "25% used",
-      },
-      {
-        task: "FOUNDRY_USAGE_TASK_QUESTIONS",
-        label: "Questions",
-        within: false,
-        spent: 3_000_000,
-        held: 600_000,
-        cap: 15_000_000,
-        spentPct: 20,
-        heldPct: 4,
-        level: "room",
-        value: "$3.00 of $15.00",
-        status: "24% used",
-      },
+      "questions",
+      "founder",
+      "founder",
+      "founder",
+      "loads",
+      "loads",
+      "loads",
+      "drafts",
+      "drafts",
+      "drafts",
+      "drafts",
     ]);
   });
-
-  it("warns from 80%, says a full cap in words, and never draws past it", () => {
-    const at = (spent: number, held = 0) =>
-      capBars({
-        tasks: [entry("FOUNDRY_USAGE_TASK_LOADS", spent, 10_000_000, held)],
-      })[0]!;
-    expect(at(8_000_000)).toMatchObject({ level: "warn", status: "80% used" });
-    expect(at(7_000_000, 3_500_000)).toMatchObject({
-      spentPct: 70,
-      heldPct: 30,
-      level: "full",
-      status: "Cap reached",
-    });
-    expect(at(14_000_000, 1)).toMatchObject({
-      spentPct: 100,
-      heldPct: 0,
-      level: "full",
-    });
-  });
-
-  it("leaves out a task without a cap, one it doesn't know, and everything before the month is read", () => {
-    expect(
-      capBars({
-        tasks: [
-          { task: "FOUNDRY_USAGE_TASK_LOADS", spentUsdMicros: "1" },
-          entry("FOUNDRY_USAGE_TASK_QUESTIONS", 1, 0),
-          entry("FOUNDRY_USAGE_TASK_UNSPECIFIED", 1, 1),
-          entry("FOUNDRY_USAGE_TASK_API_SOURCES", -5, 20_000_000),
-        ],
-      }).map((b) => [b.task, b.within, b.spent]),
-    ).toEqual([["FOUNDRY_USAGE_TASK_API_SOURCES", true, 0]]);
-    expect(capBars(undefined)).toEqual([]);
-  });
 });
 
-describe("daysNote", () => {
-  it("names the tasks counted by month only that spent, with what they spent", () => {
-    expect(
-      daysNote({
-        tasks: [
-          entry("FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS", 300_000),
-          entry("FOUNDRY_USAGE_TASK_REVIEW_ADVICE", 250_000),
-          entry("FOUNDRY_USAGE_TASK_API_SOURCES", 900_000),
-          entry("FOUNDRY_USAGE_TASK_LOADS", 900_000),
-        ],
-      }),
-    ).toBe(
-      "Run assessments ($0.30) and Review suggestions ($0.25) count by month only, so they aren’t in the days. API sources’ spend is part of Loads’.",
-    );
-    expect(
-      daysNote({ tasks: [entry("FOUNDRY_USAGE_TASK_REVIEW_ADVICE", 250_000)] }),
-    ).toBe(
-      "Review suggestions ($0.25) counts by month only, so it isn’t in the days. API sources’ spend is part of Loads’.",
-    );
-    for (const usage of [
-      undefined,
-      {},
-      { tasks: [entry("FOUNDRY_USAGE_TASK_REVIEW_ADVICE", 0)] },
-    ])
-      expect(daysNote(usage)).toBe("API sources’ spend is part of Loads’.");
-  });
-});
-
-describe("limitsView", () => {
+describe("limitSections", () => {
   const limits: wfe.FoundryLimits = {
-    loadMaxUsdMicros: "20000000",
-    questionMaxUsdMicros: "500000",
-    granteeQuestionsMonthlyUsdMicros: "10000000",
     textDocumentMaxBytes: String(1 << 20),
     tableDocumentMaxBytes: String(3 << 20),
     pdfDocumentMaxBytes: String(3 << 20),
@@ -467,105 +327,13 @@ describe("limitsView", () => {
     questionsRunning: 2,
     granteeQuestionsPerHour: 10,
   };
-  const outline = (sections: ReturnType<typeof limitsView>["sections"]) =>
+  const outline = (sections: LimitSection[]) =>
     sections.map((s) => [s.label, s.rows.map((r) => [r.label, r.limit])]);
-  const row = (v: ReturnType<typeof limitsView>, key: string) =>
-    v.sections.flatMap((s) => s.rows).find((r) => r.key === key);
-  const month: wfe.FoundryUsage = {
-    resetsAt: "2027-01-01T00:00:00Z",
-    tasks: [
-      entry("FOUNDRY_USAGE_TASK_LOADS", 12_400_000, 50_000_000),
-      entry("FOUNDRY_USAGE_TASK_API_SOURCES", 0, 20_000_000),
-      entry("FOUNDRY_USAGE_TASK_QUESTIONS", 12_000_000, 15_000_000, 1_000_000),
-      entry("FOUNDRY_USAGE_TASK_REVIEW_ADVICE", 0),
-    ],
-  };
-
-  it("rows each monthly cap with its spend, API sources' as part of Loads', with when they reset", () => {
-    const v = limitsView(month, limits, {});
-    expect(v.resets).toBe("January 1");
-    expect(
-      v.month.map((r) => [r.key, r.use?.used, r.limit, r.use?.level, r.hint]),
-    ).toEqual([
-      [
-        "FOUNDRY_USAGE_TASK_LOADS",
-        "$12.40",
-        "$50.00",
-        "room",
-        "Reading documents into your ontologies",
-      ],
-      [
-        "FOUNDRY_USAGE_TASK_API_SOURCES",
-        "$0",
-        "$20.00",
-        "room",
-        "Part of Loads’ cap",
-      ],
-      [
-        "FOUNDRY_USAGE_TASK_QUESTIONS",
-        "$12.00",
-        "$15.00",
-        "warn",
-        "Answering questions about the data",
-      ],
-    ]);
-    // What running questions hold sits after the spend, paler.
-    const q = v.month[2]!.use!;
-    expect(q.fill).toBeCloseTo(0.8);
-    expect(q.held).toBeCloseTo(1 / 15);
-    expect(q.note).toBe("$1.00 held for questions running");
-    expect(q.said).toBe(
-      "$12.00 of $15.00, $1.00 held for questions running, 87% used",
-    );
-    // A cap nothing holds anything of says nothing of it.
-    expect(v.month[0]!.use!.note).toBeUndefined();
-    expect(v.month[0]!.use!.said).toBe("$12.40 of $50.00, 25% used");
-  });
-
-  it("says a spent cap is reached, and never fills past it", () => {
-    const v = limitsView(
-      {
-        tasks: [
-          entry(
-            "FOUNDRY_USAGE_TASK_QUESTIONS",
-            15_000_000,
-            15_000_000,
-            500_000,
-          ),
-        ],
-      },
-      limits,
-      {},
-    );
-    expect(v.month[0]!.use).toMatchObject({
-      fill: 1,
-      held: 0,
-      level: "full",
-      said: "$15.00 of $15.00, $0.50 held for questions running, Cap reached",
-    });
-  });
-
-  it("holds every cap's place with a dash until the month is read", () => {
-    const v = limitsView(undefined, limits, {});
-    expect(v.resets).toBe("");
-    expect(v.month.map((r) => r.label)).toEqual([
-      "Loads",
-      "API sources",
-      "Questions",
-      "Run assessments",
-      "Review suggestions",
-    ]);
-    expect(
-      new Set(
-        v.month.map((r) => [r.use?.used, r.limit, r.use?.fill].join("|")),
-      ),
-    ).toEqual(new Set(["—|—|0"]));
-    expect(v.month[1]!.hint).toBe("Part of Loads’ cap");
-    expect(v.month[0]!.use!.said).toBe("Not read yet");
-  });
+  const row = (v: LimitSection[], key: string) =>
+    v.flatMap((s) => s.rows).find((r) => r.key === key);
 
   it("puts what the workspace holds against its limits in their sections, and says the fullest on each", () => {
-    const v = limitsView(month, limits, {
+    const v = limitSections(limits, {
       uploadedDocuments: 37,
       documentSets: 17,
       apiSources: 20,
@@ -580,8 +348,7 @@ describe("limitsView", () => {
       ["20", "17", "warn", "17 of 20, 85% used"],
       ["20", "20", "full", "20 of 20, Limit reached"],
     ]);
-    expect(v.sections.map((s) => [s.label, s.level])).toEqual([
-      ["Each load and question", "room"],
+    expect(v.map((s) => [s.label, s.level])).toEqual([
       ["Documents", "warn"],
       ["Synced data", "full"],
       ["Ontologies", "room"],
@@ -589,60 +356,46 @@ describe("limitsView", () => {
     ]);
     // Full outranks warn in one section.
     expect(
-      limitsView(month, limits, { uploadedDocuments: 170, documentSets: 20 })
-        .sections[1]!.level,
+      limitSections(limits, { uploadedDocuments: 170, documentSets: 20 })[0]!
+        .level,
     ).toBe("full");
     // A workspace past a limit (legacy sets) fills the bar, no further.
     expect(
-      row(limitsView(month, limits, { documentSets: 24 }), "documentSets")!.use,
+      row(limitSections(limits, { documentSets: 24 }), "documentSets")!.use,
     ).toMatchObject({ used: "24", fill: 1, level: "full" });
   });
 
   it("shows a count not read yet as a dash, one that couldn't be read in words, and no use until the limits are read", () => {
-    expect(
-      row(limitsView(month, limits, {}), "uploadedDocuments"),
-    ).toMatchObject({
+    expect(row(limitSections(limits, {}), "uploadedDocuments")).toMatchObject({
       limit: "200",
       use: { used: "—", fill: 0, said: "Up to 200; counting" },
     });
     expect(
-      row(limitsView(month, limits, { apiSources: null }), "apiSources")!.use,
+      row(limitSections(limits, { apiSources: null }), "apiSources")!.use,
     ).toEqual({
       used: "Couldn’t count",
       fill: 0,
-      held: 0,
       level: "room",
       said: "Up to 20; how many there are couldn’t be read",
     });
     const none = row(
-      limitsView(month, undefined, { uploadedDocuments: 3 }),
+      limitSections(undefined, { uploadedDocuments: 3 }),
       "uploadedDocuments",
     )!;
     expect(none.limit).toBe("—");
     expect(none.use).toBeUndefined();
     // A limit of zero has no room: anything counted fills it.
     expect(
-      row(
-        limitsView(month, { apiSources: 0 }, { apiSources: 1 }),
-        "apiSources",
-      ),
+      row(limitSections({ apiSources: 0 }, { apiSources: 1 }), "apiSources"),
     ).toMatchObject({ limit: "0", use: { fill: 1, level: "full" } });
     expect(
-      row(limitsView(month, {}, { apiSources: 0 }), "apiSources")!.use,
+      row(limitSections({}, { apiSources: 0 }), "apiSources")!.use,
     ).toMatchObject({ fill: 1, level: "full", said: "0 of 0, Limit reached" });
   });
 
   it("sections every fixed limit, in order, each by its key", () => {
-    const v = limitsView(month, limits, {});
-    expect(outline(v.sections)).toEqual([
-      [
-        "Each load and question",
-        [
-          ["One load", "$20.00"],
-          ["One question", "$0.50"],
-          ["A restricted member’s questions each month", "$10.00"],
-        ],
-      ],
+    const v = limitSections(limits, {});
+    expect(outline(v)).toEqual([
       [
         "Documents",
         [
@@ -683,20 +436,19 @@ describe("limitsView", () => {
       ],
     ]);
     // Every FoundryLimits field shows once, by its key.
-    const keys = v.sections.flatMap((s) => s.rows.map((r) => r.key));
+    const keys = v.flatMap((s) => s.rows.map((r) => r.key));
     expect(new Set(keys).size).toBe(keys.length);
     expect(new Set(keys)).toEqual(new Set(Object.keys(limits)));
     // Only what the workspace holds has a use.
     expect(
-      v.sections.flatMap((s) => s.rows.filter((r) => r.use).map((r) => r.key)),
+      v.flatMap((s) => s.rows.filter((r) => r.use).map((r) => r.key)),
     ).toEqual(["uploadedDocuments", "documentSets", "apiSources"]);
   });
 
   it("reads a draft's tables at zero as no limit, and fields the WFE left out as zero", () => {
-    const v = limitsView({}, {}, {});
+    const v = limitSections({}, {});
     expect(row(v, "generationTables")!.limit).toBe("No limit");
-    expect(v.sections[0]!.rows.map((r) => r.limit)).toEqual(["$0", "$0", "$0"]);
-    expect(v.sections[1]!.rows.map((r) => r.limit)).toEqual([
+    expect(v[0]!.rows.map((r) => r.limit)).toEqual([
       "0",
       "0",
       "0 B",
@@ -705,15 +457,14 @@ describe("limitsView", () => {
       "0",
       "0",
     ]);
-    expect(v.month).toEqual([]);
   });
 
   it("shows a dash for every fixed limit until they are read", () => {
-    const v = limitsView(month, undefined, {});
-    expect(
-      new Set(v.sections.flatMap((s) => s.rows.map((r) => r.limit))),
-    ).toEqual(new Set(["—"]));
-    expect(v.sections.every((s) => s.level === "room")).toBe(true);
+    const v = limitSections(undefined, {});
+    expect(new Set(v.flatMap((s) => s.rows.map((r) => r.limit)))).toEqual(
+      new Set(["—"]),
+    );
+    expect(v.every((s) => s.level === "room")).toBe(true);
   });
 });
 
@@ -798,7 +549,7 @@ describe("usageQuery", () => {
         return new Response(
           JSON.stringify(
             calls.length === 1
-              ? { usage: { totalUsdMicros: "5" }, limits: { documentSets: 20 } }
+              ? { ai: { usedPermille: 5 }, limits: { documentSets: 20 } }
               : {},
           ),
           { status: 200, headers: { "content-type": "application/json" } },
@@ -811,17 +562,15 @@ describe("usageQuery", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("reads the workspace's month, briefly cached", async () => {
+  it("reads how much the workspace has used and its limits, briefly cached", async () => {
     const q = usageQuery("ws 1");
     expect(q.queryKey).toEqual(["ws 1", "foundry-usage"]);
     expect(q.staleTime).toBe(15_000);
     expect(await q.queryFn()).toEqual({
-      usage: { totalUsdMicros: "5" },
+      ai: { usedPermille: 5 },
       limits: { documentSets: 20 },
     });
     expect(calls[0]).toBe("/papi/v1/workspaces/ws%201/foundry/usage");
-    // An answer without either reads as an empty month and no limits.
-    expect(await q.queryFn()).toEqual({ usage: {} });
   });
 });
 
@@ -856,89 +605,19 @@ describe("the mock's usage route", () => {
     resetState();
   });
 
-  it("serves the month with every task's cap, the total counting loads, questions and assessments", async () => {
-    (config as { askSpentUsdMicros?: number }).askSpentUsdMicros = 2_500_000;
+  it("serves how much is used and the backend's default limits, and no amount", async () => {
     const r = await call("GET", "/v1/workspaces/ws_acme/foundry/usage");
     expect(r.status).toBe(200);
-    const u = r.body.usage as wfe.FoundryUsage;
-    expect(u.monthStart).toBe("2026-10-01T00:00:00.000Z");
-    expect(u.resetsAt).toBe("2026-11-01T00:00:00.000Z");
-    expect(u.tasks?.map((t) => [t.task, t.capUsdMicros])).toEqual([
-      ["FOUNDRY_USAGE_TASK_LOADS", "100000000"],
-      ["FOUNDRY_USAGE_TASK_API_SOURCES", "20000000"],
-      ["FOUNDRY_USAGE_TASK_QUESTIONS", "30000000"],
-      ["FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS", "20000000"],
-      ["FOUNDRY_USAGE_TASK_REVIEW_ADVICE", "10000000"],
-      ["FOUNDRY_USAGE_TASK_DEEP_READS", "10000000"],
-    ]);
-    const spent = Object.fromEntries(
-      u.tasks!.map((t) => [t.task, Number(t.spentUsdMicros)]),
-    );
-    expect(spent.FOUNDRY_USAGE_TASK_QUESTIONS).toBeGreaterThanOrEqual(
-      2_500_000,
-    );
-    expect(Number(u.totalUsdMicros)).toBe(
-      spent.FOUNDRY_USAGE_TASK_LOADS! +
-        spent.FOUNDRY_USAGE_TASK_QUESTIONS! +
-        spent.FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS! +
-        spent.FOUNDRY_USAGE_TASK_DEEP_READS!,
-    );
-  });
-
-  it("serves loads' and questions' days that add up to their month, and the backend's default limits", async () => {
-    (config as { askSpentUsdMicros?: number }).askSpentUsdMicros = 2_500_000;
-    const r = await call("GET", "/v1/workspaces/ws_acme/foundry/usage");
-    const u = r.body.usage as wfe.FoundryUsage;
-    const spentOf = (task: wfe.FoundryUsageTask) =>
-      Number(u.tasks!.find((t) => t.task === task)!.spentUsdMicros);
-    const daysOf = (task: wfe.FoundryUsageTask) =>
-      (u.days || [])
-        .filter((d) => d.task === task)
-        .reduce((n, d) => n + Number(d.spentUsdMicros), 0);
-    expect(daysOf("FOUNDRY_USAGE_TASK_LOADS")).toBe(
-      spentOf("FOUNDRY_USAGE_TASK_LOADS"),
-    );
-    expect(daysOf("FOUNDRY_USAGE_TASK_QUESTIONS")).toBe(
-      spentOf("FOUNDRY_USAGE_TASK_QUESTIONS"),
-    );
-    // What the month spent before falls on its first day.
-    expect(u.days).toContainEqual({
-      day: "2026-10-01T00:00:00Z",
-      task: "FOUNDRY_USAGE_TASK_QUESTIONS",
-      spentUsdMicros: "2500000",
+    expect(r.body.ai).toMatchObject({
+      usedPermille: 0,
+      period: "FOUNDRY_AI_PERIOD_BILLING",
     });
     expect(r.body.limits).toMatchObject({
-      loadMaxUsdMicros: "20000000",
       uploadedDocuments: 2000,
       documentSets: 20,
       questionsPerHour: 200,
     });
-  });
-
-  it("with usageHistory, gives each day before today some spend, in the month's totals too", async () => {
-    (config as { usageHistory?: boolean }).usageHistory = true;
-    const r = await call("GET", "/v1/workspaces/ws_acme/foundry/usage");
-    const u = r.body.usage as wfe.FoundryUsage;
-    const days = u.days || [];
-    // Oldest first, loads before questions on a day, none of today's or later.
-    expect(days.map((d) => d.day)).toEqual([...days.map((d) => d.day)].sort());
-    expect(
-      new Set(
-        days
-          .filter((d) => d.task === "FOUNDRY_USAGE_TASK_QUESTIONS")
-          .map((d) => d.day!.slice(0, 10)),
-      ).size,
-    ).toBeGreaterThanOrEqual(24);
-    expect(days.every((d) => Number(d.spentUsdMicros) > 0)).toBe(true);
-    const sum = days.reduce((n, d) => n + Number(d.spentUsdMicros), 0);
-    expect(Number(u.totalUsdMicros)).toBe(
-      sum +
-        Number(
-          u.tasks!.find(
-            (t) => t.task === "FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS",
-          )!.spentUsdMicros,
-        ),
-    );
+    expect(JSON.stringify(r.body)).not.toMatch(/usd/i);
   });
 
   it("refuses someone outside the workspace", async () => {

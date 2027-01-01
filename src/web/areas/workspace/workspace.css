@@ -800,6 +800,62 @@ a.wk-plan-line:hover {
   }
 }
 
+/* The plan's AI is used up (allowance.tsx): where work is refused for it,
+   and across the top of every page. */
+.wk-allowance {
+  display: grid;
+  gap: var(--hf-space-15);
+  margin-block: var(--hf-space-15);
+  padding: var(--hf-space-2);
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-raised);
+  text-align: start;
+}
+.wk-allowance p,
+.wk-allowance-banner p {
+  margin: 0;
+  color: var(--hf-text);
+  font-size: var(--hf-text-sm);
+  line-height: 1.5;
+}
+.wk-allowance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wk-allowance-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 8px var(--hf-space-3);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--hf-warning) 40%, var(--hf-border));
+  background: var(--hf-warning-soft);
+}
+.wk-allowance-banner > svg {
+  flex: none;
+  color: var(--hf-warning-text);
+}
+.wk-allowance-banner p {
+  flex: 1;
+  min-width: min(260px, 100%);
+}
+/* A phone's has room for what lets the work go on, and Later. */
+@media (max-width: 640px) {
+  .wk-allowance-banner > svg {
+    align-self: flex-start;
+    margin-top: 3px;
+  }
+  .wk-allowance-banner .wk-allowance-actions > :last-child {
+    display: none;
+  }
+  .wk-allowance-banner > :last-child {
+    margin-inline-start: auto;
+  }
+}
+
 /* The Pro gate, shown where the WFE enforces Foundry Pro. */
 .wk-pro-gate {
   display: flex;

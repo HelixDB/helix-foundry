@@ -48,7 +48,7 @@ describe("scopes", () => {
       "foundry.write",
     ]);
     expect(SCOPE_COPY["foundry.read"].label).toBe("Read");
-    expect(SCOPE_COPY["foundry.ask"].text).toContain("monthly Ask budget");
+    expect(SCOPE_COPY["foundry.ask"].text).toContain("hourly limit");
     expect(SCOPE_COPY["foundry.write"].label).toBe("Send");
     expect(SCOPE_COPY["foundry.write"].text).toContain("API sources");
   });

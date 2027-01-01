@@ -204,7 +204,6 @@ export const mock = {
     askMarkup?: boolean;
     // false: answers as a 3.10.0 engine did, without outputs or visuals.
     askVisuals?: boolean;
-    askSpentUsdMicros?: number;
     // Founder (mock/routes/agent.ts): each event's time, how a turn
     // ends otherwise (or a call a limit kept from running), and how long a
     // card's confirmation lives (5 minutes).
@@ -284,9 +283,12 @@ export const mock = {
     // (1 s by default), and the caps every table has, to fill one.
     eventSyncMs?: number;
     eventCaps?: { maxRows: number; maxBytes: number };
-    // Every API source's allowance for the month is spent: a set holding
-    // documents is paused, and jobs no person started hold its pieces back.
-    eventSetAllowanceSpent?: boolean;
+    // How much of the AI its plan includes every workspace has used, in
+    // thousandths (mock/allowance.ts): 1000 is used up, null can't be read.
+    aiUsedPermille?: number | null;
+    // false: the day what plans include decides hasn't come, and nothing says
+    // how much is used.
+    aiAllowanceDecides?: boolean;
     // Settings › AI models: how long a save's test takes, and a test that
     // runs out of time.
     aiProbeMs?: number;

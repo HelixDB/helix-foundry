@@ -1,3 +1,4 @@
+import { SHOWS_COST } from "../../../shared/deployment";
 import type {
   AskAllBy,
   AskBlock,
@@ -964,7 +965,7 @@ export function budgetStop(
   limit: AskLimit | undefined,
   budget?: QuestionBudget | null,
 ): { headline: string; text: string } {
-  const usd = formatUsd(budget?.questionUsdMicros),
+  const usd = SHOWS_COST ? formatUsd(budget?.questionUsdMicros) : "",
     steps = budget?.maxSteps ?? 0,
     secs = budget?.maxWallSecs ?? 0,
     wall =
@@ -978,7 +979,7 @@ export function budgetStop(
     case "spend":
       return stop(
         "Stopped at its spending limit",
-        `What was left of the ${usd} a question may spend couldn’t pay for another step before it could answer.`,
+        `What was left of ${usd ? `the ${usd}` : "what"} a question may spend couldn’t pay for another step before it could answer.`,
       );
     case "steps":
       return stop(
@@ -998,10 +999,10 @@ export function budgetStop(
       );
     case undefined:
       // A result from before the engine named its cap: every cap that
-      // applies, no dollars when unmetered.
+      // applies, no dollars when unmetered or hosted.
       return stop(
         "Stopped at its limit",
-        `It used what a question may (${budget?.unmetered ? "" : `${usd}, `}${plural(steps, "step")} or ${wall}${budget?.unmetered ? ", or the model’s context window" : ""}) before it could answer.`,
+        `It used what a question may (${budget?.unmetered || !usd ? "" : `${usd}, `}${plural(steps, "step")} or ${wall}${budget?.unmetered ? ", or the model’s context window" : ""}) before it could answer.`,
       );
   }
 }

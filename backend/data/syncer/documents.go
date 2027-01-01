@@ -213,7 +213,7 @@ func (r *run) openDocuments(ctx context.Context, tables []connector.Table) (*doc
 		d.streams[s.Name] = st
 		d.tables[s.Table] = append(d.tables[s.Table], st)
 	}
-	allowance, limited := r.s.Allowances[r.kind.Name()]
+	allowance, limited := r.s.Allowances(r.s.now())[r.kind.Name()]
 	d.systemOnly = limited
 	if !limited || len(d.streams) == 0 {
 		return d, nil
@@ -228,9 +228,10 @@ func (r *run) openDocuments(ctx context.Context, tables []connector.Table) (*doc
 // allowance takes documents. A stream is paused while work no person
 // started can spend nothing more extracting its set this month: its
 // allowance, or the workspace's for the kind, is spent
-// (FoundryDocumentSetSpend.Left), or the workspace's month leaves such work
-// nothing (FoundryGraphBudget.CapFor of the month's graph spend). Its set
-// is marked skipped. Two never pause, since the pause only keeps what the
+// (FoundryDocumentSetSpend.Left), the workspace's month leaves such work
+// nothing (FoundryGraphBudget.CapFor of the month's graph spend), or the
+// workspace's AI is used up (Syncer.AIUsedUp), which alone binds once it
+// decides. Its set is marked skipped. Two never pause, since the pause only keeps what the
 // graph last extracted, and writing documents spends nothing: the graph
 // worker holds what the allowance can't pay for, and a refresh that held
 // them keeps the load it refreshed (FinishFoundryGraphJob):
@@ -241,7 +242,7 @@ func (r *run) openDocuments(ctx context.Context, tables []connector.Table) (*doc
 //
 // An unpaused stream whose set a paused sync skipped, in any month,
 // catches up: the sync reads in full (catchUp). One read of the sets'
-// spend, and one of the month's.
+// spend, one of the month's, and one of the workspace's AI.
 func (d *documents) pause(ctx context.Context, allowance model.FoundrySetAllowance) error {
 	r := d.r
 	ws, now := r.sync.WorkspaceID, r.s.now()
@@ -258,13 +259,17 @@ func (d *documents) pause(ctx context.Context, allowance model.FoundrySetAllowan
 	if err != nil {
 		return retryable(fmt.Errorf("read the month's graph spend: %w", err))
 	}
+	usedUp, err := r.s.AIUsedUp(ctx, ws)
+	if err != nil {
+		return retryable(fmt.Errorf("read the workspace's AI allowance: %w", err))
+	}
 	for _, s := range d.streams {
 		set, ok := spend[s.setID]
 		switch {
 		case !ok:
 			// Its connector was deleted since the set was ensured.
 			return retryable(fmt.Errorf("read the spend of document set %s: it is gone", s.setID))
-		case (set.Left(allowance) <= 0 || budget.CapFor(nil).Left(spent) <= 0) && len(s.held) > 0 && r.sync.RequestedByUserID == nil:
+		case (usedUp || set.Left(allowance) <= 0 || budget.CapFor(nil).Left(spent) <= 0) && len(s.held) > 0 && r.sync.RequestedByUserID == nil:
 			s.pause = paused
 			if err := r.s.DB.MarkFoundryDocumentSetSkipped(ctx, ws, s.setID, now); err != nil {
 				return retryable(fmt.Errorf("mark document set %s skipped: %w", s.setID, err))

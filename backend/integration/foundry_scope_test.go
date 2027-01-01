@@ -80,7 +80,7 @@ func TestAQuestionSaysTheScopeItWasSent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, questionScope(tc.sent))
-			assert.Equal(t, tc.want, FoundryQuestion(&foundryv1.FoundryQuestion{Id: "question-1", Scope: tc.sent}).Scope)
+			assert.Equal(t, tc.want, (&Service{}).FoundryQuestion(&foundryv1.FoundryQuestion{Id: "question-1", Scope: tc.sent}).Scope)
 		})
 	}
 }

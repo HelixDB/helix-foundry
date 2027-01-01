@@ -121,7 +121,9 @@ service Agent {
   // above). A request with `fold` moves the load in place to its version first, when the change
   // only adds (a `fold` event says what came of it); `asked_apart` asks a moved load's new
   // links in calls of their own, and a document's `fill` fills one the load holds with them,
-  // as a later transaction of it (a `filled` event says what came of it).
+  // as a later transaction of it (a `filled` event says what came of it). A `spent` event
+  // follows each model call with what the run has spent so far, its documents' together: the
+  // last one is what a run with no result, or no totals in it, cost.
   rpc Extract(ExtractRequest) returns (stream ExtractEvent);
 
   // Removes one load from a graph: its edges, then its nodes, `batch` per request, then its
@@ -264,7 +266,7 @@ service Agent {
   rpc Check(CheckRequest) returns (CheckResponse);
 
   // Answers one question over a load, read-only, through `helix` (a read-only proxy). The
-  // stream carries every event as it happens (`started`, `tool_call`, `tool_result`,
+  // stream carries every event as it happens (`started`, `tool_call`, `tool_result`, `spent`,
   // `finished`), then exactly one result, last; a question that runs always ends with a result
   // (`answered`, `cannot_answer`, `budget_exhausted` or `failed`). A load the graph doesn't
   // hold with the request's version ends `failed` with no model call.
@@ -277,6 +279,9 @@ service Agent {
   // one), or its models or key don't fit (see above). FAILED_PRECONDITION: the provider or model (see above). RESOURCE_EXHAUSTED: the
   // server runs as many questions as it allows at once. UNAVAILABLE: the server is shutting
   // down. ABORTED doesn't apply: Ask takes no write lock.
+  //
+  // A `spent` event follows each model call with what the question has spent so far, before
+  // what the call asked for runs: the last one is what a question with no result cost.
   //
   // Cancelling the call, or dropping the connection, stops the question before its next
   // model call. A retry of the same request replays the model calls the server already

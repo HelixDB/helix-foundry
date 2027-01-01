@@ -611,6 +611,22 @@ func TestGeneratorContinues(t *testing.T) {
 		}
 	})
 
+	// A turn that runs out of time once the workspace's AI is used up isn't
+	// continued: its draft is kept as at the spending cap, to be continued
+	// by a person.
+	t.Run("stores a stopped draft once the workspace's AI is used up", func(t *testing.T) {
+		h := newHarness(t, stoppedAt(budgetExhausted(4)))
+		h.ledger.usedUp = true
+		result, err := h.generator.Run(ctx, generation(), h.report)
+		if err != nil || result.Definition == nil || result.Progress.Stopped != model.GenerationStopUSD || result.Progress.Continues != 0 ||
+			result.Progress.Resume == nil || result.State == nil {
+			t.Fatalf("result = %+v (%+v), %v", result, result.Progress, err)
+		}
+		if row := h.ledger.only(t); !slices.Equal(row.reports[len(row.reports)-2:], []int64{1_250_000, 1_250_000}) {
+			t.Fatalf("reports = %v: the turn's spend counts before it is asked whether another may start", row.reports)
+		}
+	})
+
 	// A draft at the spending cap is stored at once; one whose state is too
 	// large to keep is stored without it.
 	t.Run("stores a draft at the spending cap", func(t *testing.T) {

@@ -2471,6 +2471,48 @@ test("reloads a subgraph of the current load in place", async ({ page }) => {
   );
 });
 
+test("names what a plan of subgraphs costs and the ceiling a person gives it", async ({
+  page,
+}) => {
+  await configure({ reloadFixture: true, ontologyStepMs: 300 });
+  await page.goto(
+    "/ontology/ont_acme_areas/generate?mode=redraft&subgraph=core",
+  );
+  await page
+    .getByRole("checkbox", { name: "Then redraft the subgraphs that use it" })
+    .check();
+  await page.getByRole("button", { name: "Plan the redraft" }).click();
+  await expect(page.getByText(/^About \$[\d.]+ and /)).toBeVisible();
+  await page.getByLabel("Stop for review after core").uncheck();
+
+  // A ceiling that isn't an amount keeps it from starting.
+  const confirm = page.getByRole("button", { name: "Confirm" });
+  await page.getByLabel("Ceiling").fill("lots");
+  await expect(
+    page.getByText("Enter an amount in dollars, above $0."),
+  ).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  await page.getByLabel("Ceiling").fill("0.10");
+  await confirm.click();
+
+  // Its first step spent more than the ceiling: it waits to be raised.
+  await expect(page.getByText(/^Reached the \$0\.10 ceiling\./)).toBeVisible({
+    timeout: 20_000,
+  });
+  const raise = page.getByLabel("New ceiling");
+  await raise.fill("0.05");
+  await expect(
+    page.getByText(/^Above the \$[\d.]+ spent so far\.$/),
+  ).toBeVisible();
+  const go = page.getByRole("button", { name: "Raise and continue" });
+  await expect(go).toBeDisabled();
+  await raise.fill("2");
+  await go.click();
+  await expect(page.getByText("Every subgraph is drafted")).toBeVisible({
+    timeout: 20_000,
+  });
+});
+
 test("sets no usage limit: hosted's counts go past, and nothing names a month's dollars", async ({
   page,
 }) => {

@@ -31,153 +31,79 @@ function checkoutTiers(page: Page) {
   return tiers;
 }
 
-test("Settings › Usage draws its charts once the month replaces the dashes, and fits", async ({
+/** Every dollar on a page but a plan's price. */
+const dollars = async (page: Page) =>
+  (await page.getByRole("main").innerText()).match(/\$[\d.,]+/g) ?? [];
+
+test("Settings › Usage shows one bar, when it resets and each kind of work's part, never an amount", async ({
   page,
 }) => {
-  let answer = () => {};
-  const answered = new Promise<void>((resolve) => (answer = resolve));
-  await page.route("**/papi/v1/workspaces/*/foundry/usage", async (route) => {
-    await answered;
-    const month = new Date().toISOString().slice(0, 7);
-    await route.fulfill({
-      json: {
-        usage: {
-          monthStart: `${month}-01T00:00:00Z`,
-          totalUsdMicros: "170000",
-          tasks: [
-            {
-              task: "FOUNDRY_USAGE_TASK_LOADS",
-              spentUsdMicros: "130000",
-              capUsdMicros: "100000000",
-            },
-            // No cap: no bar, and no row of the caps' table.
-            {
-              task: "FOUNDRY_USAGE_TASK_QUESTIONS",
-              spentUsdMicros: "40000",
-            },
-          ],
-          days: [
-            {
-              day: `${month}-01T00:00:00Z`,
-              task: "FOUNDRY_USAGE_TASK_LOADS",
-              spentUsdMicros: "130000",
-            },
-            {
-              day: `${month}-01T00:00:00Z`,
-              task: "FOUNDRY_USAGE_TASK_QUESTIONS",
-              spentUsdMicros: "40000",
-            },
-          ],
-        },
-      },
-    });
-  });
+  await mock.configure({ aiUsedPermille: 620 });
   await signIn(page);
   await page.goto("/settings/usage");
-  const usage = page.locator(".wk-settings");
-  await expect(usage.locator(".wk-usage-total")).toHaveText("—");
-  answer();
-  await expect(usage.locator(".wk-usage-total")).toHaveText("$0.17");
-  // A rolling number's strips are windowed for scrolling too, not only for
-  // paint: in a box one line tall, it scrolls nothing.
-  expect(
-    await usage.locator(".wk-usage-total .hf-roll").evaluate((roll) => {
-      const box = document.createElement("div");
-      box.style.cssText = "overflow: auto; height: 40px";
-      box.append(roll.cloneNode(true));
-      document.body.append(box);
-      const past = box.scrollHeight - box.clientHeight;
-      box.remove();
-      return past;
-    }),
-  ).toBe(0);
-  // The first day's bar stacks both tasks; a table says it for screen
-  // readers.
-  const days = page.getByRole("table", {
-    name: "AI spend by UTC day this month",
-  });
-  await expect(days.getByRole("row").nth(1)).toHaveText(
-    /\$0\.13\$0\.04\$0\.17$/,
+  const usage = page.getByRole("main").locator(".wk-settings");
+  await expect(usage.getByRole("heading", { name: "AI usage" })).toBeVisible();
+  await expect(usage.getByText(/^Resets \d{1,2} [A-Z][a-z]+$/)).toBeVisible();
+  const meter = usage.getByRole("meter", { name: "AI usage" });
+  await expect(meter).toHaveAttribute("aria-valuetext", "62% used");
+  await expect(meter).toHaveAttribute("aria-valuenow", "62");
+  await expect(usage.getByText("62% used", { exact: true })).toBeVisible();
+  await expect(
+    usage.getByRole("table", { name: "AI used by each kind of work" }),
+  ).toContainText(
+    /Loads.*29%Questions.*15%Founder.*9%Drafts.*5%Agents.*3%Checks.*under 1%/,
   );
-  await expect(
-    usage.locator(".wk-usage-bar-series .recharts-rectangle"),
-  ).toHaveCount(2);
-  // Loads' cap, labelled with its value and what is used.
-  await expect(usage.locator(".wk-usage-cap-value")).toHaveText([
-    "$0.13 of $100.00 · 0% used",
-  ]);
-  await expect(
-    page
-      .getByRole("table", { name: "Spend against each monthly cap" })
-      .getByRole("row"),
-  ).toHaveCount(2);
+  expect(await dollars(page)).toEqual([]);
   expect(await usage.evaluate((m) => m.scrollWidth - m.clientWidth)).toBe(0);
-  // The tables are heard, not seen: they take no room, so the page scrolls
-  // no further than what shows.
-  for (const table of await page.locator("table").all())
-    expect(
-      await table.evaluate((t) => t.closest(".hf-sr-only")?.clientHeight),
-    ).toBeLessThanOrEqual(1);
-  // A bar's tooltip has its exact values.
-  await usage
-    .locator(".wk-usage-bar-series .recharts-rectangle")
-    .first()
-    .hover();
-  await expect(usage.locator(".hf-chart-tip")).toContainText("$0.17Total");
-  // Each chart is named and in the accessibility tree, so the keyboard's
-  // focus never lands on something hidden from screen readers.
-  for (const name of [
-    "AI spend by UTC day: arrow keys move between days",
-    "Spend against each monthly cap: arrow keys move between caps",
-  ]) {
-    const chart = page.getByRole("application", { name });
-    await chart.focus();
-    await expect(chart).toBeFocused();
-  }
-  await expect(usage.locator("[aria-hidden] .recharts-surface")).toHaveCount(0);
+
+  // A trial says so, with the day it ends.
+  await mock.configure({
+    foundryPlans: { ws_acme: { trial: { endsInDays: 3 } } },
+  });
+  await page.reload();
+  await expect(
+    usage.getByRole("heading", { name: "AI used in your trial" }),
+  ).toBeVisible();
+  await expect(
+    usage.getByText(/^Trial ends \d{1,2} [A-Z][a-z]+$/),
+  ).toBeVisible();
+
+  // Nothing used yet, then a plan that can't be read.
+  await mock.configure({ aiUsedPermille: 0 });
+  await page.reload();
+  await expect(usage.getByText("0% used", { exact: true })).toBeVisible();
+  await expect(usage.getByText(/^Nothing used yet\./)).toBeVisible();
+  await mock.configure({ aiUsedPermille: null });
+  await page.reload();
+  await expect(usage.getByRole("status")).toHaveText(
+    "How much AI this workspace has used can’t be read right now. Nothing is stopped by it: questions, loads and agents go on as usual.",
+  );
+  await expect(usage.getByRole("meter")).toHaveCount(0);
 });
 
-test("Settings › Usage says when the month came without its days", async ({
+test("says the plan's AI is all used on Usage, Plan and Observability", async ({
   page,
 }) => {
-  await page.route("**/papi/v1/workspaces/*/foundry/usage", (route) =>
-    route.fulfill({
-      json: {
-        usage: {
-          monthStart: `${new Date().toISOString().slice(0, 7)}-01T00:00:00Z`,
-          totalUsdMicros: "17200000",
-          tasks: [
-            {
-              task: "FOUNDRY_USAGE_TASK_LOADS",
-              spentUsdMicros: "12400000",
-              capUsdMicros: "100000000",
-            },
-            {
-              task: "FOUNDRY_USAGE_TASK_QUESTIONS",
-              spentUsdMicros: "4800000",
-              capUsdMicros: "30000000",
-            },
-          ],
-        },
-      },
-    }),
-  );
+  await mock.configure({ aiUsedPermille: 1000 });
   await signIn(page);
   await page.goto("/settings/usage");
-  const usage = page.locator(".wk-settings");
-  await expect(usage.locator(".wk-usage-total")).toHaveText("$17.20");
-  await expect(usage.getByRole("status")).toHaveText(
-    "Helix doesn’t report spend by day here yet: the total above and the caps below are this month’s.",
+  const main = page.getByRole("main");
+  await expect(main.getByText("All used", { exact: true })).toBeVisible();
+  await expect(main.getByRole("meter", { name: "AI usage" })).toHaveAttribute(
+    "aria-valuetext",
+    "All used",
   );
-  // No chart or table of zero days; the caps still show.
-  await expect(usage.locator(".wk-usage-legend")).toHaveCount(0);
+  await page.goto("/settings/billing");
+  await expect(main.getByText("100% of its AI used.")).toBeVisible();
+  // Only the plans' prices are in dollars.
+  expect(new Set(await dollars(page))).toEqual(new Set(["$100", "$500"]));
+  // The plan's own link, under the notice's.
+  await main.getByRole("link", { name: "See usage" }).last().click();
+  await expect(page).toHaveURL(/\/settings\/usage$/);
+  await page.goto("/settings/observability");
   await expect(
-    page.getByRole("table", { name: "AI spend by UTC day this month" }),
-  ).toHaveCount(0);
-  await expect(usage.locator(".wk-usage-cap-value")).toHaveText([
-    "$12.40 of $100.00 · 12% used",
-    "$4.80 of $30.00 · 16% used",
-  ]);
+    main.locator(".wk-obs-stat").filter({ hasText: "AI used" }),
+  ).toContainText(/100%Resets \d{1,2} [A-Z][a-z]+/);
 });
 
 test("opens Settings from the account menu, its pages from the Settings panel", async ({
@@ -255,41 +181,15 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
     panel.getByRole("link", { name: "Plan", exact: true }),
   ).toHaveAttribute("aria-current", "page");
 
-  // Usage: this month's AI spend by day, then each task against its cap.
+  // Usage: how much of its plan's AI the workspace has used.
   await panel.getByRole("link", { name: "Usage" }).click();
   await expect(page).toHaveURL(/\/settings\/usage$/);
   await expect(
-    page.getByRole("main").locator(".wk-usage-legend li"),
-  ).toHaveText(["Loads", "Questions"]);
-  await expect(page.getByRole("main").locator(".wk-usage-cap-name")).toHaveText(
-    [
-      "Loads",
-      "API sources",
-      "Questions",
-      "Run assessments",
-      "Review suggestions",
-      "PDFs read with AI",
-    ],
-  );
-  await expect(
-    page.getByRole("main").locator(".wk-usage-cap-value"),
-  ).toHaveText([
-    /^<?\$[\d.]+ of \$100\.00 · \d+% used$/,
-    /^<?\$[\d.]+ of \$20\.00 · \d+% used$/,
-    /^<?\$[\d.]+ of \$30\.00 · \d+% used$/,
-    /^<?\$[\d.]+ of \$20\.00 · \d+% used$/,
-    /^<?\$[\d.]+ of \$10\.00 · \d+% used$/,
-    /^<?\$[\d.]+ of \$10\.00 · \d+% used$/,
-  ]);
-  // One row a day from the month's first through today.
-  await expect(
-    page
-      .getByRole("table", { name: "AI spend by UTC day this month" })
-      .getByRole("row"),
-  ).toHaveCount(new Date().getUTCDate() + 1);
+    page.getByRole("main").getByRole("meter", { name: "AI usage" }),
+  ).toBeVisible();
 
-  // Limits: the monthly caps and the fixed limits, read-only.
-  await page.getByRole("link", { name: "All limits" }).click();
+  // Limits: the fixed limits, read-only.
+  await panel.getByRole("link", { name: "Limits" }).click();
   await expect(page).toHaveURL(/\/settings\/limits$/);
   await expect(
     page.getByRole("heading", { level: 1, name: "Limits" }),
@@ -299,33 +199,23 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
     "page",
   );
   const limits = page.getByRole("main").locator(".wk-settings");
-  await expect(
-    limits.locator(".hf-panel-head h3, .wk-limit-section h3"),
-  ).toHaveText([
-    "This month",
-    "Each load and question",
+  await expect(limits.locator(".wk-limit-section h3")).toHaveText([
     "Documents",
     "Synced data",
     "Ontologies",
     "Analyst",
   ]);
-  // This month is open, a row a cap with its spend said in words.
-  await expect(
-    limits
-      .getByRole("table", { name: "This month" })
-      .getByRole("meter", { name: "Loads" }),
-  ).toHaveAttribute("aria-valuetext", /^<?\$[\d.]+ of \$100\.00, \d+% used$/);
-  // Every other section is closed until opened.
+  expect(await dollars(page)).toEqual([]);
+  // The first is open, every other closed until opened.
   const section = (name: string) =>
     limits.locator(".wk-limit-section", {
       has: page.getByRole("heading", { name }),
     });
-  for (const name of ["Documents", "Synced data", "Analyst"])
+  for (const name of ["Synced data", "Ontologies", "Analyst"])
     await expect(section(name)).not.toHaveAttribute("open");
   await expect(
-    limits.getByRole("table", { name: "Documents" }),
+    limits.getByRole("table", { name: "Synced data" }),
   ).not.toBeVisible();
-  await section("Documents").locator("summary").click();
   await section("Synced data").locator("summary").click();
   await expect(section("Documents")).toHaveAttribute("open");
   // What Acme holds (its General set, empty, and no API source).
@@ -352,14 +242,14 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
       .getByRole("table", { name: "Analyst" })
       .getByRole("row", { name: /^Questions asked an hour/ }),
   ).toContainText("200");
-  await limits.getByRole("link", { name: "Spend by day" }).click();
+  await limits.getByRole("link", { name: "Usage" }).click();
   await expect(page).toHaveURL(/\/settings\/usage$/);
 
   // Observability: the workspace at a glance.
   await panel.getByRole("link", { name: "Observability" }).click();
   await expect(page).toHaveURL(/\/settings\/observability$/);
   await expect(page.getByRole("main").locator(".wk-obs-stat dt")).toContainText(
-    ["Ontologies", "Dashboards", "AI spend"],
+    ["Ontologies", "Dashboards", "AI used"],
   );
   await expect(page.getByRole("main").locator(".wk-obs-row")).not.toHaveCount(
     0,
@@ -565,7 +455,7 @@ test("upgrades to Pro through checkout, cancels and resumes", async ({
   await page.getByRole("button", { name: "Cancel Pro" }).click();
   const confirm = page.getByRole("dialog", { name: "Cancel Foundry Pro?" });
   await expect(confirm).toContainText(
-    /Pro stays on until \S+ \d+.*\. After that its faster syncs stop, and everything stays readable\./,
+    /Pro stays on until \d{1,2} [A-Z][a-z]+\. After that its faster syncs stop, and everything stays readable\./,
   );
   await confirm.getByRole("button", { name: "Cancel Pro" }).click();
   await expect(confirm).toBeHidden();
@@ -685,7 +575,7 @@ test("switches Pro to Max and back, and cancels and resumes Max", async ({
   await page.getByRole("button", { name: "Switch to Pro" }).click();
   const down = page.getByRole("dialog", { name: "Switch to Foundry Pro?" });
   await expect(down).toContainText(
-    /Acme moves from Max at \$500 a month to Pro at \$100 a month, on \S+ \d+/,
+    /Acme moves from Max at \$500 a month to Pro at \$100 a month, on \d{1,2} [A-Z][a-z]+\./,
   );
   await down.getByRole("button", { name: "Switch to Pro" }).click();
   // Max is paid for to the end of its period, and Pro follows.

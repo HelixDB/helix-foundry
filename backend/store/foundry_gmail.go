@@ -228,13 +228,16 @@ func (s *mysqlDB) deleteFoundryGmailAccount(ctx context.Context, a *model.GmailA
 	if err != nil {
 		return err
 	}
-	if _, err := scanStrings(rows); err != nil {
+	threads, err := scanStrings(rows)
+	if err != nil {
 		return err
 	}
+	for _, id := range threads {
+		if err := s.cancelFoundryAgentTurns(ctx, "", `thread_id=?`, id); err != nil {
+			return err
+		}
+	}
 	for _, stmt := range []string{
-		`UPDATE foundry_agent_turns u JOIN foundry_agent_threads t ON t.id=u.thread_id SET u.status='cancelled', u.lease_owner=NULL, u.lease_until=NULL,
-  u.usd_micros=u.usd_micros+u.reserved_micros, u.reserved_micros=0, u.finished_at=NOW(6)
-WHERE t.gmail_account_id=? AND u.status IN ('held', 'queued', 'running')`,
 		`UPDATE foundry_agent_threads SET deleted_at=COALESCE(deleted_at, NOW(6)) WHERE gmail_account_id=?`,
 		`DELETE FROM foundry_gmail_drafts WHERE gmail_account_id=?`,
 		`DELETE FROM foundry_gmail_accounts WHERE id=?`,

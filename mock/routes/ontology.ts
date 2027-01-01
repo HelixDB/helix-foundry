@@ -206,6 +206,7 @@ import { stepDefinition, wantedOf } from "./plan-steps";
 // load that fell behind. A call with `fillFinding` is heal's, and answers
 // none.
 
+import { aiUsedUp, allowanceRefusal, usedUpWords } from "../allowance";
 import {
   aiModel,
   aiRefusal,
@@ -904,8 +905,28 @@ function advance(g: StoredGeneration) {
     return;
   }
   const step = plan.stepMs,
-    from = plan.from ?? Date.parse(g.createdAt!),
-    elapsed = Date.now() - from,
+    from = plan.from ?? Date.parse(g.createdAt!);
+  // Taken from the queue with the workspace's AI used up: a new draft fails,
+  // saying so; one that goes on from its answers, and a plan's step, wait as
+  // above. The sample's draft and a revision call no model.
+  if (
+    !g.attempts &&
+    !g.sample &&
+    !plan.revision &&
+    Date.now() >= from + step &&
+    aiUsedUp(g.workspaceId!)
+  ) {
+    if (plan.step || g.questionRound) plan.from = Date.now();
+    else
+      Object.assign(g, {
+        status: "ONTOLOGY_GENERATION_STATUS_FAILED",
+        attempts: 1,
+        error: usedUpWords(g.workspaceId!),
+        finishedAt: now(),
+      });
+    return;
+  }
+  const elapsed = Date.now() - from,
     // A time `ms` into its plan.
     stamp = (ms: number) => new Date(from + ms).toISOString();
   // An attempt taken from the queue loses the error the one before left, as
@@ -1717,7 +1738,7 @@ function finishPlanStep(
  * A done plan's last version made current and loaded, as the backend's
  * sweep does with `load_when_done` (loadPlanHead): a live load or extract
  * leaves it current with no load; a version the load refuses (a draft that
- * didn't finish, a spent month) stays as it is, for review, and nothing is
+ * didn't finish) stays as it is, for review, and nothing is
  * made current.
  */
 export function makeCurrentAndLoad(
@@ -2847,9 +2868,11 @@ export const ontologyRoutes: MockRoute[] = [
       const scope = ontologyOf(req, true);
       if (!isScope(scope)) return scope;
       const { m, o } = scope;
-      const unset = aiRefusal(m.workspaceId);
-      if (unset) return unset;
       const body = (req.body || {}) as Partial<GenerateOntologyRequest>;
+      const unset =
+        aiRefusal(m.workspaceId) || allowanceRefusal(m.workspaceId, req);
+      // The sample's draft is ready-made: no model drafts it.
+      if (unset && !body.sample) return unset;
       const goal = (body.goal || "").trim(),
         wanted = body.connectorIds || [],
         none = body.noConnectors === true;
@@ -2989,7 +3012,9 @@ export const ontologyRoutes: MockRoute[] = [
         body.useDefaults === true,
       );
       if (typeof answers === "string") return fail("INVALID_ARGUMENT", answers);
-      const unset = aiRefusal(scope.m.workspaceId);
+      const unset =
+        aiRefusal(scope.m.workspaceId) ||
+        allowanceRefusal(scope.m.workspaceId, req);
       if (unset) return unset;
       resume(g, answers);
       return ok({

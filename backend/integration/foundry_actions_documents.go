@@ -46,7 +46,7 @@ func (o UploadDocumentOperation) Execute(ctx context.Context, s *Service, _ *Ide
 	if err != nil {
 		return nil, err
 	}
-	out := UploadDocumentResult{Document: FoundryDocument(response.GetDocument()), Routed: response.GetRouted(),
+	out := UploadDocumentResult{Document: s.FoundryDocument(response.GetDocument()), Routed: response.GetRouted(),
 		Next: "The workspace already holds these bytes, as this document (its set_id says where); nothing is left to upload."}
 	if upload := response.GetUpload(); upload != nil {
 		out.Upload = &FoundryUploadOutput{
@@ -120,5 +120,5 @@ func (o MoveDocumentOperation) Execute(ctx context.Context, s *Service, identity
 	if err != nil {
 		return nil, err
 	}
-	return FoundryDocumentReadsOutput{Document: FoundryDocument(response.GetDocument()), Reads: FoundryDocumentReads(response.GetReads())}, nil
+	return FoundryDocumentReadsOutput{Document: s.FoundryDocument(response.GetDocument()), Reads: FoundryDocumentReads(response.GetReads())}, nil
 }

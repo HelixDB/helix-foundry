@@ -76,10 +76,9 @@ func TestCatalog(t *testing.T) {
 		}
 	})
 
-	// The vendored catalog prices Claude exactly as the agent's meter did
-	// before the catalog existed (llm::messages::Price::of at 7d586b1): a
-	// price that moved would bill hosted runs differently.
-	t.Run("prices Claude as the agent always has", func(t *testing.T) {
+	// The vendored catalog prices Claude at Anthropic's list prices: a price
+	// that moved would bill hosted runs differently.
+	t.Run("prices Claude as Anthropic lists it", func(t *testing.T) {
 		c, err := VendoredCatalog()
 		if err != nil {
 			t.Fatal(err)
@@ -88,7 +87,7 @@ func TestCatalog(t *testing.T) {
 			"claude-opus-5-5":   {Input: 4_000, Output: 20_000, CacheRead: 200},
 			"claude-opus-5":     {Input: 5_000, Output: 25_000, CacheRead: 500},
 			"claude-opus-4-8":   {Input: 5_000, Output: 25_000, CacheRead: 500},
-			"claude-sonnet-5-5": {Input: 2_000, Output: 10_000, CacheRead: 200},
+			"claude-sonnet-5-5": {Input: 2_000, Output: 10_000, CacheRead: 100},
 			"claude-haiku-5-5":  {Input: 100, Output: 500, CacheRead: 10},
 		} {
 			got, ok := c.Lookup(KindAnthropic, model)
@@ -207,9 +206,9 @@ func TestCatalog(t *testing.T) {
 	})
 
 	// Bedrock's rows are AWS's on-demand prices: Claude at Anthropic's list
-	// price through a global inference profile (Sonnet's cache reads aside)
-	// and 10% more in one region or through a geographic profile, rounded up
-	// to a whole nano-dollar; Nova and Mistral beside them.
+	// price through a global inference profile and 10% more in one region or
+	// through a geographic profile, rounded up to a whole nano-dollar; Nova
+	// and Mistral beside them.
 	t.Run("prices Bedrock's models as AWS lists them", func(t *testing.T) {
 		c, err := VendoredCatalog()
 		if err != nil {

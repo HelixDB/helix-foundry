@@ -690,6 +690,67 @@ describe("running a plan", () => {
     ).toBe(404);
   });
 
+  it("holds before its next step while the workspace's AI is used up, and goes on by itself", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    try {
+      const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+      const plan = await proposed({ ontologyStepMs: 1000 });
+      Object.assign(config, { aiUsedPermille: 1000 });
+      const refused = await run(plan.id, { confirm: {} }, plan.revision!);
+      expect(refused.body.details[0].reason).toBe("FOUNDRY_AI_ALLOWANCE_USED");
+      Object.assign(config, { aiUsedPermille: 999 });
+      const confirmed = await run(
+        plan.id,
+        { confirm: { reviewAfterFirst: false } },
+        plan.revision!,
+      );
+      expect(confirmed.status).toBe(200);
+      later(1100);
+      expect(
+        await generation(F, confirmed.body.plan.steps[0].generationId),
+      ).toMatchObject({ status: "ONTOLOGY_GENERATION_STATUS_RUNNING" });
+      // Used up while the first step runs: it finishes, and the next waits.
+      Object.assign(config, { aiUsedPermille: 1000 });
+      later(10_000);
+      const held = await get(plan.id);
+      expect(held).toMatchObject({
+        state: "holding",
+        holdReason: "allowance",
+        holdEntry: 1,
+        holdDetail: expect.stringMatching(
+          /^This workspace has used its AI for this period, .* An owner can /,
+        ),
+      });
+      expect(held.steps).toHaveLength(1);
+      // For longer than any period lasts.
+      expect(Date.parse(held.expiresAt!) - Date.now()).toBeGreaterThan(
+        44 * 24 * 60 * 60 * 1000,
+      );
+      const no = await run(plan.id, { continue: {} }, held.revision!);
+      expect(no.body.details[0].reason).toBe("FOUNDRY_AI_ALLOWANCE_USED");
+      // There is more: it goes on by itself.
+      Object.assign(config, { aiUsedPermille: 0 });
+      const going = await get(plan.id);
+      expect(going.state).toBe("running");
+      expect(going.steps).toHaveLength(2);
+      // Used up before the step started: it waits in the queue.
+      Object.assign(config, { aiUsedPermille: 1000 });
+      later(60_000);
+      expect(await generation(F, going.steps![1]!.generationId)).toMatchObject({
+        status: "ONTOLOGY_GENERATION_STATUS_QUEUED",
+      });
+      expect((await get(plan.id)).state).toBe("running");
+      Object.assign(config, { aiUsedPermille: 0 });
+      for (let i = 0; i < 4; i++) {
+        later(5_000);
+        await generation(F, going.steps![1]!.generationId);
+      }
+      expect((await get(plan.id)).state).toBe("done");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // A plan made while the flag was on keeps other writers out until it
   // ends: with the flag off it is still shown, read, paused and cancelled.
   it("leaves a live plan to be seen and ended with the flag off", async () => {
@@ -735,14 +796,10 @@ describe("running a plan", () => {
       { continue: {} },
       ceiling.body.plan.revision,
     );
-    expect(again.body.code).toBe(3);
-    const raised = await run(
-      plan.id,
-      { continue: { maxUsdMicros: "5000000" } },
-      ceiling.body.plan.revision,
-    );
-    expect(raised.status).toBe(200);
-    expect(raised.body.plan.steps).toHaveLength(2);
+    // Without an amount, as nobody is told one, it goes up by half.
+    expect(again.status).toBe(200);
+    expect(again.body.plan).toMatchObject({ maxUsdMicros: "375001" });
+    expect(again.body.plan.steps).toHaveLength(2);
   });
 
   it("drafts each entry in turn, holds for review after the first, and leaves a last version no load takes for review", async () => {
@@ -1058,6 +1115,8 @@ describe("running a plan", () => {
       holdEntry: 1,
       spentUsdMicros: "250000",
     });
+    // Until the AI a plan includes decides, an amount is asked for.
+    Object.assign(config, { aiAllowanceDecides: false });
     expect(
       (await run(plan.id, { continue: {} }, held.revision!)).body.message,
     ).toBe("raise max_usd_micros above what the plan has spent to continue");
@@ -1069,9 +1128,7 @@ describe("running a plan", () => {
           held.revision!,
         )
       ).body.message,
-    ).toBe(
-      "max_usd_micros must exceed what the plan has spent (250000 micro-USD)",
-    );
+    ).toBe("max_usd_micros must exceed what the plan has spent");
     expect(
       (
         await run(

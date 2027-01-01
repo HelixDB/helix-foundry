@@ -87,7 +87,7 @@ test("runs on the default", async ({ page }) => {
   await expect(radio(page, "Default")).toBeChecked();
   await expect(
     page.getByText(
-      "Runs on hosted providers through us, pay for what you use.",
+      "Runs on hosted providers through us, on the AI your plan includes.",
     ),
   ).toHaveCount(1);
   // Helix's OpenAI beside its Claude: Founder may run on either.

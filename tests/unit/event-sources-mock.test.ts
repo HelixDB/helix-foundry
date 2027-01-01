@@ -7,7 +7,6 @@ import type { FoundryDocument, FoundryDocumentSet } from "@/shared/wfe";
 import * as rules from "../../mock/event-pieces";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
-import { systemSpend } from "../../mock/routes/documents";
 import { sendPieces } from "../../mock/routes/event-sources";
 import { config, db, resetState } from "../../mock/state";
 
@@ -1903,8 +1902,6 @@ describe("an API source's Pieces set", () => {
         maxDocuments: 500,
         connectorName: "Replies",
         connectorKind: "events",
-        monthSystemUsdMicros: "0",
-        maxMonthSystemUsdMicros: "5000000",
         paused: false,
         overCap: "0",
       },
@@ -2048,19 +2045,15 @@ describe("an API source's Pieces set", () => {
     expect(padded.size).toBe(4);
   });
 
-  it("pauses while its allowance is spent, and catches up at the next sync with room", async () => {
+  it("pauses while the workspace's AI is used up, and catches up at the next sync once there is more", async () => {
     const c = await replies();
     sent(c.id, [reply("a", "A")]);
     later(1000);
     const set = (await piecesSet(c.id))!;
     const before = await documentsOf(set.id);
 
-    Object.assign(config, { eventSetAllowanceSpent: true });
-    expect((await piecesSet(c.id))!.connector).toMatchObject({
-      monthSystemUsdMicros: "5000000",
-      maxMonthSystemUsdMicros: "5000000",
-      paused: true,
-    });
+    Object.assign(config, { aiUsedPermille: 1000 });
+    expect((await piecesSet(c.id))!.connector).toMatchObject({ paused: true });
     sent(c.id, [reply("a", "A2"), reply("b", "B")]);
     later(1000);
     // Its table merges as ever; its documents are neither added, changed
@@ -2068,11 +2061,8 @@ describe("an API source's Pieces set", () => {
     expect((await connector(c.id)).tables[0].rowCount).toBe("2");
     expect(await documentsOf(set.id)).toEqual(before);
 
-    Object.assign(config, { eventSetAllowanceSpent: false });
-    expect((await piecesSet(c.id))!.connector).toMatchObject({
-      monthSystemUsdMicros: "0",
-      paused: false,
-    });
+    Object.assign(config, { aiUsedPermille: 999 });
+    expect((await piecesSet(c.id))!.connector).toMatchObject({ paused: false });
     ok(await call("POST", `${base()}/connectors/${c.id}:sync`, {}));
     later(1000);
     const caught = byPiece(await documentsOf(set.id));
@@ -2081,14 +2071,14 @@ describe("an API source's Pieces set", () => {
 
     // A text field cleared while paused still empties the set: removing
     // spends nothing.
-    Object.assign(config, { eventSetAllowanceSpent: true });
+    Object.assign(config, { aiUsedPermille: 1000 });
     ok(await patch(c.id, { textField: "" }));
     later(1000);
     expect((await piecesSet(c.id))!.documents).toBe(0);
   });
 
   it("never pauses a set that holds no documents: its first sync writes them", async () => {
-    Object.assign(config, { eventSetAllowanceSpent: true });
+    Object.assign(config, { aiUsedPermille: 1000 });
     const c = await replies();
     sent(c.id, [reply("a", "A")]);
     later(1000);
@@ -2117,7 +2107,7 @@ describe("an API source's Pieces set", () => {
     sent(c.id, [reply("a", "A", { body: "Body A" })]);
     later(1000);
     const set = (await piecesSet(c.id))!;
-    Object.assign(config, { eventSetAllowanceSpent: true });
+    Object.assign(config, { aiUsedPermille: 1000 });
     expect((await piecesSet(c.id))!.connector).toMatchObject({ paused: true });
     // A send's sync is no one's: paused.
     sent(c.id, [reply("b", "B", { body: "Body B" })]);
@@ -2140,7 +2130,7 @@ describe("an API source's Pieces set", () => {
     ]);
   });
 
-  it("has no allowance for another kind's set", async () => {
+  it("never pauses another kind's set", async () => {
     const g = ok(
       await call("POST", `${base()}/connectors`, {
         name: "Team Granola",
@@ -2149,7 +2139,7 @@ describe("an API source's Pieces set", () => {
     ).connector;
     ok(await call("POST", `${base()}/connectors/${g.id}:sync`, {}));
     later(3000);
-    Object.assign(config, { eventSetAllowanceSpent: true });
+    Object.assign(config, { aiUsedPermille: 1000 });
     const notes = (await piecesSet(g.id))!;
     expect(notes.connector).toEqual({
       connectorId: g.id,
@@ -2157,7 +2147,6 @@ describe("an API source's Pieces set", () => {
       maxDocuments: 1000,
       connectorName: "Team Granola",
       connectorKind: "granola",
-      monthSystemUsdMicros: "0",
       paused: false,
       overCap: "0",
     });
@@ -2425,24 +2414,17 @@ describe("a Clay source beside API sources", () => {
       });
   });
 
-  it("spends the API sources' allowance, which Settings › Usage sums", async () => {
+  it("pauses with the workspace's AI, as an API source's set", async () => {
     const c = await clay("Companies", { textField: "summary" });
     sent(c.id, [{ id: "acme.example", data: { summary: "Makes anvils." } }]);
     later(1000);
     const set = (await piecesSet(c.id))!;
     expect(set.connector).toMatchObject({
       connectorKind: "clay",
-      maxMonthSystemUsdMicros: "5000000",
-      monthSystemUsdMicros: "0",
+      paused: false,
     });
-    Object.assign(config, { eventSetAllowanceSpent: true });
-    expect((await piecesSet(c.id))!.connector).toMatchObject({
-      monthSystemUsdMicros: "5000000",
-      paused: true,
-    });
-    // The workspace's API sources' spend holds the Clay source's.
-    expect(systemSpend("ws_acme", "events")).toBe(5_000_000);
-    expect(systemSpend("ws_acme", "clay")).toBe(5_000_000);
+    Object.assign(config, { aiUsedPermille: 1000 });
+    expect((await piecesSet(c.id))!.connector).toMatchObject({ paused: true });
   });
 
   it("refuses its Pieces set among a generation's sets, as an API source's", async () => {

@@ -34,7 +34,7 @@ import {
   CircleStop,
   X,
 } from "lucide-react";
-import { FOUNDER, SELF_HOSTED } from "../../../shared/deployment";
+import { FOUNDER, SELF_HOSTED, SHOWS_COST } from "../../../shared/deployment";
 import type { EntityRef } from "../../../shared/foundry-read";
 import type {
   AskQuestionRequest,
@@ -1067,7 +1067,7 @@ function traceOf(
       return {
         phase: "waiting",
         headline: "Waiting for this month’s questions budget",
-        note: `${formatUsd(budget?.spentUsdMicros || 0)} of ${formatUsd(budget?.monthlyUsdMicros || 0)} is spent. It runs once the month can hold what a question may spend, or cancel it.`,
+        note: `${SHOWS_COST ? `${formatUsd(budget?.spentUsdMicros || 0)} of ${formatUsd(budget?.monthlyUsdMicros || 0)} is spent. ` : ""}It runs once the month can hold what a question may spend, or cancel it.`,
       };
     case "held":
       return {

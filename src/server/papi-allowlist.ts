@@ -113,7 +113,7 @@ export const papiRoutes = [
   { area: "workspace", method: "POST", path: "/v1/foundry/plan:cancel" },
   { area: "workspace", method: "POST", path: "/v1/foundry/plan:resume" },
   { area: "workspace", method: "POST", path: "/v1/billing/portal" },
-  // This month's AI spend by task, with each task's cap (the account menu).
+  // How much of its plan's AI the workspace has used, and the fixed limits.
   {
     area: "workspace",
     method: "GET",

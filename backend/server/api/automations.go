@@ -21,6 +21,7 @@ import (
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 // Automations (package automation). Who may do what:
@@ -642,6 +643,12 @@ func (s *Service) RunFoundryAutomation(ctx context.Context, req *foundryv1.RunFo
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the agent's spec: %v", err)
 	}
+	// A run a person asks for would only wait at its Assistant step.
+	if slices.ContainsFunc(spec.Nodes(), func(n automation.Node) bool { return n.Kind() == automation.KindAssistant }) {
+		if err := s.requireAllowance(ctx, ws); err != nil {
+			return nil, err
+		}
+	}
 	now := time.Now().UTC()
 	event, _ := json.Marshal(foundrymodel.FoundryAutomationEvent{Kind: "manual", At: now, ByUserID: c.userID}) // plain fields: it can't fail
 	output, _ := json.Marshal(automation.Output{Summary: "Run by hand."})
@@ -814,7 +821,7 @@ func automationToProto(a *foundrymodel.FoundryAutomation, c automationCaller, wi
 // automationRunToProto is r, of a, as c sees it, with its steps when given.
 // What its steps found and why they failed is what its owner could read, so
 // only its owner, and owners and admins, see it: another member sees how far
-// it went and what it cost.
+// it went, what it cost, and whether it waits for the workspace's AI.
 func automationRunToProto(r *foundrymodel.FoundryAutomationRun, a *foundrymodel.FoundryAutomation, c automationCaller,
 	nodes []*foundrymodel.FoundryAutomationRunNode) *foundryv1.FoundryAutomationRun {
 	detail := a.OwnerUserID == c.userID || c.manager
@@ -823,7 +830,7 @@ func automationRunToProto(r *foundrymodel.FoundryAutomationRun, a *foundrymodel.
 		SpecJson: string(r.Spec), UsdMicros: r.USDMicros, Attempts: int32(r.Attempts), CreatedAt: timestamppb.New(r.CreatedAt),
 		CanCancel: r.Status.Live() && detail,
 	}
-	if r.Error != nil && detail {
+	if r.Error != nil && (detail || r.Status.Live() && allowance.Stopped(*r.Error)) {
 		out.Error = *r.Error
 	}
 	if r.ThreadID != nil && a.OwnerUserID == c.userID {

@@ -8,7 +8,6 @@ import {
   type OpenBillingPortalResponse,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { formatDate } from "../../kit/util";
 import { ApiError, api, refusedFor } from "../../api";
 
 // Foundry's plans: a trial of Pro, then Pro or Max, and Free on a stamp that
@@ -150,7 +149,7 @@ export function planSummary(plan: FoundryPlan | undefined): PlanSummary {
  *
  * @example
  * endingText({ state: "ending", tier: "pro", periodEnd, next: null });
- * // "Pro stays on until Jan 31. After that Foundry stops working on new data. You can still read everything."
+ * // "Pro stays on until 31 January. After that Foundry stops working on new data. You can still read everything."
  */
 export const endingText = ({ tier, periodEnd, next }: PaidSummary) =>
   `${TIER_NAME[tier]} stays on until ${planDay(periodEnd) || "the end of this period"}. ` +
@@ -160,9 +159,15 @@ export const endingText = ({ tier, periodEnd, next }: PaidSummary) =>
       ? "After that its faster syncs stop, and everything stays readable."
       : `After that it switches to ${TIER_NAME[next]}.`);
 
-/** A plan's day as the pages write it: "Jan 29". */
+/** A day of the plan's as every page and the WFE's refusals write it, in UTC: "14 January". */
 export const planDay = (d: Date | null) =>
-  d ? formatDate(d.toISOString(), false) : "";
+  d
+    ? d.toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "long",
+        timeZone: "UTC",
+      })
+    : "";
 
 /**
  * The days of a trial left, the one it ends on included; 0 once it is over.
@@ -189,8 +194,8 @@ export function planLine(
   now = Date.now(),
 ): { text: string; action?: string } | null {
   const ends = (name: string, at: Date) => {
-    const today = new Date(now).toDateString() === at.toDateString();
-    return `${name} ends ${today || !daysLeft(at, now) ? "today" : at.toLocaleDateString("en-US", { weekday: "long" })}`;
+    const today = planDay(new Date(now)) === planDay(at);
+    return `${name} ends ${today || !daysLeft(at, now) ? "today" : at.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" })}`;
   };
   switch (plan.state) {
     case "trial": {

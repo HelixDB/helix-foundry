@@ -591,7 +591,10 @@ export type OpenBillingPortalResponse = { portalUrl?: string };
  * workspace is FAILED_PRECONDITION with reason FOUNDRY_PRO_REQUIRED; Max
  * passes every Pro gate. Work asked for in a workspace whose plan has ended
  * (contract/plan-work.json) is FAILED_PRECONDITION with reason
- * FOUNDRY_PLAN_ENDED and a message for whoever reads it.
+ * FOUNDRY_PLAN_ENDED and a message for whoever reads it. Work a model does
+ * asked for once the workspace has used the AI its plan includes is the same
+ * with reason FOUNDRY_AI_ALLOWANCE_USED, and its metadata's `resets_at` is
+ * when it starts over, left out when nothing says it will.
  */
 export type ErrorInfo = {
   "@type": "type.googleapis.com/google.rpc.ErrorInfo";
@@ -601,75 +604,20 @@ export type ErrorInfo = {
 };
 export const FOUNDRY_PRO_REQUIRED = "FOUNDRY_PRO_REQUIRED";
 export const FOUNDRY_PLAN_ENDED = "FOUNDRY_PLAN_ENDED";
+export const FOUNDRY_AI_ALLOWANCE_USED = "FOUNDRY_AI_ALLOWANCE_USED";
 
 // ---------------------------------------------------------------- Usage
-// GET /v1/workspaces/{workspaceId}/foundry/usage: the workspace's AI spend
-// this UTC calendar month by task, with each task's cap, as the caps count
-// it (spend on the workspace's own model key included), loads' and
-// questions' by day, and the fixed limits every workspace has. Any member
-// reads it.
-// Amounts are millionths of a US dollar.
-
-/**
- * v1FoundryUsageTask. API_SOURCES (extraction no person started) is part of
- * LOADS' spend. Drafts record tokens, not dollars, and titles no spend: no
- * task.
- */
-export type FoundryUsageTask =
-  | "FOUNDRY_USAGE_TASK_UNSPECIFIED"
-  | "FOUNDRY_USAGE_TASK_LOADS"
-  | "FOUNDRY_USAGE_TASK_API_SOURCES"
-  | "FOUNDRY_USAGE_TASK_QUESTIONS"
-  | "FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS"
-  // Founder's model's review suggestions, on their own monthly budget.
-  | "FOUNDRY_USAGE_TASK_REVIEW_ADVICE"
-  // Scanned PDFs read with AI, on their own monthly budget; listed only
-  // where deep reads are on.
-  | "FOUNDRY_USAGE_TASK_DEEP_READS";
-
-/** v1FoundryUsageEntry: one task's month. */
-export type FoundryUsageEntry = {
-  task?: FoundryUsageTask;
-  spentUsdMicros?: string;
-  // What running work holds back of the cap beyond spent: only questions.
-  reservedUsdMicros?: string;
-  // Unset for a task without a cap.
-  capUsdMicros?: string | null;
-};
-
-/** v1FoundryUsage */
-export type FoundryUsage = {
-  monthStart?: string;
-  // The first of next month, 00:00 UTC, when every cap starts again.
-  resetsAt?: string;
-  // Every task's spend once (API_SOURCES is in LOADS), reservations left out.
-  totalUsdMicros?: string;
-  // In FoundryUsageTask's order.
-  tasks?: FoundryUsageEntry[];
-  // Each UTC day a task spent on, oldest first: LOADS (by its job's
-  // creation) and QUESTIONS (by its charge) only; the other tasks keep a
-  // month's sum alone.
-  days?: FoundryUsageDay[];
-};
-
-/** v1FoundryUsageDay: what one task spent on one UTC day. */
-export type FoundryUsageDay = {
-  // The day's first instant, 00:00 UTC.
-  day?: string;
-  task?: FoundryUsageTask;
-  spentUsdMicros?: string;
-};
+// GET /v1/workspaces/{workspaceId}/foundry/usage: the fixed limits every
+// workspace has, and how much of the AI its plan includes it has used. Any
+// member reads it. (The WFE also sends what the month's AI work cost by
+// task, which no page shows.)
 
 /**
  * v1FoundryLimits: the fixed limits the deployment holds every workspace
- * to (the monthly caps are FoundryUsageEntry's). Micros and bytes and rows
- * are int64 strings; counts are numbers. A zero `generationTables` is no
- * limit.
+ * to. Bytes and rows are int64 strings; counts are numbers. A zero
+ * `generationTables` is no limit.
  */
 export type FoundryLimits = {
-  loadMaxUsdMicros?: string;
-  questionMaxUsdMicros?: string;
-  granteeQuestionsMonthlyUsdMicros?: string;
   textDocumentMaxBytes?: string;
   tableDocumentMaxBytes?: string;
   pdfDocumentMaxBytes?: string;
@@ -692,9 +640,59 @@ export type FoundryLimits = {
 
 /** helixwfev1FoundryUsageResponse */
 export type FoundryUsageResponse = {
-  usage?: FoundryUsage;
   limits?: FoundryLimits;
+  ai?: FoundryAIAllowance | null;
+  // The workspace's plan couldn't be read, so how much is used isn't known;
+  // nothing is stopped by it.
+  aiUnread?: boolean;
 };
+
+/**
+ * v1FoundryAIAllowance: how much of the AI the workspace's plan includes is
+ * used, as a share of it; no amount is ever sent. Unset where nothing limits
+ * it (on an install, before the day allowances decide), for a workspace whose
+ * plan ended before it had any, and while its plan can't be read
+ * (`aiUnread`). What running work still holds isn't in it.
+ */
+export type FoundryAIAllowance = {
+  // 0 to 1000, and 1000 only once it is used up.
+  usedPermille?: number;
+  // Unset when nothing says it starts over, as in a trial.
+  resetsAt?: string | null;
+  period?: FoundryAIPeriod;
+  // New work on Helix's key is refused (FOUNDRY_AI_ALLOWANCE_USED).
+  usedUp?: boolean;
+  // Largest first, adding up to usedPermille: a kind of work that spent
+  // anything, were it under a thousandth.
+  shares?: FoundryAIShare[];
+  // New work runs on a key of the workspace's own, neither counted nor
+  // refused.
+  ownKey?: boolean;
+};
+
+/** v1FoundryAIPeriod: UNSPECIFIED is never sent. */
+export type FoundryAIPeriod =
+  | "FOUNDRY_AI_PERIOD_UNSPECIFIED"
+  | "FOUNDRY_AI_PERIOD_TRIAL"
+  | "FOUNDRY_AI_PERIOD_BILLING"
+  | "FOUNDRY_AI_PERIOD_MONTH";
+
+/** v1FoundryAIShare: the part of the whole allowance one kind of work used. */
+export type FoundryAIShare = {
+  work?: FoundryAIWork;
+  usedPermille?: number;
+};
+
+/** v1FoundryAIWork: agents' own questions are AGENTS, scanned PDFs LOADS,
+ * company research FOUNDER, and assessments and review suggestions CHECKS. */
+export type FoundryAIWork =
+  | "FOUNDRY_AI_WORK_UNSPECIFIED"
+  | "FOUNDRY_AI_WORK_QUESTIONS"
+  | "FOUNDRY_AI_WORK_FOUNDER"
+  | "FOUNDRY_AI_WORK_AGENTS"
+  | "FOUNDRY_AI_WORK_LOADS"
+  | "FOUNDRY_AI_WORK_DRAFTS"
+  | "FOUNDRY_AI_WORK_CHECKS";
 
 // ---------------------------------------------------------------- Workspace: audit log
 // GET /v1/workspaces/{workspaceId}/foundry/audit-events (Settings ›
@@ -3661,7 +3659,9 @@ export type PlanState =
  * maxUsdMicros. `driver_gone`: the person driving it can no longer manage
  * it. `refused`: the next step can't be built (`holdDetail` the WFE's
  * words). `too_large`: the ontology is too large for one more scoped step.
- * `paused`: someone paused it.
+ * `paused`: someone paused it. `allowance`: the workspace has used the AI its
+ * plan includes (`holdDetail` the WFE's words); the one hold that waits for no
+ * one, since the run goes on by itself once there is more.
  */
 export type HoldReason =
   | "review"
@@ -3672,7 +3672,8 @@ export type HoldReason =
   | "driver_gone"
   | "refused"
   | "too_large"
-  | "paused";
+  | "paused"
+  | "allowance";
 
 /**
  * v1OntologyPlan (OntologyPlan): a subgraph plan of an ontology. A hold
@@ -4407,21 +4408,11 @@ export type DocumentSetConnector = {
   connectorName?: string;
   // The connector's kind (granola, events); it never changes.
   connectorKind?: string;
-  // int64 µ$: what work no person started (refreshes, and extracts no one
-  // asked for) has spent extracting the set's documents this UTC month. "0"
-  // for a set without an allowance.
-  monthSystemUsdMicros?: string;
-  // int64 µ$: the set's allowance, the most that work may spend on it in a
-  // UTC month; set only for a set with one (an API source's). Once it is
-  // spent the set is paused.
-  maxMonthSystemUsdMicros?: string;
-  // Whether the set's syncs write no documents now: it holds some, and work
-  // no person started can spend no more extracting it this UTC month (its
-  // allowance, its workspace's for all its API sources, or the workspace's
-  // month's share for such work is spent). The graph keeps the pieces it
-  // extracted; the newest wait for next month or a load a person starts,
+  // Whether an API source's set's syncs write no documents now: it holds
+  // some, and work no person started has no AI left to extract it with. The
+  // graph keeps the pieces it extracted; the newest wait until it goes on,
   // and a sync a person starts (a text field's change) still writes them.
-  // False for a set without an allowance.
+  // False for any other kind's set.
   paused?: boolean;
 };
 
@@ -5277,6 +5268,8 @@ export type OntologyQuery = {
  * `finished` last. A call's `tool_result` has `evidence_id` for a read
  * recorded as evidence, `error` for a call that failed or was refused, and
  * neither for the `answer` or `cannot_answer` call that ended the question.
+ * The engine's `spent` events (contract 4.52.0) are the worker's alone: none
+ * is stored, so none is served.
  */
 export type AskEvent =
   // `provider` is the kind that serves `model` (contract 4.0.0); an engine

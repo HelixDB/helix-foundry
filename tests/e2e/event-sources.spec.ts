@@ -40,9 +40,9 @@ const STRUCTURED = "FOUNDRY_EVENT_SOURCE_MODE_STRUCTURED",
 const MAPPINGS =
   "Fields map to types and properties. Every record is kept, and arrives when the ontology refreshes.";
 const EXTRACTS =
-  "Foundry’s agent reads each record’s text as it arrives. The graph keeps the newest 500. About 1 cent a record for each ontology that reads it, up to $5 a month for this source; past that, new records wait for next month.";
+  "Foundry’s agent reads each record’s text as it arrives, which uses your plan’s AI. The graph keeps the newest 500.";
 const REREAD =
-  "Foundry re-reads this API source’s newest 500 records. Extracting them comes out of its $5 for the month.";
+  "Foundry re-reads this API source’s newest 500 records and extracts them again.";
 const PIECES = [
   { id: "line-1", data: { sku: "A1", qty: 2, price: 9.5 } },
   { id: "line-2", data: { sku: "B2", qty: 1, price: 20 } },
@@ -167,18 +167,6 @@ async function currentFrom(page: Page, source: string): Promise<string> {
   });
   return versionId;
 }
-
-/** The 1st of next month (UTC), as a paused set says it: "November 1". */
-const nextMonth = () => {
-  const at = new Date();
-  return new Date(
-    Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1),
-  ).toLocaleDateString("en-US", {
-    month: "long",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-};
 
 /** A value of an API source page's Details, by its label. */
 const detail = (page: Page, label: string) =>
@@ -1163,7 +1151,7 @@ test("chooses an API source's text field in the onboarding wizard, and drafts fr
   await createdOntology(page);
 });
 
-test("chooses an API source's text field on its page: its Pieces, this month's spend, a description alone, and a live sync's refusal", async ({
+test("chooses an API source's text field on its page: its Pieces, a description alone, and a live sync's refusal", async ({
   page,
 }) => {
   await signIn(page);
@@ -1176,8 +1164,7 @@ test("chooses an API source's text field on its page: its Pieces, this month's s
   ).toBeVisible();
   await expect(detail(page, "Text field")).toHaveText("None");
 
-  // The confirm says what it re-reads and what that costs; only the text
-  // field is sent.
+  // The confirm says what it re-reads; only the text field is sent.
   const patched = () =>
     page.waitForRequest(
       (r) =>
@@ -1196,16 +1183,13 @@ test("chooses an API source's text field on its page: its Pieces, this month's s
   });
   await expect(page.getByText("Text field saved")).toBeVisible();
   await expect(detail(page, "Text field")).toHaveText("reply");
-  // Its sync makes the pieces documents of its own set, N of 500, and
-  // says what extracting them has spent this month.
+  // Its sync makes the pieces documents of its own set, N of 500.
   await expect(
     docs
       .getByRole("list", { name: "Document sets" })
       .getByRole("listitem", { name: "Pieces" }),
   ).toContainText("3 of 500 records", { timeout: 15_000 });
-  await expect(detail(page, "Extraction")).toContainText(
-    "$0.00 of $5.00 this month",
-  );
+  await expect(page.getByRole("main")).not.toContainText(/\$\d/);
 
   // A description alone leaves the text field.
   await page.getByRole("button", { name: "API source actions" }).click();
@@ -1300,7 +1284,7 @@ test("generates from a version that read an API source by extraction, keeps it o
   expect(retried.documentSetIds).not.toContain(pieces);
 });
 
-test("pauses an API source once its allowance is spent: its spend line says so, and a load no one started holds its pieces with its own message", async ({
+test("pauses an API source while the workspace's AI is used up: its page says so, and a load no one started holds its pieces", async ({
   page,
 }) => {
   await mock.configure({ ontologyStepMs: 300, loadStepMs: 200 });
@@ -1320,14 +1304,10 @@ test("pauses an API source once its allowance is spent: its spend line says so, 
     })
     .toBe("ready");
 
-  await mock.configure({ eventSetAllowanceSpent: true });
+  await mock.configure({ aiUsedPermille: 1000 });
   await page.goto(`/data/connections/${source}`);
-  const until = nextMonth();
   await expect(detail(page, "Extraction")).toContainText(
-    "$5.00 of $5.00 this month",
-  );
-  await expect(detail(page, "Extraction")).toContainText(
-    `Paused until ${until}: its syncs add no new records as documents until then, so ontologies keep the records they have.`,
+    "Its AI is used up for now: its syncs add no new records as documents until it goes on, so ontologies keep the records they have.",
   );
 
   // A text field's change is the person's sync, which writes even now; the
@@ -1339,7 +1319,7 @@ test("pauses an API source once its allowance is spent: its spend line says so, 
     name: "Use body as the text field?",
   });
   await expect(confirm).toContainText(
-    `Foundry re-reads this API source’s newest 500 records. Its extraction is paused until ${until}, so ontologies read the new text from then, or from a load a person starts. Customer contracts reads them.`,
+    `Foundry re-reads this API source’s newest 500 records. Extracting them is paused, so ontologies read the new text once it goes on. Customer contracts reads them.`,
   );
   await confirm.getByRole("button", { name: "Save text field" }).click();
   await expect(page.getByText("Text field saved")).toBeVisible();
@@ -1352,16 +1332,14 @@ test("pauses an API source once its allowance is spent: its spend line says so, 
     .toBe("budget_exhausted");
 
   await page.goto(`/ontology/ont_acme_contracts/loads/${load.id}`);
-  await expect(page.getByText("It stopped at the spending cap")).toBeVisible();
   await expect(
-    page.getByText(
-      'The API source "Replies" spent its $5.00 of this month\'s extraction by work no one started; its newest pieces wait for next month or a load a person starts.',
-      { exact: true },
-    ),
-  ).toBeVisible();
+    page
+      .getByRole("status")
+      .filter({ hasText: "It stopped before reading every document" }),
+  ).toContainText("This workspace has used its AI for this period, ");
 });
 
-test("shows a member an API source's text field, Pieces and spend without changes", async ({
+test("shows a member an API source's text field and Pieces without changes", async ({
   page,
   context,
 }) => {
@@ -1377,9 +1355,6 @@ test("shows a member an API source's text field, Pieces and spend without change
     page.getByRole("heading", { level: 1, name: "Replies" }),
   ).toBeVisible();
   await expect(detail(page, "Text field")).toHaveText("reply");
-  await expect(detail(page, "Extraction")).toContainText(
-    "$0.00 of $5.00 this month",
-  );
   const docs = page.getByRole("region", { name: "Documents", exact: true });
   await expect(
     docs

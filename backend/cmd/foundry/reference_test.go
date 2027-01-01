@@ -26,7 +26,7 @@ const referenceFile = "reference.yaml"
 
 const referenceHeader = `# Every setting a standalone or team install of Helix Foundry reads, at the
 # key it is set under, with the install's default. A setting with no default
-# is shown empty ("", 0, false, [] or {}): set it where the feature it
+# is shown empty ("", 0, false, null, [] or {}): set it where the feature it
 # belongs to is used.
 #
 # The foundry, billing and backend blocks are every deployment's (their

@@ -96,13 +96,15 @@ func (s *Service) ReloadFoundryLoad(ctx context.Context, req *foundryv1.ReloadFo
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	budget := s.deps.Cfg.Foundry.Graph.MonthBudget(time.Now())
-	spent, err := s.deps.DB.SumFoundryGraphJobSpend(ctx, o.WorkspaceID, budget.Since)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "sum graph spend: %v", err)
+	if err := s.loadBudgetLeft(ctx, o.WorkspaceID); err != nil {
+		return nil, err
 	}
-	if budget.CapMicros.Left(spent) <= 0 {
-		return nil, status.Errorf(codes.FailedPrecondition, "the workspace has spent this month's $%.2f of loads", float64(budget.CapMicros)/1e6)
+	// A reload at the load's own version reads tables again, which costs no
+	// AI; one that moves it to another reads documents again too.
+	if remap {
+		if err := s.requireLoadAllowance(ctx, target); err != nil {
+			return nil, err
+		}
 	}
 	gen, gone, err := s.reloadSources(ctx, target)
 	if err != nil {

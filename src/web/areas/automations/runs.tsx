@@ -6,6 +6,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { CircleStop } from "lucide-react";
+import { SHOWS_COST } from "../../../shared/deployment";
 import type {
   AutomationNode,
   AutomationTrigger,
@@ -24,6 +25,8 @@ import {
   cx,
 } from "../../kit";
 import { useWorkspace } from "../../ui";
+import { AllowanceStopped } from "../workspace/allowance";
+import { stoppedByAllowance } from "../workspace/usage";
 import { ActionCard } from "../agent/cards";
 import { agentQueries, threadBusy } from "../agent/queries";
 import {
@@ -157,7 +160,9 @@ export function RunsList({
                     s.label,
                     r.createdAt && <RelativeTime value={r.createdAt} />,
                     r.finishedAt && took(r),
-                    runUsd(r.usdMicros) > 0 && usdText(r.usdMicros),
+                    SHOWS_COST &&
+                      runUsd(r.usdMicros) > 0 &&
+                      usdText(r.usdMicros),
                   ]
                     .filter(Boolean)
                     .map((fact, i) => (
@@ -234,7 +239,10 @@ export function CancelRun({
   );
 }
 
-/** Why a run failed, was cancelled or skipped, or retries: its owner's and managers' to read. */
+/**
+ * Why a run failed, was cancelled or skipped, or retries, its owner's and
+ * managers' to read; or that it waits for the workspace's AI, everyone's.
+ */
 export function RunNotice({ run }: { run: FoundryAutomationRun }) {
   const why = run.error;
   switch (run.status) {
@@ -257,7 +265,13 @@ export function RunNotice({ run }: { run: FoundryAutomationRun }) {
         </div>
       ) : null;
     case "queued":
-      return (run.attempts || 0) > 0 ? (
+      return stoppedByAllowance(why) ? (
+        <div className="au-callout is-muted" role="status">
+          <p>
+            <AllowanceStopped text={why!} resumes />
+          </p>
+        </div>
+      ) : (run.attempts || 0) > 0 ? (
         <div className="au-callout is-muted" role="status">
           <p>
             Foundry will try it again shortly
@@ -367,7 +381,7 @@ export function StepOutcome({
       {step.error && (
         <p className="au-run-step-error">{asSentence(step.error)}</p>
       )}
-      {usd > 0 && (
+      {SHOWS_COST && usd > 0 && (
         <p className="au-run-step-fact">Cost: {usdText(step.usdMicros)}</p>
       )}
       {node.kind === "assistant" && run.threadId && step.turnId && (

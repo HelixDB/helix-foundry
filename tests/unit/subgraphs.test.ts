@@ -2556,8 +2556,8 @@ const asCaseLayout = (
 };
 
 describe("the engine's case table", () => {
-  it("is contract 4.51.0's, as the vendored schemas are", () => {
-    expect(CASES.contract).toBe("4.51.0");
+  it("is contract 4.52.0's, as the vendored schemas are", () => {
+    expect(CASES.contract).toBe("4.52.0");
     expect(AGENT_CONTRACT_VERSION.split(" ")[0]).toBe(CASES.contract);
   });
 

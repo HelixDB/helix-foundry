@@ -161,7 +161,7 @@ func (o AddSampleDataOperation) Execute(ctx context.Context, s *Service, identit
 			}
 			doc = completed.GetDocument()
 		}
-		out.Documents = append(out.Documents, FoundryDocument(doc))
+		out.Documents = append(out.Documents, s.FoundryDocument(doc))
 	}
 	out.Next = "Follow the sync with " + toolFoundryGetSync + " (connector_id, sync_id, wait) until it succeeds. Then prepare generate_ontology on this ontology with " +
 		`{"sample": "acme", "connector_ids": ["` + out.ConnectorID + `"], "document_set_ids": ["` + out.DocumentSetID + `"]}: the ready-made draft, in seconds. ` +

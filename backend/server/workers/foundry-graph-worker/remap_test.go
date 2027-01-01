@@ -76,7 +76,7 @@ func remapIngest(routes []string, result string) func(string, agentv1.Agent_Inge
 		already := moved
 		moved = true
 		return ingestEvents(stream, []string{
-			`{"event":"ingest_started","contract_version":"4.51.0"}`, markerMovedEvent(already, routes...), `{"event":"ingest_finished"}`,
+			`{"event":"ingest_started","contract_version":"4.52.0"}`, markerMovedEvent(already, routes...), `{"event":"ingest_finished"}`,
 		}, result)
 	}
 }

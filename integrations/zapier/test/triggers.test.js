@@ -139,7 +139,6 @@ const question = (id, status, done, extra = {}) => ({
   status,
   done,
   attempts: 1,
-  usd_micros: 40000,
   created_at: "2026-12-01T10:00:00Z",
   ...extra,
 });
@@ -190,7 +189,6 @@ test("new_answered_question returns the answered questions with their answers", 
         valid_at: "2026-11-30",
         created_at: "2026-12-01T10:00:00Z",
         finished_at: "2026-12-01T10:00:20Z",
-        cost_usd: 0.04,
       },
     ],
   );
@@ -207,7 +205,7 @@ test("new_answered_question can include questions that ended without an answer",
     })
     .get("/v1/ontologies/ont_1/questions/q2")
     .reply(200, {
-      ...question("q2", "failed", true, { usd_micros: undefined }),
+      ...question("q2", "failed", true),
       error: "the agent failed",
     })
     .get("/v1/ontologies/ont_1/questions/q1")
@@ -224,7 +222,6 @@ test("new_answered_question can include questions that ended without an answer",
     include_unanswered: "true",
   });
   assert.equal(got[0].error, "the agent failed");
-  assert.equal(got[0].cost_usd, 0);
   assert.equal(got[0].answer, "");
   assert.deepEqual(
     [got[1].cannot_answer_reason, got[1].gap],
@@ -367,7 +364,6 @@ test("new_ready_load returns finished loads, newest first", async () => {
           current: false,
           created_at: "2026-11-01T00:00:00Z",
           finished_at: "2026-11-01T00:05:00Z",
-          usd_micros: 1250000,
           url: "https://u",
         },
         {
@@ -377,7 +373,6 @@ test("new_ready_load returns finished loads, newest first", async () => {
           status: "writing",
           current: false,
           created_at: "2026-12-03T00:00:00Z",
-          usd_micros: 0,
         },
         {
           id: "l3",
@@ -420,10 +415,8 @@ test("new_ready_load returns finished loads, newest first", async () => {
     current: true,
     created_at: "2026-12-02T00:00:00Z",
     finished_at: "",
-    cost_usd: 0,
     url: "",
   });
-  assert.equal(got[1].cost_usd, 1.25);
 });
 
 test("new_ready_load with no loads returns none", async () => {

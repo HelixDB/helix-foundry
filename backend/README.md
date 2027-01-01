@@ -23,7 +23,7 @@ A request goes proto → `server/api` → `store`; anything slow is a job row a 
 | Folder | Role |
 | --- | --- |
 | `host/ports/` | The interfaces a host fills in: databases, people, plans, mail, provider accounts. |
-| `host/ports/plan/` | The plan catalog: the plans a deployment offers and how often each syncs, and the states a host says a workspace is in with its plan (`Included`, `Trialing`, `Paid`, `Ended`). |
+| `host/ports/plan/` | The plan catalog: the plans a deployment offers, how often each syncs and how much AI it includes, and the states a host says a workspace is in with its plan (`Included`, `Trialing`, `Paid`, `Ended`). |
 | `host/local/` | The host of a local or team install: its `directory` (workspaces, members, projects, databases), `signin`, `mail`, `relay` and cloud secrets. Hosted Helix has its own, outside this module. |
 
 **Product areas**
@@ -50,6 +50,7 @@ A request goes proto → `server/api` → `store`; anything slow is a job row a 
 | `automation/` | Agents people build (automations in code): a spec, its schedule, which step runs next; `suggest` writes suggestions. |
 | `dashboard/` | A dashboard's spec and public snapshot. |
 | `workspace/ai/` | A workspace's model provider, the price catalog, and the resolver every model call asks; `detect` finds a local install's default. |
+| `workspace/allowance/` | How much AI a workspace's plan includes: the meter that admits and records every attempt that calls a model, and the words that say the AI is used up. |
 | `workspace/access/` | Who may call which method: source grants and role permissions. Every API call is checked here. |
 | `workspace/audit/` | The audit log's vocabulary. |
 | `slack/` | The Slack app: what Slack sends and gets; `slackbot` answers as Founder, `slackuser` is a member's own sign-in. |
@@ -211,6 +212,67 @@ The queues read it as SQL, `store.Workspaces.Stopped`, in the statement that cla
 
 The API refuses what would start work before it reaches a queue (`requirePlan`, `server/api/plan.go`, after the caller's role and grants): FAILED_PRECONDITION with reason `FOUNDRY_PLAN_ENDED` and a sentence of what ended and what to do, 412 from HTTP Ask, and `foundry_plan_ended` with a link to the plan page from the MCP's tools. `workspace/access/work.go` says which of Foundry's methods those are, one entry a method; the rest, everything that reads, deletes, cancels, leaves or manages who is in the workspace, never ask about the plan. A method asked for is also someone opening the workspace, so the check (`ports.Plans.Ended`) starts the trial a host gives. It answers from what the host keeps, and reads the billing system only before it refuses, so that system being away stops nobody and a payment counts on the payer's next call. A host that can't say refuses the call as `UNAVAILABLE`, which a client tries again. An install has no `Plans`, and refuses nothing.
 
+## What a workspace's AI work costs
+
+`foundry_ai_spend` (`store/foundry_ai_spend.go`, migration `20270210900000`) is one ledger of every attempt at work that calls a model: whose workspace, which kind of work (`model.AIWork`), what it was for, whose key paid (`model.AIPayer`), what it has spent so far and what it asked for. Its rows are never deleted, so a workspace that deletes an ontology or a document still spent what they cost.
+
+An attempt is opened before its first model call, reports its running total as it goes and is closed when it ends. Until it is closed it holds what it asked for, so attempts in any process count each other, and no later than ten minutes after its last report, so one whose process died frees what it held by itself. Its total never goes down, and a report that comes after the close still counts. A subject (a question, a job, a generation) has one attempt open at a kind of work: opening the next closes the last at what it reported. Only work on Helix's key holds anything or counts toward a limit.
+
+A deployment that sells plans may include an amount of AI in each: `ai_allowance_usd` on every entry of `billing.autumn.foundry.plans` and `trial_ai_allowance_usd` beside them. They decide nothing until the moment `allowance_from` names, and a date without every amount refuses to start. `plan.Status.AIAllowance` says what a workspace has and from when its spend counts:
+
+| Plan state | Amount | Counted from | Starts over |
+| --- | --- | --- | --- |
+| `Included` | its plan's | the 1st of the month, UTC | the next 1st, or when its scheduled trial starts |
+| `Trialing` | the trial's, once for all of it | the trial's start | never |
+| `Paid` | its plan's | the billing period's start | at the period's end, unless the plan ends there |
+| `Ended` | what it last had, for work still running; none for a refused trial | that period's start | never |
+
+An install sells nothing and refuses `allowance_from`: its work is recorded and never limited.
+
+`allowance.Meter` (`workspace/allowance`) is the one way to the ledger:
+
+- **`Open`** admits an attempt while anything of the allowance is left, and it then finishes, so the last one may pass the allowance by what it goes on to spend. A `Partial` attempt, which can go on with less, is granted no more than is free and holds half of that, so the workspace's other work is admitted beside it; it waits while running work holds over half of what isn't spent, or leaves less than `model.AIPartLeast` of it (`model.AILimit.Grant`). It answers `Admitted`, `UsedUp` once the allowance is spent, or `Held` while running work holds the rest, which is worth trying again in a few seconds. Every admission under an allowance holds the workspace's lock, so attempts in any number of processes never share the last of it.
+- **`Record` and `Close`** go by the ledger's row, so a worker that lost its lease can still say what it spent, and a cancelled run's `Close` is still written.
+- **`Status`** is the same sum without the lock: what a usage page shows, and what refuses a person before anything is queued.
+
+Everything that calls a model for a workspace opens one:
+
+| Work (`model.AIWork`) | Opened by | Holds | With the AI used up |
+| --- | --- | --- | --- |
+| `question`, `agent_question` | the ask worker, an attempt | the attempt's cap | fails, saying so |
+| `founder` | Founder's runner, a turn | the turn's cap | fails, saying so |
+| `agent_step` | Founder's runner, an agent's turn | the turn's cap | waits, asked again every 10 minutes, its run with it |
+| `chat_title`, `suggestions` | the agent worker | the call's worst case | the chat keeps its first line; the fallbacks show |
+| `load` | the graph worker, an Extract | all its job's cap has left, `Partial` | documents whose saved model work replays still go; then it stops with what it has, partial, and goes on by itself |
+| `draft` | the ontology worker, a turn: a draft, a plan's proposal or one of its steps | $2; past it, what it spent | a new draft fails, saying so; one that goes on from a turn paid for, and a plan's step, wait, asked again every 10 minutes |
+| `draft_title` | the foundry-read service, a title | the call's worst case | the goal's own words |
+| `plan_advice` | the API | the call's worst case | one draft is suggested |
+| `research` | the API, a research or a goal | the call's worst case | refused: `FOUNDRY_AI_ALLOWANCE_USED` |
+| `document_read` | the document worker, a scanned PDF's read | its pages at the worst page's cost | the read fails, saying so |
+| `assessment` | the ask worker, a run's assessment | its cap | waits, asked again every hour |
+| `review_advice` | the graph worker's advisor, a call | the call's worst case | waits, asked again every hour |
+
+**From `allowance_from`** the allowance is what limits a workspace's AI (`config.Billing.AllowanceDecides`), on a deployment that sells a plan:
+
+- **The monthly caps stop deciding.** `config.Config.FoundryAt(now)` is `foundry` with every budget of a month lifted (`model.NoCap`): loads, questions, Founder, agents, assessments, review advice, deep reads, API sources, research and plan advice. Read `foundry` through it wherever a month decides; what one job may cost, what runs at once and what an hour takes stay. Before the date, and on an install, it is `foundry` as written.
+- **People are refused before anything is queued** (`requireAllowance`, `server/api/ai.go`): a question, a message to Founder, a draft, answers to one, a plan proposed, confirmed or continued, a deep read, Run now of an agent with an Assistant step, and a load, a retry or a remap whose version reads documents a model reads. FAILED_PRECONDITION, reason `FOUNDRY_AI_ALLOWANCE_USED`, with `workspace_id` and, when the allowance starts over, `resets_at`; 412 from HTTP Ask and the code `foundry_ai_allowance_used` from the MCP's tools, in words that say when it starts over and what can be done. Agents, Founder and Slack are told nothing else of it: no monthly cap and no amount (`integration.Service.ShowsCosts` is an install's alone). Work on a workspace's own key is never refused (`Meter.NewWork`). A load that writes tables alone costs no AI and runs.
+- **A draft between two of its turns** keeps what it has and stops as at its spending cap, to be continued.
+- **A plan between two steps** holds with reason `allowance`, for 45 days at most, and the run sweep goes on with it, looking every 10 minutes.
+- **A load** ends its job `budget_exhausted` with `awaits_allowance` (migration `20270210900100`), and so does one whose grant ended no document. An Extract asks for all its job may still spend, as a document one cuts short pays again for its finished calls in the next; only one granted less is followed by another. The sync worker looks at the loads that wait with every refresh poll and, once at least $2 of the allowance is left (`model.AIPartLeast`; half of an allowance under twice that) or new work runs on the workspace's own key, goes on with the ontology's newest one (`store.QueueFoundryAllowanceWake`): an extract for the current load, a load job for a person's load that isn't current yet, which becomes current at its end as it would have. A load another took the place of waits no more, and one stopped by its own job's cap never did. A fill the allowance stops (Add this link) is paused, its resend job ends `succeeded` with the same mark, and it goes on the same way rather than when its pause ends. With `allowance_from` cleared the month's budgets decide again: a load that waits while the month has nothing left keeps waiting, and goes on in one that does. So a reset, an upgrade and an own key each set the work going with nobody pressing anything.
+- **An agent's run** waits where it is. A step that loads, refused for the allowance, is put back and asked again every 10 minutes; neither counts as a failure, so the agent isn't paused. The run says why it waits in its `error`, to every member (`allowance.Stopped`), until it is claimed again.
+- **An API source's documents** pause as they do at its own allowance: the set is marked skipped and the first sync with AI to spend catches up.
+- **Nothing else stops**: syncs, table loads, reads, dashboards, exports, and the load that takes withdrawn People enrichment out.
+
+`GetFoundryUsage` (`GET /v1/workspaces/{id}/foundry/usage`) says where a workspace stands as `ai` (`aiAllowance`, `server/api/usage.go`), from the same `Status` the refusals go by: how much is used in thousandths (1000 only once it is used up), what used it by kind of work as people know it (`aiWorkRows`: a new `model.AIWork` is given its row there), when it starts over, and whether new work runs on the workspace's own key. It never sends an amount, and is unset where nothing limits the workspace, and for one whose plan ended before it had any AI. `ai_unread` says the plan couldn't be read, which stops nothing.
+
+**No answer says what work cost once the allowance decides** (`costless`, `server/api/costs.go`, on every `FoundryService` method): beside the percent used, the cost of a question would say how much a plan includes. Every number named in US dollars, and the `usage` in the JSON the ontology agent wrote (`withUsage`), leave the answer; an owner's own rates, which are strings, stay. So name a new amount `…_usd…`, and add JSON of the agent's that holds `usage` to `withUsage`. Before the day, and on an install, answers are as they were.
+
+Work that is `Held` goes back to its queue, or its caller is told to try again in a few minutes. The load that takes withdrawn People enrichment out of a graph is `Always`. Not recorded, as no workspace's work costs anything by them: a model key's test, a ready-made sample draft, a turn on a person's own Claude Code or Codex, and the engine calls that read a graph or check a definition without a model.
+
+A question, a turn or a generation ended by anyone but its worker (a cancel, a deletion, a lease that ran out) is charged what the ledger says its attempts spent, never its cap and never nothing (`closeFoundryAISpendOf`). A plan's proposal, a split's and a run's assessment are one call to the engine each, which says what it cost only in its answer: a worker that dies in one leaves it unrecorded, which errs in the workspace's favour and costs at most the run's cap an attempt.
+
+A plan is kept for a minute, which may only admit: a refusal reads it again first, so an upgrade counts at once in every process. A workspace whose plan can't be read goes on, recorded. Work that must not stop for money (`Run.Always`) is recorded and never refused. `UsedUp.Words` writes every refusal a person reads, by what the reader can do about it, and never says how much a plan includes.
+
 ## Subgraph drafting
 
 A subgraph plan drafts a split ontology one subgraph at a time (contract 4.49.0; migration `20270120000000_foundry_subgraph_drafting.sql`; `server/api/ontology_plans.go`, package `draftplan`, the run sweep in `server/workers/foundry-ontology-worker/plans.go`). Everything here is behind `foundry.ontology.split_subgraphs`: off, every plan RPC is `FAILED_PRECONDITION` `FOUNDRY_SUBGRAPH_SPLIT_OFF`, while the sweep still moves and ends the plans made while it was on, so none strands its ontology.
@@ -223,7 +285,7 @@ A subgraph plan drafts a split ontology one subgraph at a time (contract 4.49.0;
 
 **The sweep.** Each tick the ontology worker, after answering overdue questions, ends as `expired` (up to 500 a tick, locking only those) the plans left proposed past 7 days (`model.ProposedPlanTTL`) or holding past 14 (`HoldingPlanTTL`), then moves along up to 50 running plans none of whose steps is live (`ListRunningPlans`), oldest first, by `draftplan.Next`: a hold, the next step queued as its driver, or done. Every move is a compare-and-set, so two workers queue a step once; the one that loses reads the plan again next tick. The driver must still be an owner or admin (`draftplan.Managers` over `ports.People`; a host without it lets every driver pass). Done frees the ontology; with `load_when_done` the same transaction makes the head current (over any version current now: the person who confirmed chose it) and queues its load under the token `plan-done:<planID>`. A live load or extract leaves the head current with no load queued; a load that would refuse the head, or a month's loads spent, leaves it for review, not current. `helix_foundry_ontology_plan_moves_total{outcome}` counts the sweep's moves: `queued`, `done`, `expired` or the hold's reason.
 
-**Holds.** A holding plan waits for a person (`hold_reason`, `hold_entry`, `hold_detail`) and expires after 14 days: `review` (entry 0 drafted, while `reviewAfterFirst`, the default), `failed` (the step's error), `capped` (the step stopped at its caps with a draft), `exports_wanted` (the step wanted another subgraph's exports or uses; one apply an entry), `ceiling` (the run's spend reached `max_usd_micros`; checked before each step, so a run may pass it by up to one step; a model that costs nothing never holds), `driver_gone`, `refused` (the AI setting, a source gone or not ready, an entry with no description), `too_large` (the head within 256 KiB of the 3 MiB definition bound, or a scoped base past 640 KiB, under the engine's 1 MiB session state) and `paused`. `continue` makes the caller the driver and, by hold: acknowledges the step (review, exports `SKIP`), queues a partition revision of the head adding what was wanted and then the entry's redraft (exports `APPLY`), queues the entry again (failed), continues the stopped draft (capped), needs a higher `max_usd_micros` than the run spent (ceiling), clears the pause (paused), or builds the next step again (the rest). `pause` holds the run once its live step ends; `cancel` ends the plan, then cancels its live step.
+**Holds.** A holding plan waits for a person (`hold_reason`, `hold_entry`, `hold_detail`) and expires after 14 days, but for `allowance`, which waits for the workspace's AI to start over, 45 days at most, and goes on by itself (What a workspace's AI work costs): `review` (entry 0 drafted, while `reviewAfterFirst`, the default), `failed` (the step's error), `capped` (the step stopped at its caps with a draft), `exports_wanted` (the step wanted another subgraph's exports or uses; one apply an entry), `ceiling` (the run's spend reached `max_usd_micros`; checked before each step, so a run may pass it by up to one step; a model that costs nothing never holds), `driver_gone`, `refused` (the AI setting, a source gone or not ready, an entry with no description), `too_large` (the head within 256 KiB of the 3 MiB definition bound, or a scoped base past 640 KiB, under the engine's 1 MiB session state) and `paused`. `continue` makes the caller the driver and, by hold: acknowledges the step (review, exports `SKIP`), queues a partition revision of the head adding what was wanted and then the entry's redraft (exports `APPLY`), queues the entry again (failed), continues the stopped draft (capped), needs a higher `max_usd_micros` than the run spent, or goes up by half without one once the AI allowance decides, as nobody is told what it spent (ceiling), clears the pause (paused), or builds the next step again (the rest). `pause` holds the run once its live step ends; `cancel` ends the plan, then cancels its live step.
 
 **Other writers.** While a plan runs or holds, Generate, Revise, `CreateOntologyVersion` and a new proposal are `FAILED_PRECONDITION` `FOUNDRY_SUBGRAPH_PLAN_LIVE` ("a subgraph plan is running on this ontology: pause or cancel it first"). Every plan RPC is `Deny` for grantees, and a grantee's version answer leaves out its subgraphs' `digest`, `sources` and `review`.
 
@@ -483,7 +545,7 @@ A binary from before migration `20270210400000` doesn't know the mark and would 
 
 A binary from before migration `20270210500000` but after that one knows the mark, not Google's question: it refuses a read Google asks about, takes no answer to a turn that asked, and never sweeps `foundry_gmail_approvals`. Before rolling back only that far, `DELETE FROM foundry_gmail_approvals;` once the older binaries are the only ones running: people ask again.
 
-A binary from before migration `20270210810000` but after those knows no drafts and never erases them: turn `foundry.gmail.send` off, wait 2 minutes for any Send, and `DELETE FROM foundry_gmail_drafts;` once the older binaries are the only ones running. Sign-ins that let Foundry send stay, read only in effect; one such a binary renews may only read, though its row still says `sends`: the next binary finds that in the scope Google gives at the first Send, clears it, and the card asks for sending again.
+A binary from before migration `20270210950000` but after those knows no drafts and never erases them: turn `foundry.gmail.send` off, wait 2 minutes for any Send, and `DELETE FROM foundry_gmail_drafts;` once the older binaries are the only ones running. Sign-ins that let Foundry send stay, read only in effect; one such a binary renews may only read, though its row still says `sends`: the next binary finds that in the scope Google gives at the first Send, clears it, and the card asks for sending again.
 
 ### Setting up the Slack apps
 

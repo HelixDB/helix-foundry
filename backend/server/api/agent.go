@@ -336,6 +336,9 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		if err := s.requireAI(ctx, ws); err != nil {
 			return nil, err
 		}
+		if err := s.requireAllowance(ctx, ws); err != nil {
+			return nil, err
+		}
 	}
 	t.LeavesHelper = leaves
 	// A thread that leaves its helper runs the pick on Foundry's worker.
@@ -529,8 +532,8 @@ func (s *Service) sendRelayedAnswers(ctx context.Context, ws, userID string, ask
 // foundry.slack.bot.per_hour an hour in place of a person's
 // foundry.agent.per_hour, from the same workspace budget.
 func (s *Service) agentLimits(p foundrymodel.FoundryAgentPrincipal) foundrymodel.FoundryAgentLimits {
-	a := s.deps.Cfg.Foundry.Agent
 	now := time.Now().UTC()
+	a := s.deps.Cfg.FoundryAt(now).Agent
 	limits := foundrymodel.FoundryAgentLimits{
 		Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), CapMicros: a.MonthlyMicros(), PerHour: a.PerHour, Running: a.MaxRunning,
 	}

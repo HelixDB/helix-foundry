@@ -39,6 +39,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 )
 
 const (
@@ -149,6 +150,8 @@ type Runner struct {
 	AI       Resolver
 	Models   Models
 	Catalog  *ai.Catalog
+	// Meter admits each attempt as it is about to call the model.
+	Meter *allowance.Meter
 	// Keys seals the confirmations of the actions turns prepare.
 	Keys *secretbox.Keyring
 	// ProposalTTL is how long a Slack bot's proposal waits for an owner or
@@ -173,12 +176,21 @@ type Runner struct {
 }
 
 // Failure is why an attempt didn't end its turn, worded for the person:
-// Permanent fails the turn, anything else is retried.
+// Permanent fails the turn, anything else is retried, and an Uncounted one
+// gives its attempt back.
 type Failure struct {
 	Message   string
 	Permanent bool
-	Err       error
+	Uncounted bool
+	// After is how long an Uncounted attempt waits to be retried; 0 is
+	// foundry.agent.retry_backoff.
+	After time.Duration
+	Err   error
 }
+
+// allowanceRetry is how often an agent's step that waits for its workspace's
+// AI is tried again.
+const allowanceRetry = 10 * time.Minute
 
 func (f *Failure) Error() string {
 	if f.Err != nil {
@@ -512,6 +524,9 @@ type turnRun struct {
 	all     []entry
 	started time.Time
 	out     *Attempt
+	// spend is the attempt's row of the ledger, which each model call's cost
+	// is reported to.
+	spend *allowance.Spend
 	// asked is whether the turn asked its person (toolAskPerson), or Google
 	// did (waitOnPerson), in this attempt or one before: it ends once that
 	// call's result is committed.
@@ -548,9 +563,11 @@ type turnRun struct {
 //     for good with BotKeyRefused once its host
 //     refuses the key;
 //  3. read the thread's transcript, adding the turn's own message once;
-//  4. call the model and run the tools it calls, committing each message and
-//     its events before the next call, until it stops, or the turn reaches
-//     its steps, wall time or budget.
+//  4. once the workspace's AI allowance admits it, call the model and run
+//     the tools it calls, committing each message and its events before the
+//     next call, until it stops, or the turn reaches its steps, wall time or
+//     budget. What each call spent is reported to the ledger as it ends, so
+//     an attempt that is cancelled or dies is charged that.
 //
 // An attempt resumes what its turn's transcript committed: calls a stopped
 // attempt left unanswered run again (an ask with the same client token, a
@@ -718,6 +735,32 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 		}
 		t.budget = min(t.budget, room)
 	}
+	work := model.AIWorkFounder
+	if turn.AutomationRunID != nil {
+		work = model.AIWorkAgentStep
+	}
+	open, err := r.Meter.Open(ctx, allowance.Run{WorkspaceID: turn.WorkspaceID, SubjectID: turn.ID, Work: work,
+		Payer: resolved.Source.Payer(), HoldMicros: turn.MaxUSDMicros})
+	if err != nil {
+		return out, &Failure{Message: "The workspace's AI allowance couldn't be read; Helix will retry", Err: err}
+	}
+	switch open := open.(type) {
+	case allowance.UsedUp:
+		if step != nil {
+			// Its run waits with it, which is no failure of the agent's.
+			return out, &Failure{Message: open.Words(allowance.ReaderMember), Uncounted: true, After: allowanceRetry}
+		}
+		reader := allowance.ReaderMember
+		if !reach.wholeView() {
+			reader = allowance.ReaderRestricted
+		}
+		return out, &Failure{Message: open.Words(reader), Permanent: true}
+	case allowance.Held:
+		return out, &Failure{Message: allowance.HeldWords, Uncounted: true}
+	case allowance.Admitted:
+		t.spend = open.Spend
+	}
+	defer func() { t.spend.Close(ctx, out.Spend.USDMicros) }()
 	if err := t.event(ctx, Started{Model: cmp.Or(turn.Model, ask.Name), Attempt: turn.Attempts}); err != nil {
 		return out, err
 	}
@@ -956,9 +999,7 @@ func (t *turnRun) loop(ctx context.Context) error {
 		for _, m := range messages {
 			in += estTokens(m)
 		}
-		// The turn's own spend: a dead attempt's reservation, which the month
-		// paid, isn't some of it.
-		spent := t.turn.Spend.USDMicros - t.turn.LostMicros + t.out.Spend.USDMicros
+		spent := t.turn.Spend.USDMicros + t.out.Spend.USDMicros
 		// A call may write what the turn can still pay for, up to its
 		// effort's room, so the cap holds every call whole: a high effort
 		// near the cap thinks less rather than not running. A call whose
@@ -1139,6 +1180,7 @@ func (t *turnRun) call(ctx context.Context, messages []llm.Message, room int) (l
 			t.out.Spend.USDMicros += t.pricer.Micros(c)
 			t.out.Spend.InputTokens += c.In + c.CacheRead + c.CacheWrite
 			t.out.Spend.OutputTokens += c.Out
+			t.spend.Record(ctx, t.out.Spend.USDMicros)
 		case llm.Stop:
 			switch c.Reason {
 			case llm.StopMaxTokens:

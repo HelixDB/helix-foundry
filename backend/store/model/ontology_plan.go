@@ -65,6 +65,9 @@ const (
 	ProposedPlanTTL = 7 * 24 * time.Hour
 	// HoldingPlanTTL is how long a holding plan waits for a person.
 	HoldingPlanTTL = 14 * 24 * time.Hour
+	// AllowanceHoldTTL is how long a plan waits for the workspace's AI to
+	// start over (HoldAllowance): longer than any period it is counted in.
+	AllowanceHoldTTL = 45 * 24 * time.Hour
 )
 
 // HoldReason is why a plan holds.
@@ -91,6 +94,9 @@ const (
 	HoldTooLarge HoldReason = "too_large"
 	// HoldPaused is a pause a person asked for.
 	HoldPaused HoldReason = "paused"
+	// HoldAllowance is the AI the workspace's plan includes used up. The one
+	// hold that waits for no one: the run sweep goes on once there is more.
+	HoldAllowance HoldReason = "allowance"
 )
 
 // Valid reports whether r is one of the hold reasons.
@@ -99,7 +105,7 @@ const (
 //	HoldReason("stuck").Valid() // false
 func (r HoldReason) Valid() bool {
 	switch r {
-	case HoldReview, HoldFailed, HoldCapped, HoldExportsWanted, HoldCeiling, HoldDriverGone, HoldRefused, HoldTooLarge, HoldPaused:
+	case HoldReview, HoldFailed, HoldCapped, HoldExportsWanted, HoldCeiling, HoldDriverGone, HoldRefused, HoldTooLarge, HoldPaused, HoldAllowance:
 		return true
 	}
 	return false

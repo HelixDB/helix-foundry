@@ -96,4 +96,4 @@ An ontology reads the source in one of two ways, and the pieces’ shape decides
 
 - Structured mappings suit strictly structured JSON: ids, amounts, statuses, times. Its fields map to types and properties, and every piece is kept.
 - Entity extraction suits a piece whose body is text, such as an agent’s reply or a note: Foundry’s agent reads the text and drafts the entities and facts it describes. The text goes in one top-level field, the source’s text field (`text_field`), which I choose in Foundry. It must stay a string in every piece (or `null`): a send that makes it anything else is refused.
-- Extraction suits a few hundred pieces a month, not a steady stream. The graph keeps the newest 500, and each costs about 1 cent for each ontology that reads it, up to $5 a month for the source; past that, new pieces wait for next month.
+- Extraction suits a few hundred pieces a month, not a steady stream. The graph keeps the newest 500, and reading each one, for each ontology that reads it, uses the AI of the workspace’s plan.

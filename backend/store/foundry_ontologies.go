@@ -115,13 +115,23 @@ func (s *mysqlDB) DeleteFoundryOntology(ctx context.Context, workspaceID, id, de
 		}
 		// Its generation can't store a draft any more. Ending it means no
 		// worker claims it, and pays for its turn, again; one running it
-		// loses its lease at its next renewal. One waiting for answers drops
-		// its session state, as does a stopped-early draft that kept one.
-		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_ontology_generations
+		// loses its lease at its next renewal, charged what it had spent.
+		// One waiting for answers drops its session state, as does a
+		// stopped-early draft that kept one.
+		live, err := tx.lockByID(ctx, "foundry_ontology_generations", `ontology_id=? AND active_key=1`, id)
+		if err != nil {
+			return err
+		}
+		for _, generationID := range live {
+			if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_ontology_generations
 SET status='failed', error='the ontology was deleted', active_key=NULL, turn_state=NULL, progress=JSON_REMOVE(progress, '$.resume'),
     lease_owner=NULL, lease_until=NULL, finished_at=NOW(6)
-WHERE ontology_id=? AND active_key=1`, id); err != nil {
-			return err
+WHERE id=?`, generationID); err != nil {
+				return err
+			}
+			if err := tx.chargeOntologyGeneration(ctx, generationID); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_ontology_generations SET turn_state=NULL, progress=JSON_REMOVE(progress, '$.resume')
 WHERE ontology_id=? AND turn_state IS NOT NULL`, id); err != nil {

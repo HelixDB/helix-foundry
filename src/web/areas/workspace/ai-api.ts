@@ -478,7 +478,8 @@ export const splitSettingsLink = (text: string) =>
 /** The card for the deployment's own provider, hosted: the default. */
 export const HOUSE = {
   title: "Default",
-  disclosure: "Runs on hosted providers through us, pay for what you use.",
+  disclosure:
+    "Runs on hosted providers through us, on the AI your plan includes.",
 };
 /** What the setting says while paused(). */
 export const PAUSED =

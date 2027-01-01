@@ -40,3 +40,6 @@ func FoundryGraphJobTurn(workspaces Workspaces) string {
 func OntologyGenerationTurn(workspaces Workspaces) string {
 	return ontologyGenerationTurns(workspaces, model.OntologyDraftLane).workspace(0)
 }
+
+// FoundryAISpent is the ledger's sum, for the test that explains its plan.
+const FoundryAISpent = foundryAISpent
