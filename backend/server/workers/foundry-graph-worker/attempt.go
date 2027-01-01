@@ -71,6 +71,9 @@ type attempt struct {
 	fills  map[string]*model.FoundryLoadResend
 	filled map[string]engine.FilledEvent
 	fillID string
+	// fillAwaits means the workspace's AI allowance stopped the fill, whose
+	// documents wait for more of it (FoundryGraphJobOutcome.AwaitsAllowance).
+	fillAwaits bool
 	// moveSent means the attempt sent its load's move in place (move), so
 	// its failure counts against the move (FoundryGraphJobOutcome.MoveSent).
 	moveSent bool

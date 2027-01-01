@@ -273,9 +273,10 @@ type FoundryGraphJobOutcome struct {
 	// ready one would, so they are read again (QueueFoundryReread); one a
 	// budget stopped waits for a person.
 	ModelUnread bool
-	// AwaitsAllowance, only with Status budget_exhausted, means the
-	// workspace's AI allowance stopped the job, not a cap of its own: the work
-	// goes on by itself once there is more (store.QueueFoundryAllowanceWake).
+	// AwaitsAllowance means the workspace's AI allowance stopped the job's
+	// work, not a cap of its own: with Status budget_exhausted the job's, and
+	// with succeeded a resend's fill, paused. The work goes on by itself once
+	// there is more (store.QueueFoundryAllowanceWake).
 	AwaitsAllowance bool
 	// Continuable, only with Status failed, means what failed the job may
 	// have passed: its attempts ran out, or no document could be read. A load

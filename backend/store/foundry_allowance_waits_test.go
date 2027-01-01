@@ -122,6 +122,28 @@ func TestFoundryAllowanceWake(t *testing.T) {
 		assert.Equal(t, model.FoundryLoadReady, f.loadStatus(t, asked.LoadID))
 	})
 
+	// With billing.autumn.foundry.allowance_from cleared, the month's budget
+	// decides again. A load that stopped while it has nothing left waits for
+	// a month that does, rather than for a person.
+	t.Run("a spent month keeps it waiting", func(t *testing.T) {
+		f := newFoundryFixture(t, "WL")
+		read, left := f.uploaded(t, "WL-a"), f.uploaded(t, "WL-b")
+		f.load(t, "WL")
+		f.stopped(t, "w-WL", "WL", read)
+		queued, err := f.db.QueueFoundryAllowanceWake(ctx, f.ontology.WorkspaceID, f.ontology.ID, id26("FW-WL"), model.FoundryGraphBudget{})
+		require.NoError(t, err)
+		assert.False(t, queued)
+		assert.Nil(t, f.liveJob(t))
+		require.Equal(t, []string{f.ontology.ID}, f.waits(t))
+
+		require.True(t, f.woken(t, "WL"))
+		assert.Empty(t, f.waits(t))
+		pending, err := f.db.ListPendingFoundryDocuments(ctx, *f.ontologyNow(t).CurrentLoadID)
+		require.NoError(t, err)
+		require.Len(t, pending, 1)
+		assert.Equal(t, left, pending[0].ID)
+	})
+
 	// Only the allowance's stops go on: one at a cap of its own waits for a
 	// person, as it always has.
 	t.Run("a load stopped by its own cap waits for a person", func(t *testing.T) {
@@ -247,14 +269,55 @@ VALUES (?, ?, ?, ?, 'done', NOW(6), 'profiles.jsonl', REPEAT('a', 64), NOW(6))`,
 	})
 }
 
-// Only a job stopped for a budget waits for the allowance.
-func TestFoundryGraphJobAwaitsOnlyAsABudgetStop(t *testing.T) {
+// A fill the allowance stopped is paused, its documents still owed. Once there
+// is AI again it goes on at once, rather than when its pause ends.
+func TestFoundryAllowanceWakeGoesOnWithAFill(t *testing.T) {
+	ctx := context.Background()
+	stopped := func(t *testing.T, tag string) resendFixture {
+		f := newResendFixture(t, tag)
+		fill := f.moved(t, tag)
+		f.collecting(t, fill)
+		_, err := f.db.OweFoundryFillDocuments(ctx, fill, f.ontology.WorkspaceID, []string{f.a, f.b}, pageAt(fill, []string{f.a, f.b}))
+		require.NoError(t, err)
+		require.NoError(t, f.db.StartFoundryFill(ctx, fill, f.ontology.WorkspaceID, fill.ToVersionID, 2, 0, &model.FoundryGraphJob{ID: id26("RS-" + tag)}))
+		job := f.claim(t)
+		require.NoError(t, f.db.PauseFoundryFill(ctx, job.ID, f.worker, f.load, fill.ID, time.Now().Add(24*time.Hour)))
+		_, err = f.db.FinishFoundryGraphJob(ctx, job.ID, f.worker, model.FoundryGraphJobOutcome{
+			Status: model.FoundryGraphJobSucceeded, AwaitsAllowance: true, Next: next(tag)})
+		require.NoError(t, err)
+		require.Nil(t, f.liveJob(t), "a paused fill queues nothing")
+		require.Equal(t, []string{f.ontology.ID}, f.waits(t))
+		return f
+	}
+
+	t.Run("of the load that serves", func(t *testing.T) {
+		f := stopped(t, "WM")
+		require.True(t, f.woken(t, "WM"))
+		assert.Empty(t, f.waits(t))
+		job := f.claim(t)
+		assert.Equal(t, model.FoundryGraphJobResend, job.Kind)
+		listed, err := f.db.ListFoundryLinkResends(ctx, f.load, 10)
+		require.NoError(t, err)
+		assert.Len(t, listed, 2)
+	})
+
+	t.Run("of a load another took the place of", func(t *testing.T) {
+		f := stopped(t, "WN")
+		f.foundryFixture.load(t, "WN-2")
+		f.loaded(t, "w-WN", f.a, f.b)
+		require.NotEqual(t, f.load, *f.ontologyNow(t).CurrentLoadID)
+		assert.False(t, f.woken(t, "WN"))
+		assert.Empty(t, f.waits(t))
+	})
+}
+
+// Work that is over, for good or for now, doesn't wait for the allowance.
+func TestFoundryGraphJobAwaitsNoRetryOrFailure(t *testing.T) {
 	f := newFoundryFixture(t, "WZ")
 	f.load(t, "WZ")
 	job := f.claimed(t, "w-WZ", id26("FJ-WZ"))
 	for _, outcome := range []model.FoundryGraphJobOutcome{
 		{Status: model.FoundryGraphJobFailed, AwaitsAllowance: true, Next: next("WZ")},
-		{Status: model.FoundryGraphJobSucceeded, AwaitsAllowance: true, Next: next("WZ")},
 		{Status: model.FoundryGraphJobBudgetExhausted, AwaitsAllowance: true, RetryAt: new(job.CreatedAt), Next: next("WZ")},
 	} {
 		_, err := f.db.FinishFoundryGraphJob(context.Background(), job.ID, "w-WZ", outcome)

@@ -8,8 +8,9 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
-// ListFoundryAllowanceWaits pages the live ontologies holding a load the
-// workspace's AI allowance stopped (model.FoundryGraphJob.AwaitsAllowance)
+// ListFoundryAllowanceWaits pages the live ontologies holding a load, or a
+// fill of one, the workspace's AI allowance stopped
+// (model.FoundryGraphJob.AwaitsAllowance)
 // while no job of the ontology is live: those QueueFoundryAllowanceWake may
 // go on with. None of a workspace that may start no work
 // (Workspaces.Stopped). Ordered by id, after afterID.
@@ -32,13 +33,17 @@ ORDER BY id LIMIT ?`, afterID, limit)
 // for whoever the stopped one was for:
 //   - an extract of the current load's documents that wait, a stopped
 //     apply's or subgraph reload's among them;
+//   - a resend of the documents a stopped fill of the current load owes, its
+//     pause lifted;
 //   - for a partial load that isn't current, a load job that writes on
 //     (writeOnFoundryLoad), so a load someone started while another serves
 //     becomes current at its end, as it would have.
 //
 // A load another took the place of, one deleted or being deleted, and one
 // holding People enrichment the workspace has withdrawn wait no more, and
-// nothing is queued for them.
+// nothing is queued for them. A current load whose documents budget has
+// nothing for waits on, for a later call: a month's budget decides again once
+// billing.autumn.foundry.allowance_from is cleared.
 func (s *mysqlDB) QueueFoundryAllowanceWake(ctx context.Context, workspaceID, ontologyID, jobID string, budget model.FoundryGraphBudget) (bool, error) {
 	queued := false
 	err := s.withTx(ctx, func(tx *mysqlDB) error {
@@ -59,10 +64,14 @@ FROM foundry_load_jobs WHERE awaits_allowance=TRUE AND ontology_id=? ORDER BY cr
 			if err != nil {
 				return err
 			}
-			if _, err := tx.clearFoundryAllowanceWait(ctx, o.ID, stopped.LoadID); err != nil {
+			queued, err = tx.goOnFromFoundryAllowance(ctx, o, stopped, jobID, budget)
+			if errors.Is(err, errFoundryMonthSpent) {
+				return nil
+			}
+			if err != nil {
 				return err
 			}
-			if queued, err = tx.goOnFromFoundryAllowance(ctx, o, stopped, jobID, budget); err != nil {
+			if _, err := tx.clearFoundryAllowanceWait(ctx, o.ID, stopped.LoadID); err != nil {
 				return err
 			}
 		}
@@ -71,18 +80,49 @@ FROM foundry_load_jobs WHERE awaits_allowance=TRUE AND ontology_id=? ORDER BY cr
 	return queued && err == nil, err
 }
 
+// errFoundryMonthSpent is a current load with documents to read and a month
+// with nothing left for them.
+var errFoundryMonthSpent = errors.New("store: the month's budget for loads is spent")
+
 // goOnFromFoundryAllowance queues what goes on with the load stopped was
-// writing, as QueueFoundryAllowanceWake says; false when nothing does.
+// writing, as QueueFoundryAllowanceWake says; false when nothing does, and
+// errFoundryMonthSpent when budget has nothing for it.
 func (s *mysqlDB) goOnFromFoundryAllowance(ctx context.Context, o *model.FoundryOntology, stopped *model.FoundryGraphJob, jobID string,
 	budget model.FoundryGraphBudget) (bool, error) {
 	token := model.FoundryAllowanceToken + stopped.ID
 	job := &model.FoundryGraphJob{ID: jobID, WorkspaceID: o.WorkspaceID, OntologyID: o.ID, LoadID: stopped.LoadID, ClientToken: &token,
 		RequestedByUserID: stopped.RequestedByUserID}
+	resend := stopped.Kind == model.FoundryGraphJobResend
 	if o.CurrentLoadID != nil && *o.CurrentLoadID == stopped.LoadID {
+		if resend {
+			if _, err := s.db.ExecContext(ctx, `UPDATE foundry_heal_fills SET paused_until=NULL WHERE load_id=? AND state='applying'`, stopped.LoadID); err != nil {
+				return false, err
+			}
+		}
 		if err := s.snapshotFoundryLoadDocuments(ctx, stopped.LoadID); err != nil {
 			return false, err
 		}
-		return s.queueFoundryExtract(ctx, o, job, budget)
+		if queued, err := s.queueFoundryExtract(ctx, o, job, budget); queued || err != nil {
+			return queued, err
+		}
+		if resend {
+			return s.queueFoundryResend(ctx, o, &model.FoundryGraphJob{ID: jobID}, 0, true)
+		}
+		waiting, err := s.countWaitingFoundryDocuments(ctx, stopped.LoadID)
+		if err != nil {
+			return false, err
+		}
+		remap, err := s.countFoundryRemapOwed(ctx, stopped.LoadID)
+		if err != nil {
+			return false, err
+		}
+		if waiting+remap > 0 {
+			return false, errFoundryMonthSpent
+		}
+		return false, nil
+	}
+	if resend {
+		return false, nil
 	}
 	load, err := s.GetFoundryLoad(ctx, o.ID, stopped.LoadID)
 	if err != nil || load.Status != model.FoundryLoadPartial {

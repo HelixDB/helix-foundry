@@ -260,7 +260,7 @@ func TestNothingToSpendOpensNoRow(t *testing.T) {
 }
 
 // A document failed as it is filled is recorded with the rest of its Extract,
-// and a fill the allowance stops waits a day, still owed.
+// and a fill the allowance stops is paused, still owed, and waits for more.
 func TestFillRecordsWhatItSpends(t *testing.T) {
 	h := newHarness(t)
 	filling(h, "doc-a", "doc-b")
@@ -270,7 +270,9 @@ func TestFillRecordsWhatItSpends(t *testing.T) {
 			spentEvent(2_400), filledEvent("doc-b", `{"kind":"written"}`, 1, 0, 1), held("doc-b"),
 		}, `{"status":"done","totals":`+totals+`}`)
 	}
-	assert.Equal(t, model.FoundryGraphJobSucceeded, h.run(t, resendJob()).Status)
+	outcome := h.run(t, resendJob())
+	assert.Equal(t, model.FoundryGraphJobSucceeded, outcome.Status)
+	assert.False(t, outcome.AwaitsAllowance)
 	runs := h.ledger.Runs()
 	require.Len(t, runs, 1)
 	assert.Equal(t, resendJob().ID, runs[0].SubjectID)
@@ -283,7 +285,9 @@ func TestFillRecordsWhatItSpends(t *testing.T) {
 		assert.Zero(t, decodeExtract(t, raw).Limits.MaxUSD)
 		return extractEvents(stream, nil, `{"status":"budget_exhausted","totals":`+totals+`}`)
 	}
-	assert.Equal(t, model.FoundryGraphJobSucceeded, h.run(t, resendJob()).Status)
+	outcome = h.run(t, resendJob())
+	assert.Equal(t, model.FoundryGraphJobSucceeded, outcome.Status)
+	assert.True(t, outcome.AwaitsAllowance, "it goes on once there is more")
 	assert.NotNil(t, h.store.fillPause)
 	assert.Empty(t, h.store.fillEnded)
 }

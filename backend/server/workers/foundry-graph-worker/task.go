@@ -478,7 +478,7 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		MoveSent: a.moveSent}
 	refusedSince, refused := t.refused.note(a, t.now())
 	if err == nil {
-		outcome.Status = model.FoundryGraphJobSucceeded
+		outcome.Status, outcome.AwaitsAllowance = model.FoundryGraphJobSucceeded, a.fillAwaits
 		return outcome
 	}
 	var f *failure

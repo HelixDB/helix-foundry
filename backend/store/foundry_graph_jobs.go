@@ -651,8 +651,8 @@ func (s *mysqlDB) FinishFoundryGraphJob(ctx context.Context, jobID, workerID str
 		return "", fmt.Errorf("foundry graph job outcome %q holds sets back, which only a budget stop does", outcome.Status)
 	case outcome.GraphUntouched && (outcome.RetryAt != nil || outcome.IngestDone || outcome.Status != model.FoundryGraphJobFailed):
 		return "", fmt.Errorf("foundry graph job outcome %q is untouched, which only a failure before Ingest is", outcome.Status)
-	case outcome.AwaitsAllowance && (outcome.RetryAt != nil || outcome.Status != model.FoundryGraphJobBudgetExhausted):
-		return "", fmt.Errorf("foundry graph job outcome %q awaits the allowance, which only a budget stop does", outcome.Status)
+	case outcome.AwaitsAllowance && (outcome.RetryAt != nil || outcome.Status == model.FoundryGraphJobFailed):
+		return "", fmt.Errorf("foundry graph job outcome %q awaits the allowance, which neither a retry nor a failure does", outcome.Status)
 	case outcome.Continuable && (outcome.RetryAt != nil || outcome.Status != model.FoundryGraphJobFailed):
 		return "", fmt.Errorf("foundry graph job outcome %q is continuable, which only a failure is", outcome.Status)
 	case outcome.RetryAt != nil:

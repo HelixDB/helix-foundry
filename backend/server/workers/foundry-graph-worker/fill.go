@@ -32,7 +32,7 @@ import (
 // what is left stays owed, and the job's end queues the next resend behind
 // whatever else is due. Each Extract's budget is fillBudget's; one the fill
 // can't afford stops the fill (cap reached) or pauses it (the ontology's
-// day, or the workspace's month, spent), its documents still owed. A
+// day, or the workspace's month or AI, spent), its documents still owed. A
 // document that can't be sent ends refused; each that ends is recorded by
 // recordFill.
 func (r *runner) fill(ctx context.Context, job *model.FoundryGraphJob, def engine.Definition, binding graphproxy.Binding,
@@ -136,8 +136,10 @@ func (r *runner) fill(ctx context.Context, job *model.FoundryGraphJob, def engin
 			documents, nil, maxUSD, providers, a)
 		a.letGo()
 		var f *failure
-		if errors.As(err, &f) && f.Budget {
-			// The workspace's AI is used up: as with the month's cap.
+		if errors.As(err, &f) && f.Allowance {
+			// Paused, so no job follows another that fills nothing; it goes on
+			// as soon as the workspace has more AI (QueueFoundryAllowanceWake).
+			a.fillAwaits = true
 			return r.fillSpent(ctx, job, fill.ID, fillDay)
 		}
 		if err != nil {
