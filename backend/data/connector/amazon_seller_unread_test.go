@@ -416,3 +416,74 @@ func TestAmazonKeepsFullRead(t *testing.T) {
 		}
 	}
 }
+
+// A marketplace whose sales and traffic Amazon won't give, such as a store the
+// dataset doesn't serve, leaves the others' to be read, in full or by a change
+// read: its stored rows stay, no one else's do, and the sync says which. When
+// Amazon gives none, the table fails alone.
+func TestAmazonUnreadSales(t *testing.T) {
+	amazonNoPace(t)
+	now := time.Now().UTC()
+	due := amazonTableCursor{At: now.Add(-5 * time.Hour).Truncate(time.Second), Read: now.Add(-5 * time.Hour)}
+	for _, table := range []string{"sales_traffic_daily", "sales_traffic_asin_daily"} {
+		for end, why := range map[string]string{"CANCELLED": "Amazon cancelled a sales and traffic query",
+			"FATAL":   "Amazon could not answer a sales and traffic query (The query exceeded its memory)",
+			"REFUSED": "Amazon's createQuery answered HTTP 400: Requested marketplace(s) are not supported"} {
+			t.Run(table+" "+end, func(t *testing.T) {
+				f := newAmazonFake(t)
+				f.kioskLost = map[string]string{amazonUK: end}
+				k, sink := f.kind(), newUnreadSink()
+				src := amazonTestSource(k, t, "")
+				if _, err := k.Sync(t.Context(), src, Table{Name: table}, sink); err != nil {
+					t.Fatal(err)
+				}
+				if got := amazonColumnOf(sink.rows, "marketplace_id"); !slices.Equal(got, []string{amazonDE}) {
+					t.Fatalf("read %v", got)
+				}
+				stored := func(marketplace string, day time.Time) bool {
+					return sink.unread(map[string]json.RawMessage{"marketplace_id": encodeJSON(marketplace), "date": encodeJSON(day.Format(time.DateOnly))})
+				}
+				if day := now.AddDate(0, 0, -9); !stored(amazonUK, day) || stored(amazonDE, day) {
+					t.Fatalf("keeps the stored day of the UK %v, of Germany %v", stored(amazonUK, day), stored(amazonDE, day))
+				}
+				if len(sink.gaps) != 1 || sink.gaps[0].Reason != "Amazon.co.uk: "+why || !sink.gaps[0].End.Equal(now.Truncate(24*time.Hour)) {
+					t.Fatalf("gaps = %+v", sink.gaps)
+				}
+
+				w := newUnreadChanges()
+				cursor := encodeJSON(amazonCursorOf(t, src, map[string]amazonTableCursor{table: due}))
+				raw, err := k.Changes(t.Context(), src, amazonTablesNamed(table), cursor, w)
+				if err != nil || !slices.Equal(amazonColumnOf(w.rows[table], "marketplace_id"), []string{amazonDE}) || len(w.gaps[table]) != 1 {
+					t.Fatalf("changes = %v, gaps %+v, %v", w.rows[table], w.gaps, err)
+				}
+				var next amazonCursor
+				if err := json.Unmarshal(raw, &next); err != nil || next.Tables[table].Read.Before(now) {
+					t.Fatalf("next = %+v, %v", next.Tables[table], err)
+				}
+
+				f.kioskLost[amazonDE] = end
+				var limit *TableLimitError
+				if _, err := k.Sync(t.Context(), src, Table{Name: table}, newUnreadSink()); !errors.As(err, &limit) || !limit.Passing ||
+					!strings.HasPrefix(limit.Message, "table "+table+" can't be synced: "+why) {
+					t.Fatalf("none given: %v", err)
+				}
+				w = newUnreadChanges()
+				raw, err = k.Changes(t.Context(), src, amazonTablesNamed(table), cursor, w)
+				if err != nil || len(w.rows) != 0 || len(w.gaps[table]) != 2 {
+					t.Fatalf("none given to a change read: %v, gaps %+v, %v", w.rows, w.gaps, err)
+				}
+				next = amazonCursor{}
+				if err := json.Unmarshal(raw, &next); err != nil || !next.Tables[table].Read.Equal(due.Read) {
+					t.Fatalf("next = %+v, %v; the next sync must ask again", next.Tables[table], err)
+				}
+			})
+		}
+	}
+	// What isn't one marketplace's query stops the read.
+	f := newAmazonFake(t)
+	f.failing["createQuery"] = 1
+	var limit *TableLimitError
+	if _, err := f.kind().Sync(t.Context(), amazonTestSource(f.kind(), t, ""), Table{Name: "sales_traffic_daily"}, newUnreadSink()); err == nil || errors.As(err, &limit) {
+		t.Fatalf("an outage: %v", err)
+	}
+}

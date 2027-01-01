@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -54,15 +55,20 @@ func (k *amazonSellerKind) Capture(_ Source, table string) Capture {
 	return CaptureFull
 }
 
-// FullReadEvery spaces the full reads of the inventory ledger: no change
-// read follows it, so one that Amazon gives with a gap fails alone, even
-// the first (a followed table that never synced can't).
+// FullReadEvery spaces the full reads of the inventory ledger, which no
+// change read follows, and has the other tables read on a schedule (late)
+// followed only once a full read has stored them: a followed table that never
+// synced can't fail alone, so one Amazon won't give, or too large to hold,
+// would stop the orders and payouts with it. Until then it is read once a day.
 func (k *amazonSellerKind) FullReadEvery(table string) time.Duration {
-	if t, ok := amazonTableOf(table); ok && t.follow == amazonFull {
-		return t.every
+	if t, ok := amazonTableOf(table); ok && t.every > 0 {
+		return 24 * time.Hour
 	}
 	return 0
 }
+
+// late says t is followed only once a full read has stored it (FullReadEvery).
+func (t amazonTable) late() bool { return t.every > 0 && t.follow != amazonFull }
 
 // Start takes every followed table's cursor before the full read lists
 // anything.
@@ -72,7 +78,7 @@ func (k *amazonSellerKind) Start(ctx context.Context, src Source, tables []Table
 	if err != nil {
 		return Start{}, err
 	}
-	c := r.cursor()
+	c := r.cursor(now)
 	for _, t := range tables {
 		c.Tables[t.Name] = amazonTableCursor{At: timeCursor(now), Read: now}
 	}
@@ -101,10 +107,18 @@ func (c amazonCursor) sameRead(o amazonCursor) bool {
 	return c.V == o.V && c.Target == o.Target && slices.Equal(c.Marketplaces, o.Marketplaces) && c.HistoryStart == o.HistoryStart
 }
 
-// cursor is an empty cursor of the read's settings.
-func (r *amazonRead) cursor() amazonCursor {
-	return amazonCursor{V: amazonCursorVersion, Target: r.settings.Region + "|" + r.settings.ClientID, Marketplaces: r.ids(),
+// cursor is a cursor of the read's settings from now. It holds the late tables
+// whether or not they are followed yet, so the sync after the one that first
+// stores them follows them.
+func (r *amazonRead) cursor(now time.Time) amazonCursor {
+	c := amazonCursor{V: amazonCursorVersion, Target: r.settings.Region + "|" + r.settings.ClientID, Marketplaces: r.ids(),
 		HistoryStart: r.settings.HistoryStart, Tables: map[string]amazonTableCursor{}}
+	for _, t := range amazonTables {
+		if t.late() && r.settings.offers(t) {
+			c.Tables[t.name] = amazonTableCursor{At: timeCursor(now), Read: now}
+		}
+	}
+	return c
 }
 
 // Changes reads what Amazon restated since the cursor (see the kind's doc
@@ -121,7 +135,7 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 	if err != nil {
 		return nil, err
 	}
-	next := r.cursor()
+	next := r.cursor(now)
 	if !prev.sameRead(next) {
 		return nil, fmt.Errorf("amazon change cursor of another app, marketplaces or history start: %w", ErrCursorExpired)
 	}
@@ -215,7 +229,10 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 			if gaps, ok := w.(ChangeGapWriter); ok {
 				r.gap = func(gap ReadGap) { gaps.ChangeGap(table.Name, gap) }
 			}
-			if err := r.recent(ctx, t, since, now, write); err != nil {
+			var alone *TableLimitError
+			if err := r.recent(ctx, t, since, now, write); errors.As(err, &alone) && len(r.unread) > 0 && r.gap != nil {
+				continue // the sync says what is unread (gap), its rows stay, and the next sync asks again
+			} else if err != nil {
 				return nil, err
 			}
 			if first, last, ok := r.asked(t, since, now); ok {
