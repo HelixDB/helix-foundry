@@ -585,7 +585,9 @@ test("every main page in both themes", async ({ page }, info) => {
   await shoot("review-staged");
 
   // A new workspace's onboarding, Get started: its two cards and the
-  // sample's link.
+  // sample's link. Off the page first: signed out, its next read would send
+  // it to sign in and back to itself.
+  await page.goto("about:blank");
   await page.context().clearCookies();
   await signInToNewWorkspace(page);
   await settle(page);
