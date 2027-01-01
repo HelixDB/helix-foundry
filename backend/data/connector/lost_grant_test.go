@@ -16,9 +16,8 @@ import (
 )
 
 // answeredDB is a database that answers each query with what answer returns:
-// how many one-column rows, or an error. It stands for the servers these
-// tests have none of.
-type answeredDB func(query string, args []any) (int, error)
+// its rows, or an error. It stands for the servers these tests have none of.
+type answeredDB func(query string, args []any) ([][]driver.Value, error)
 
 func (a answeredDB) open(t *testing.T) *sql.DB {
 	db := sql.OpenDB(a)
@@ -40,25 +39,30 @@ func (c answeredConn) QueryContext(_ context.Context, query string, named []driv
 	for i, a := range named {
 		args[i] = a.Value
 	}
-	n, err := c.answer(query, args)
+	rows, err := c.answer(query, args)
 	if err != nil {
 		return nil, err
 	}
-	rows := answeredRows(n)
-	return &rows, nil
+	return &answeredRows{rows}, nil
 }
 
-type answeredRows int
+type answeredRows struct{ rows [][]driver.Value }
 
-func (r *answeredRows) Columns() []string { return []string{"1"} }
-func (r *answeredRows) Close() error      { return nil }
+func (r *answeredRows) Columns() []string {
+	if len(r.rows) == 0 {
+		return []string{"1"}
+	}
+	return make([]string, len(r.rows[0]))
+}
+
+func (r *answeredRows) Close() error { return nil }
 
 func (r *answeredRows) Next(dest []driver.Value) error {
-	if *r == 0 {
+	if len(r.rows) == 0 {
 		return io.EOF
 	}
-	*r--
-	dest[0] = int64(1)
+	copy(dest, r.rows[0])
+	r.rows = r.rows[1:]
 	return nil
 }
 
@@ -66,19 +70,19 @@ func (r *answeredRows) Next(dest []driver.Value) error {
 // is there; anything else it says is no answer, and no table goes on it.
 func TestSQLServerDenied(t *testing.T) {
 	var asked []string
-	db := answeredDB(func(query string, _ []any) (int, error) {
+	db := answeredDB(func(query string, _ []any) ([][]driver.Value, error) {
 		asked = append(asked, query)
 		switch {
 		case strings.Contains(query, "revoked"):
-			return 0, mssql.Error{Number: 229, Message: "The SELECT permission was denied on the object 'revoked'"}
+			return nil, mssql.Error{Number: 229, Message: "The SELECT permission was denied on the object 'revoked'"}
 		case strings.Contains(query, "columns"):
-			return 0, mssql.Error{Number: 230, Message: "The SELECT permission was denied on the column 'id'"}
+			return nil, mssql.Error{Number: 230, Message: "The SELECT permission was denied on the column 'id'"}
 		case strings.Contains(query, "dropped"):
-			return 0, mssql.Error{Number: 208, Message: "Invalid object name 'sales.dropped'."}
+			return nil, mssql.Error{Number: 208, Message: "Invalid object name 'sales.dropped'."}
 		case strings.Contains(query, "locked"):
-			return 0, mssql.Error{Number: 1222, Message: "Lock request time out period exceeded."}
+			return nil, mssql.Error{Number: 1222, Message: "Lock request time out period exceeded."}
 		}
-		return 0, nil
+		return nil, nil
 	}).open(t)
 	got, err := sqlserverDenied(context.Background(), db, "sales", []string{"revoked", "columns", "dropped", "now_a_view"})
 	want := []Unavailable{{"revoked", "the user may no longer SELECT from it"}, {"columns", "the user may no longer SELECT from it"}}
@@ -97,16 +101,16 @@ func TestSQLServerDenied(t *testing.T) {
 // Oracle answers for a table that is gone as for one the user may not read,
 // so one it can't clear keeps its rows, and the sync says both could be.
 func TestOracleUnsure(t *testing.T) {
-	db := answeredDB(func(query string, args []any) (int, error) {
+	db := answeredDB(func(query string, args []any) ([][]driver.Value, error) {
 		switch {
 		case !strings.Contains(query, "AND NOT (ANY_TABLE)"):
-			return 0, fmt.Errorf("query %q leaves out the privilege on any table", query)
+			return nil, fmt.Errorf("query %q leaves out the privilege on any table", query)
 		case args[0] == "DOWN":
-			return 0, errors.New("ORA-03113: end-of-file on communication channel")
+			return nil, errors.New("ORA-03113: end-of-file on communication channel")
 		case args[0] == "SALES" && args[1] == "ORDERS.2026":
-			return 1, nil
+			return [][]driver.Value{{int64(1)}}, nil
 		}
-		return 0, nil // Oracle itself says it is gone
+		return nil, nil // Oracle itself says it is gone
 	}).open(t)
 	got, err := oracleUnsure(context.Background(), db, "ANY_TABLE", []string{"SALES.ORDERS.2026", "OWN.DROPPED"})
 	if err != nil || len(got) != 1 || got[0].Name != "SALES.ORDERS.2026" ||

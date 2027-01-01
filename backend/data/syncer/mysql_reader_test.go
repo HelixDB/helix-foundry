@@ -16,6 +16,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // mysqlDatabaseFixture is a syncer over a MySQL connector, on a plan that
@@ -110,4 +111,28 @@ INSERT INTO a VALUES (1); INSERT INTO b VALUES (1); INSERT INTO c VALUES (1)`, "
 		t.Fatalf("Run error = %v, want the sync refused", err)
 	}
 	tables("a", "c")
+}
+
+// Deleting a customer takes its orders with it, a cascade the binary log
+// says nothing of: the sync that reads the log must still leave the orders
+// stored as the source has them, and the next one reads changes again.
+func TestSyncerMySQLCascade(t *testing.T) {
+	f, _, exec := mysqlDatabaseFixture(t, fmt.Sprintf(`,"cdc":{"enabled":true,"server_id":%d}`, uint32(time.Now().UnixNano())|1),
+		`CREATE TABLE customers (id INT PRIMARY KEY); CREATE TABLE orders (id INT PRIMARY KEY, customer_id INT, FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE CASCADE);
+INSERT INTO customers VALUES (1), (2); INSERT INTO orders VALUES (10, 1), (11, 1), (20, 2)`, "GRANT SELECT ON DB.* TO USER; GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO USER")
+	holds := func(id string, mode model.ConnectorSyncMode, customers, orders []string) {
+		t.Helper()
+		if res := f.run(t, id); res.Mode != mode {
+			t.Fatalf("%s read in mode %s, want %s", id, res.Mode, mode)
+		}
+		if c, o := f.snapshotRows(t, "customers"), f.snapshotRows(t, "orders"); !slices.Equal(c, customers) || !slices.Equal(o, orders) {
+			t.Fatalf("customers = %v, orders = %v; want %v and %v", c, o, customers, orders)
+		}
+	}
+	holds("sync-1", model.ConnectorSyncFull, []string{`{"id": 1}`, `{"id": 2}`},
+		[]string{`{"id": 10, "customer_id": 1}`, `{"id": 11, "customer_id": 1}`, `{"id": 20, "customer_id": 2}`})
+	exec("DELETE FROM customers WHERE id = 1")
+	holds("sync-2", model.ConnectorSyncChanges, []string{`{"id": 2}`}, []string{`{"id": 20, "customer_id": 2}`})
+	exec("INSERT INTO orders VALUES (21, 2)")
+	holds("sync-3", model.ConnectorSyncChanges, []string{`{"id": 2}`}, []string{`{"id": 20, "customer_id": 2}`, `{"id": 21, "customer_id": 2}`})
 }
