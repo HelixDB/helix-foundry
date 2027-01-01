@@ -1074,14 +1074,11 @@ func TestSlackSync(t *testing.T) {
 			},
 		})
 		slackIntervals["users.list"] = 50 * time.Millisecond
+		start := time.Now()
 		if _, err := read(t, kind, "users"); err != nil {
 			t.Fatal(err)
 		}
-		for i := 1; i < len(at); i++ {
-			if gap := at[i].Sub(at[i-1]); gap < 40*time.Millisecond {
-				t.Fatalf("call %d came %s after the one before", i, gap)
-			}
-		}
+		pacedSince(t, start, at, 50*time.Millisecond)
 	})
 	// A snapshot over its row limit stops the read with the writer's error, which the syncer reports.
 	t.Run("stops at the writer's error", func(t *testing.T) {

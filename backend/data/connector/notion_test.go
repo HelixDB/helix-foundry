@@ -1592,6 +1592,7 @@ func TestNotionSync(t *testing.T) {
 		notionInterval = 50 * time.Millisecond
 		c := kind.client(notionTestSecret)
 		c.pace.SetLimit(rate.Inf) // as stepped up
+		start := time.Now()
 		for range 3 {
 			if _, _, err := c.do(ctx, "/v1/data_sources/ds_1/query", nil, map[string]any{}); err != nil {
 				t.Fatal(err)
@@ -1600,11 +1601,7 @@ func TestNotionSync(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for i := 1; i < len(queries); i++ {
-			if gap := queries[i].Sub(queries[i-1]); gap < 40*time.Millisecond {
-				t.Fatalf("query %d came %s after the one before", i, gap)
-			}
-		}
+		pacedSince(t, start, queries, 50*time.Millisecond)
 		if gap := others[1].Sub(queries[1]); gap > 30*time.Millisecond {
 			t.Fatalf("a request that isn't a query waited %s", gap)
 		}
@@ -1625,14 +1622,11 @@ func TestNotionSync(t *testing.T) {
 			return http.StatusOK, notionResults()
 		}})
 		notionInterval = 50 * time.Millisecond
+		start := time.Now()
 		if _, err := read(t, kind, "users"); err != nil {
 			t.Fatal(err)
 		}
-		for i := 1; i < len(at); i++ {
-			if gap := at[i].Sub(at[i-1]); gap < 40*time.Millisecond {
-				t.Fatalf("request %d came %s after the one before", i, gap)
-			}
-		}
+		pacedSince(t, start, at, 50*time.Millisecond)
 	})
 	t.Run("refuses a read Notion dropped the connection for", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
