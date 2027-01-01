@@ -66,6 +66,12 @@ func (k *mysqlKind) open(s DatabaseSettings, password string) *sql.DB {
 		// copy does too: a lagging replica would miss rows the stream reported.
 		cfg.DBName = vitessKeyspace(s.Database) + "@primary"
 	}
+	if k.gate(s) == nil {
+		// The server writes a TIMESTAMP, and reads one it compares with, in the
+		// session's zone and without saying which. PlanetScale's is UTC, and
+		// its vtgate holds a connection apart for each session that sets one.
+		cfg.Params = map[string]string{"time_zone": "'+00:00'"}
+	}
 	cfg.TLS = s.tlsConfig()
 	// No ReadTimeout: it bounds the silence before a statement's next byte,
 	// and a scan or a wait for a lock says nothing for as long as it takes.
