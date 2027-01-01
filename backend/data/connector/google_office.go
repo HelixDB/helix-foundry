@@ -627,14 +627,17 @@ func sheetText(ctx context.Context, z *zip.Reader, out *officeOutput) error {
 				s := int64(math.Round(n * 86400))
 				return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
 			}
-			if !show.date {
+			// mm:ss shows neither hours nor days: from a day on, the number says more.
+			if !show.date || show.seconds && !show.day && n >= 1 {
 				break
 			}
 			days, part := math.Modf(n)
 			early := epoch.Year() == 1899 && days > 0 && days <= 60
-			at := epoch.AddDate(0, 0, int(days)).Add(time.Duration(part * float64(24*time.Hour))).Round(time.Second)
+			at := epoch.AddDate(0, 0, int(days)).Add(time.Duration(part * float64(24*time.Hour)))
 			clock := "15:04"
-			if at.Second() != 0 || show.seconds { // 00:02 for mm:ss would read as seconds
+			if show.fraction {
+				at, clock = at.Round(time.Millisecond), "15:04:05.999"
+			} else if at = at.Round(time.Second); at.Second() != 0 || show.seconds { // 00:02 for mm:ss would read as seconds
 				clock = "15:04:05"
 			}
 			date := at.Format(time.DateOnly)
@@ -739,13 +742,15 @@ func officeClean(s string) string {
 }
 
 // officeShows is what a number format shows a number as: a duration, a date
-// or time, if that has a day, and if it is minutes and seconds.
-type officeShows struct{ elapsed, date, day, seconds bool }
+// or time, if that has a day, if it is minutes and seconds with no hour, and
+// if its seconds have a fraction.
+type officeShows struct{ elapsed, date, day, seconds, fraction bool }
 
 func officeShowsOf(id int, formats map[int]string) officeShows {
 	letters := officeLetters(formats[id])
 	return officeShows{elapsed: officeElapsed(id, formats), date: officeDate(id, formats), day: officeHasDay(id, formats),
-		seconds: id == 45 || id == 47 || strings.Contains(letters, "ss") && !strings.Contains(letters, "h")}
+		seconds:  id == 45 || id == 47 || strings.Contains(letters, "s") && !strings.Contains(letters, "h"),
+		fraction: id == 47 || strings.Contains(letters, "s.0")}
 }
 
 // officeHasDay reports a date format that shows a day or a year.
