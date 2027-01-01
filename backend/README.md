@@ -108,7 +108,12 @@ Set an RFC 3339 history start within PayPal’s rolling three-year transaction
 and balance retention. Omit the end to follow activity through three hours ago,
 the reporting delay. Foundry reads transactions in windows of no more than 31 days,
 500 per page. A window over PayPal’s 10,000-record limit is halved until it
-fits. A connection syncs at most once a day, and a start date that ages past
+fits, and one whose transactions change between two of its pages is read again,
+four times at most. Balances take one request a day of history: a retry of a sync
+that PayPal’s rate limit or an outage stopped goes on from the day it reached. A
+read PayPal refuses, or answers with what can’t be read, fails its own table,
+which keeps its rows; a rate limit, an outage and a rejected credential fail the
+sync. A connection syncs at most once a day, and a start date that ages past
 three years moves up with PayPal’s retention, so older rows leave the snapshot.
 PayPal lists only disputes updated
 within the last 180 days and Foundry asks by creation date, so older
