@@ -59,6 +59,7 @@ import {
   onReset,
   type Membership,
   hostedLimit,
+  LOCAL_TOKEN,
 } from "../state";
 import { aiUsedUp, allowanceRefusal } from "../allowance";
 import {
