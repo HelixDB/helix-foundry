@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -65,7 +66,12 @@ func (k *mysqlKind) open(s DatabaseSettings, password string) *sql.DB {
 		cfg.DBName = vitessKeyspace(s.Database) + "@primary"
 	}
 	cfg.TLS = s.tlsConfig()
-	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = 10*time.Second, 30*time.Second, 30*time.Second
+	// No ReadTimeout: it bounds the silence before a statement's next byte,
+	// and a scan or a wait for a lock says nothing for as long as it takes.
+	// The context ends a read instead, closing its connection, and the
+	// dialer's TCP keepalives (Go's own: a probe every 15 seconds, nine
+	// unanswered) end one whose server is gone.
+	cfg.Timeout, cfg.WriteTimeout = 10*time.Second, 30*time.Second
 	// Arguments go into the query text: Vitess (PlanetScale) reads a bound
 	// BIGINT UNSIGNED over 2^63 as negative, which finds no row by that key.
 	cfg.InterpolateParams = true
@@ -74,9 +80,26 @@ func (k *mysqlKind) open(s DatabaseSettings, password string) *sql.DB {
 		// NewConnector only fails on an invalid config, which Prepare rules out.
 		panic(err)
 	}
-	db := sql.OpenDB(connector)
+	db := sql.OpenDB(mysqlConnector{Connector: connector, within: mysqlConnectWithin})
 	db.SetMaxOpenConns(1)
 	return db
+}
+
+// mysqlConnectWithin bounds a connection's dial, TLS and sign-in together.
+const mysqlConnectWithin = 30 * time.Second
+
+// mysqlConnector bounds how long a connection takes to sign in, which no
+// statement's own slowness explains: a host that accepts the connection and
+// says nothing is refused, not waited for as long as a read may take.
+type mysqlConnector struct {
+	driver.Connector
+	within time.Duration
+}
+
+func (c mysqlConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.within)
+	defer cancel()
+	return c.Connector.Connect(ctx)
 }
 
 func (k *mysqlKind) Discover(ctx context.Context, src Source) (Discovery, error) {
@@ -281,10 +304,10 @@ func (k *mysqlKind) copyRows(ctx context.Context, src Source, table string, w Ro
 	if _, err := conn.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
 		return connectFailure(err)
 	}
+	// Closing the connection ends the read-only snapshot.
 	if _, err := conn.ExecContext(ctx, "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"); err != nil {
 		return connectFailure(err)
 	}
-	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }() // ends the read-only snapshot
 	if key == nil {
 		// No unique key to page by: one read, which a server's result cap may refuse.
 		return readAll()
