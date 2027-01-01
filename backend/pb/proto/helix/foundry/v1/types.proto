@@ -3414,6 +3414,62 @@ message FoundryUsageDay {
   int64 spent_usd_micros = 3;
 }
 
+// FoundryAIAllowance is how much of the AI a workspace's plan includes is
+// used, as a share of it: an amount is never said. What running work still
+// holds isn't counted until it is spent.
+message FoundryAIAllowance {
+  // 0 to 1000, and 1000 only once it is used up.
+  int32 used_permille = 1;
+  // When it starts over; unset when nothing says it will, as in a trial.
+  google.protobuf.Timestamp resets_at = 2;
+  FoundryAIPeriod period = 3;
+  // New work on Helix's key is refused (FOUNDRY_AI_ALLOWANCE_USED).
+  bool used_up = 4;
+  // What used it, largest first, adding up to used_permille: a kind of work
+  // that spent anything, were it under a thousandth. None when nothing was
+  // spent.
+  repeated FoundryAIShare shares = 5;
+  // New work runs on a key of the workspace's own, which isn't counted or
+  // refused.
+  bool own_key = 6;
+}
+
+// FoundryAIPeriod is what an allowance lasts.
+enum FoundryAIPeriod {
+  // A workspace whose plan ended before it had any.
+  FOUNDRY_AI_PERIOD_UNSPECIFIED = 0;
+  // The workspace's trial, once for all of it.
+  FOUNDRY_AI_PERIOD_TRIAL = 1;
+  // The billing period of the plan it pays for.
+  FOUNDRY_AI_PERIOD_BILLING = 2;
+  // A calendar month, UTC.
+  FOUNDRY_AI_PERIOD_MONTH = 3;
+}
+
+// FoundryAIShare is the part of the allowance one kind of work used.
+message FoundryAIShare {
+  FoundryAIWork work = 1;
+  // Of the whole allowance, as FoundryAIAllowance.used_permille is.
+  int32 used_permille = 2;
+}
+
+// FoundryAIWork is a kind of AI work as a person knows it.
+enum FoundryAIWork {
+  FOUNDRY_AI_WORK_UNSPECIFIED = 0;
+  // Questions people, their own agents and Founder ask.
+  FOUNDRY_AI_WORK_QUESTIONS = 1;
+  // Founder's replies, chat titles and suggestions, and company research.
+  FOUNDRY_AI_WORK_FOUNDER = 2;
+  // The steps of Foundry agents, and the questions they ask.
+  FOUNDRY_AI_WORK_AGENTS = 3;
+  // Documents read into ontologies, and scanned PDFs.
+  FOUNDRY_AI_WORK_LOADS = 4;
+  // Ontology drafts, subgraph plans, and their titles and advice.
+  FOUNDRY_AI_WORK_DRAFTS = 5;
+  // Use case runs' assessments, and review suggestions.
+  FOUNDRY_AI_WORK_CHECKS = 6;
+}
+
 // FoundryLimits are the fixed limits this deployment holds every workspace
 // to, read from its configuration and the backend's own constants: what
 // refuses or stops work past them. The monthly caps are FoundryUsageEntry's

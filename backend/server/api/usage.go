@@ -1,12 +1,20 @@
 package api
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/config"
+	foundryplan "github.com/helixdb/helix-foundry/backend/host/ports/plan"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
 
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"google.golang.org/grpc/codes"
@@ -26,7 +34,8 @@ import (
 // dollars, and titles no spend at all, so neither has an entry. Authz has
 // checked the caller may read the workspace. Loads' and questions' spend
 // also comes by UTC day (ListFoundryUsageDays), and the response carries
-// the fixed limits every workspace has (foundryLimits).
+// the fixed limits every workspace has (foundryLimits), and where it stands
+// with the AI its plan includes (aiAllowance).
 func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundryUsageRequest) (*foundryv1.FoundryUsageResponse, error) {
 	ws := req.GetWorkspaceId()
 	if ws == "" {
@@ -109,7 +118,124 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 	if deep != nil {
 		usage.Tasks = append(usage.Tasks, deep)
 	}
-	return &foundryv1.FoundryUsageResponse{Usage: usage, Limits: foundryLimits(&cfg, s.deps.Cfg.Host)}, nil
+	allowed, err := s.aiAllowance(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	return &foundryv1.FoundryUsageResponse{Usage: usage, Limits: foundryLimits(&cfg, s.deps.Cfg.Host), Ai: allowed}, nil
+}
+
+// aiAllowance is where the workspace stands with the AI its plan includes, by
+// the Status its refusals go by, so the two never disagree; nil where nothing
+// limits it.
+func (s *Service) aiAllowance(ctx context.Context, workspaceID string) (*foundryv1.FoundryAIAllowance, error) {
+	stands, err := s.deps.Allowance.Status(ctx, workspaceID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read how much AI the workspace has used: %v", err)
+	}
+	if stands == nil {
+		return nil, nil
+	}
+	resolver := &ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI, Plans: s.deps.AIPlans}
+	choice, err := resolver.Choice(ctx, workspaceID)
+	// A provider of its own that is paused or unreadable runs nothing.
+	runs := err == nil
+	if !runs && !errors.Is(err, ai.ErrNotConfigured) && !errors.Is(err, ai.ErrProRequired) && !errors.Is(err, ai.ErrSettingsUnreadable) {
+		return nil, status.Errorf(codes.Internal, "read whose AI key the workspace runs on: %v", err)
+	}
+	shares, err := aiShares(stands)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "share out the workspace's AI: %v", err)
+	}
+	out := &foundryv1.FoundryAIAllowance{
+		UsedPermille: aiUsedPermille(stands), Period: aiPeriod(stands.Plan.State), UsedUp: stands.UsedUp != nil, Shares: shares,
+		OwnKey: runs && choice.Source.Payer() != foundrymodel.AIPayerHelix,
+	}
+	if at := stands.Allowance.ResetsAt; at != nil {
+		out.ResetsAt = timestamppb.New(*at)
+	}
+	return out, nil
+}
+
+// aiUsedPermille is how much of the allowance is used, rounded down, so it is
+// 1000 only once it is used up.
+func aiUsedPermille(s *allowance.Status) int32 {
+	if s.UsedUp != nil {
+		return 1000
+	}
+	return int32(s.SpentMicros * 1000 / s.Allowance.Micros)
+}
+
+// aiShares splits aiUsedPermille over the kinds of work that spent anything,
+// by what each spent, largest first. What rounding down leaves goes a
+// thousandth each to the largest, which keeps them in order and adding up.
+func aiShares(s *allowance.Status) ([]*foundryv1.FoundryAIShare, error) {
+	spent := map[foundryv1.FoundryAIWork]int64{}
+	for work, micros := range s.ByWork {
+		row, ok := aiWorkRows[work]
+		if !ok {
+			return nil, fmt.Errorf("unknown AI work %q", work)
+		}
+		if micros > 0 {
+			spent[row] += micros
+		}
+	}
+	if len(spent) == 0 {
+		return nil, nil
+	}
+	rows := slices.SortedFunc(maps.Keys(spent), func(a, b foundryv1.FoundryAIWork) int {
+		return cmp.Or(cmp.Compare(spent[b], spent[a]), cmp.Compare(a, b))
+	})
+	used := aiUsedPermille(s)
+	shares, left := make([]*foundryv1.FoundryAIShare, len(rows)), used
+	for i, row := range rows {
+		share := int32(spent[row] * int64(used) / s.SpentMicros)
+		shares[i], left = &foundryv1.FoundryAIShare{Work: row, UsedPermille: share}, left-share
+	}
+	for i := range left {
+		shares[i].UsedPermille++
+	}
+	return shares, nil
+}
+
+// aiWorkRows are the kinds of work people read (FoundryAIWork), each of the
+// ledger's in one.
+var aiWorkRows = map[foundrymodel.AIWork]foundryv1.FoundryAIWork{
+	foundrymodel.AIWorkQuestion:      foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_QUESTIONS,
+	foundrymodel.AIWorkFounder:       foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_FOUNDER,
+	foundrymodel.AIWorkChatTitle:     foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_FOUNDER,
+	foundrymodel.AIWorkSuggestions:   foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_FOUNDER,
+	foundrymodel.AIWorkResearch:      foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_FOUNDER,
+	foundrymodel.AIWorkAgentStep:     foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_AGENTS,
+	foundrymodel.AIWorkAgentQuestion: foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_AGENTS,
+	foundrymodel.AIWorkLoad:          foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_LOADS,
+	foundrymodel.AIWorkDocumentRead:  foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_LOADS,
+	foundrymodel.AIWorkDraft:         foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_DRAFTS,
+	foundrymodel.AIWorkDraftTitle:    foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_DRAFTS,
+	foundrymodel.AIWorkPlanAdvice:    foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_DRAFTS,
+	foundrymodel.AIWorkAssessment:    foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_CHECKS,
+	foundrymodel.AIWorkReviewAdvice:  foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_CHECKS,
+}
+
+// aiPeriod is what the allowance of a workspace in state lasts; one that
+// ended says what it last had.
+func aiPeriod(state foundryplan.State) foundryv1.FoundryAIPeriod {
+	switch state := state.(type) {
+	case foundryplan.Trialing:
+		return foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_TRIAL
+	case foundryplan.Paid:
+		return foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_BILLING
+	case foundryplan.Included:
+		return foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_MONTH
+	case foundryplan.Ended:
+		switch state.Why.(type) {
+		case foundryplan.TrialOver:
+			return foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_TRIAL
+		case foundryplan.PaidOver:
+			return foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_BILLING
+		}
+	}
+	return foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_UNSPECIFIED
 }
 
 // usageDayTasks are the tasks whose spend splits by day.

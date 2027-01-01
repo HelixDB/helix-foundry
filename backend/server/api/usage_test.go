@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"testing"
 	"time"
 
@@ -13,9 +14,14 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/helixdb/helix-foundry/backend/config"
+	foundryplan "github.com/helixdb/helix-foundry/backend/host/ports/plan"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance"
+	"github.com/helixdb/helix-foundry/backend/workspace/allowance/allowancetest"
 )
 
 // usageStore answers the month's sums and days for ws-1 and none for any other
@@ -100,7 +106,7 @@ func usageService(store *usageStore) *Service {
 	cfg.Foundry.Ask.MonthlyUSD = 15
 	cfg.Foundry.Workflows.Assess.MonthlyUSD = 5
 	cfg.Foundry.Reviews.Advise.MonthlyUSD = 2
-	return &Service{deps: &runtimeDeps{DB: store, Cfg: &cfg}}
+	return &Service{deps: &runtimeDeps{DB: store, Cfg: &cfg, Allowance: allowance.NewMeter(cfg.Billing, nil, nil)}}
 }
 
 func TestGetFoundryUsage(t *testing.T) {
@@ -315,6 +321,196 @@ func TestGetFoundryUsage(t *testing.T) {
 			if status.Code(err) != codes.Internal {
 				t.Fatalf("%s: err = %v", sum, err)
 			}
+		}
+	})
+}
+
+// aiSums is a ledger that holds what each kind of work spent; err fails
+// reading it.
+type aiSums struct {
+	allowance.Ledger
+	spent map[foundrymodel.AIWork]int64
+	err   error
+}
+
+func (s aiSums) SumFoundryAISpend(context.Context, string, time.Time) (map[foundrymodel.AIWork]foundrymodel.AISpent, error) {
+	out := map[foundrymodel.AIWork]foundrymodel.AISpent{}
+	for work, micros := range s.spent {
+		// A running attempt counts for what it holds, which moves no bar.
+		out[work] = foundrymodel.AISpent{Micros: micros, CountedMicros: micros + 400_000}
+	}
+	return out, s.err
+}
+
+// A workspace's usage says how much of the AI its plan includes it has used,
+// what used it and when it starts over, as shares alone.
+func TestUsageSaysHowMuchAIIsUsed(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	end := now.Add(48 * time.Hour).UTC().Truncate(time.Second)
+	pro := &foundryplan.Plan{Code: "pro", DisplayName: "Pro", AutumnPlanID: "foundry-pro", Rank: 1, AIAllowanceMicros: 1_000_000}
+	paid := foundryplan.Status{Plan: pro, State: foundryplan.Paid{Start: now.Add(-time.Hour), End: end}}
+	billing := allowancetest.Billing()
+	billing.TrialAIAllowanceUSD = 2
+	// read is the allowance of a workspace on current that spent sums, its
+	// setting key, or the default's with none.
+	read := func(t *testing.T, billing config.Billing, current foundryplan.Status, sums aiSums, key *onOwnKey) (*foundryv1.FoundryAIAllowance, error) {
+		t.Helper()
+		svc := usageService(&usageStore{})
+		svc.deps.AIPlans = ai.NewPlans(&stubFoundryPlans{status: current})
+		svc.deps.AI, svc.deps.Allowance = hostedAI(t), allowance.NewMeter(billing, sums, svc.deps.AIPlans)
+		svc.deps.DB = onOwnKey{Store: svc.deps.DB, err: foundrystore.ErrNotFound}
+		if key != nil {
+			svc.deps.DB = onOwnKey{Store: &usageStore{}, key: key.key, err: key.err}
+		}
+		out, err := svc.GetFoundryUsage(ctx, &foundryv1.GetFoundryUsageRequest{WorkspaceId: "ws-1"})
+		return out.GetAi(), err
+	}
+	must := func(t *testing.T, current foundryplan.Status, spent map[foundrymodel.AIWork]int64) *foundryv1.FoundryAIAllowance {
+		t.Helper()
+		out, err := read(t, billing, current, aiSums{spent: spent}, nil)
+		if err != nil || out == nil {
+			t.Fatalf("ai = (%v, %v)", out, err)
+		}
+		return out
+	}
+	share := func(work foundryv1.FoundryAIWork, permille int32) *foundryv1.FoundryAIShare {
+		return &foundryv1.FoundryAIShare{Work: work, UsedPermille: permille}
+	}
+
+	// Each kind of the ledger's work is in the one row a person knows it by.
+	t.Run("folds the work into its rows", func(t *testing.T) {
+		got := must(t, paid, map[foundrymodel.AIWork]int64{
+			foundrymodel.AIWorkLoad: 250_000, foundrymodel.AIWorkDocumentRead: 50_000,
+			foundrymodel.AIWorkQuestion: 200_000, foundrymodel.AIWorkReviewAdvice: 0,
+			foundrymodel.AIWorkFounder: 60_000, foundrymodel.AIWorkChatTitle: 10_000, foundrymodel.AIWorkSuggestions: 10_000, foundrymodel.AIWorkResearch: 10_000,
+			foundrymodel.AIWorkDraft: 50_000, foundrymodel.AIWorkDraftTitle: 10_000, foundrymodel.AIWorkPlanAdvice: 10_000,
+			foundrymodel.AIWorkAgentStep: 30_000, foundrymodel.AIWorkAgentQuestion: 20_000, foundrymodel.AIWorkAssessment: 400,
+		})
+		want := &foundryv1.FoundryAIAllowance{UsedPermille: 710, ResetsAt: timestamppb.New(end), Period: foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_BILLING,
+			Shares: []*foundryv1.FoundryAIShare{
+				// The thousandth that rounding down leaves is the largest's.
+				share(foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_LOADS, 300), share(foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_QUESTIONS, 200),
+				share(foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_FOUNDER, 90), share(foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_DRAFTS, 70),
+				share(foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_AGENTS, 50), share(foundryv1.FoundryAIWork_FOUNDRY_AI_WORK_CHECKS, 0),
+			}}
+		if !proto.Equal(got, want) {
+			t.Fatalf("ai = %v\nwant %v", got, want)
+		}
+	})
+
+	// A kind of work nobody gave a row fails the read: nothing is guessed.
+	t.Run("knows every kind of work", func(t *testing.T) {
+		for _, work := range []foundrymodel.AIWork{foundrymodel.AIWorkQuestion, foundrymodel.AIWorkAgentQuestion, foundrymodel.AIWorkFounder,
+			foundrymodel.AIWorkAgentStep, foundrymodel.AIWorkChatTitle, foundrymodel.AIWorkSuggestions, foundrymodel.AIWorkResearch, foundrymodel.AIWorkLoad,
+			foundrymodel.AIWorkDocumentRead, foundrymodel.AIWorkDraft, foundrymodel.AIWorkDraftTitle, foundrymodel.AIWorkPlanAdvice,
+			foundrymodel.AIWorkAssessment, foundrymodel.AIWorkReviewAdvice} {
+			if got := must(t, paid, map[foundrymodel.AIWork]int64{work: 500_000}).GetShares(); len(got) != 1 || got[0].GetUsedPermille() != 500 {
+				t.Errorf("%s = %v", work, got)
+			}
+		}
+		if _, err := read(t, billing, paid, aiSums{spent: map[foundrymodel.AIWork]int64{"dreams": 1}}, nil); status.Code(err) != codes.Internal {
+			t.Errorf("unknown work: %v", err)
+		}
+	})
+
+	// Whatever was spent, the shares add up to the bar in order, and the bar
+	// is full only once the allowance is used up, and never past full.
+	t.Run("adds up", func(t *testing.T) {
+		works := []foundrymodel.AIWork{foundrymodel.AIWorkLoad, foundrymodel.AIWorkQuestion, foundrymodel.AIWorkFounder, foundrymodel.AIWorkDraft,
+			foundrymodel.AIWorkAgentStep, foundrymodel.AIWorkAssessment}
+		random := rand.New(rand.NewPCG(1, 2))
+		for range 2_000 {
+			spent, total := map[foundrymodel.AIWork]int64{}, int64(0)
+			for _, work := range works[:random.IntN(len(works)+1)] {
+				micros := random.Int64N(1 + random.Int64N(600_000))
+				spent[work], total = micros, total+micros
+			}
+			got := must(t, paid, spent)
+			sum, last := int32(0), int32(1000)
+			for _, s := range got.GetShares() {
+				if s.GetUsedPermille() > last || s.GetUsedPermille() < 0 {
+					t.Fatalf("%v: out of order in %v", spent, got)
+				}
+				sum, last = sum+s.GetUsedPermille(), s.GetUsedPermille()
+			}
+			if sum != got.GetUsedPermille() || got.GetUsedUp() != (total >= 1_000_000) || got.GetUsedUp() != (got.GetUsedPermille() == 1000) {
+				t.Fatalf("%v: %v", spent, got)
+			}
+		}
+	})
+	t.Run("is never more than full", func(t *testing.T) {
+		got := must(t, paid, map[foundrymodel.AIWork]int64{foundrymodel.AIWorkLoad: 7_000_000, foundrymodel.AIWorkQuestion: 3_000_000})
+		if got.GetUsedPermille() != 1000 || !got.GetUsedUp() || got.GetShares()[0].GetUsedPermille() != 700 || got.GetShares()[1].GetUsedPermille() != 300 {
+			t.Fatalf("ai = %v", got)
+		}
+		if got := must(t, paid, map[foundrymodel.AIWork]int64{foundrymodel.AIWorkLoad: 999_999}); got.GetUsedPermille() != 999 || got.GetUsedUp() {
+			t.Fatalf("a millionth short = %v", got)
+		}
+	})
+
+	// The period is the plan's state; nothing says when a trial's starts over.
+	t.Run("says what it lasts", func(t *testing.T) {
+		trial := foundryplan.Trialing{Start: now.Add(-time.Hour), End: end}
+		for name, c := range map[string]struct {
+			state    foundryplan.State
+			period   foundryv1.FoundryAIPeriod
+			permille int32
+			resets   bool
+		}{
+			"a trial":              {trial, foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_TRIAL, 250, false},
+			"a plan paid for":      {paid.State, foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_BILLING, 500, true},
+			"one ending unrenewed": {foundryplan.Paid{Start: now.Add(-time.Hour), End: end, Cancelling: true}, foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_BILLING, 500, false},
+			"the plan nobody buys": {foundryplan.Included{}, foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_MONTH, 500, true},
+			"a trial that is over": {foundryplan.Ended{Start: now.Add(-time.Hour), End: now, Why: foundryplan.TrialOver{}}, foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_TRIAL, 250, false},
+			"a plan that is over":  {foundryplan.Ended{Start: now.Add(-time.Hour), End: now, Why: foundryplan.PaidOver{}}, foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_BILLING, 500, false},
+			"never given a trial":  {foundryplan.Ended{Start: now, End: now, Why: foundryplan.PersonHadTrial{}}, foundryv1.FoundryAIPeriod_FOUNDRY_AI_PERIOD_UNSPECIFIED, 1000, false},
+		} {
+			got := must(t, foundryplan.Status{Plan: pro, State: c.state}, map[foundrymodel.AIWork]int64{foundrymodel.AIWorkLoad: 500_000})
+			if got.GetPeriod() != c.period || got.GetUsedPermille() != c.permille || (got.GetResetsAt() != nil) != c.resets {
+				t.Errorf("%s = %v", name, got)
+			}
+		}
+		none := must(t, foundryplan.Status{Plan: pro, State: foundryplan.Ended{Why: foundryplan.PersonHadTrial{}}}, nil)
+		if len(none.GetShares()) != 0 || !none.GetUsedUp() {
+			t.Errorf("no AI and nothing spent = %v", none)
+		}
+	})
+
+	t.Run("says whose key new work runs on", func(t *testing.T) {
+		half := aiSums{spent: map[foundrymodel.AIWork]int64{foundrymodel.AIWorkLoad: 500_000}}
+		for name, c := range map[string]struct {
+			current foundryplan.Status
+			key     *onOwnKey
+			own     bool
+		}{
+			"Helix's":                     {paid, nil, false},
+			"its own":                     {paid, &onOwnKey{key: savedClaude(t, aiKeyring(t), "cfg-1", ownKey)}, true},
+			"its own, paused off a plan":  {held("free"), &onOwnKey{key: savedClaude(t, aiKeyring(t), "cfg-1", ownKey)}, false},
+			"its own, settings no reader": {paid, &onOwnKey{key: &foundrymodel.FoundryAIConfig{ID: "cfg-1", Settings: []byte("{")}}, false},
+		} {
+			if got, err := read(t, billing, c.current, half, c.key); err != nil || got == nil || got.GetOwnKey() != c.own {
+				t.Errorf("%s = (%v, %v)", name, got, err)
+			}
+		}
+		if _, err := read(t, billing, paid, half, &onOwnKey{err: errors.New("mysql is away")}); status.Code(err) != codes.Internal {
+			t.Errorf("unread: %v", err)
+		}
+	})
+
+	t.Run("says nothing where nothing limits it", func(t *testing.T) {
+		later, install := billing, allowancetest.Billing()
+		later.AllowanceFrom = now.Add(time.Hour)
+		install.Plans[1].AutumnPlanID = ""
+		for name, b := range map[string]config.Billing{"before the day": later, "on an install": install} {
+			if got, err := read(t, b, paid, aiSums{err: errors.New("never read")}, nil); err != nil || got != nil {
+				t.Errorf("%s = (%v, %v)", name, got, err)
+			}
+		}
+	})
+	t.Run("fails when what was spent can't be read", func(t *testing.T) {
+		if _, err := read(t, billing, paid, aiSums{err: errors.New("mysql is away")}, nil); status.Code(err) != codes.Internal {
+			t.Errorf("err = %v", err)
 		}
 	})
 }

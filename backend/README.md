@@ -263,6 +263,8 @@ Everything that calls a model for a workspace opens one:
 - **An API source's documents** pause as they do at its own allowance: the set is marked skipped and the first sync with AI to spend catches up.
 - **Nothing else stops**: syncs, table loads, reads, dashboards, exports, and the load that takes withdrawn People enrichment out.
 
+`GetFoundryUsage` (`GET /v1/workspaces/{id}/foundry/usage`) says where a workspace stands as `ai` (`aiAllowance`, `server/api/usage.go`), from the same `Status` the refusals go by: how much is used in thousandths (1000 only once it is used up), what used it by kind of work as people know it (`aiWorkRows`: a new `model.AIWork` is given its row there), when it starts over, and whether new work runs on the workspace's own key. It never sends an amount, and is unset where nothing limits the workspace.
+
 Work that is `Held` goes back to its queue, or its caller is told to try again in a few minutes. A load on a key that isn't Helix's asks for all its job has left at once, and the load that takes withdrawn People enrichment out of a graph is `Always`. Not recorded, as no workspace's work costs anything by them: a model key's test, a ready-made sample draft, a turn on a person's own Claude Code or Codex, and the engine calls that read a graph or check a definition without a model.
 
 A question, a turn or a generation ended by anyone but its worker (a cancel, a deletion, a lease that ran out) is charged what the ledger says its attempts spent, never its cap and never nothing (`closeFoundryAISpendOf`).

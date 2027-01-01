@@ -12472,6 +12472,41 @@
       },
       "description": "FoundryAI is a workspace's AI setting."
     },
+    "v1FoundryAIAllowance": {
+      "type": "object",
+      "properties": {
+        "usedPermille": {
+          "type": "integer",
+          "format": "int32",
+          "description": "0 to 1000, and 1000 only once it is used up."
+        },
+        "resetsAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it starts over; unset when nothing says it will, as in a trial."
+        },
+        "period": {
+          "$ref": "#/definitions/v1FoundryAIPeriod"
+        },
+        "usedUp": {
+          "type": "boolean",
+          "description": "New work on Helix's key is refused (FOUNDRY_AI_ALLOWANCE_USED)."
+        },
+        "shares": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAIShare"
+          },
+          "description": "What used it, largest first, adding up to used_permille: a kind of work\nthat spent anything, were it under a thousandth. None when nothing was\nspent."
+        },
+        "ownKey": {
+          "type": "boolean",
+          "description": "New work runs on a key of the workspace's own, which isn't counted or\nrefused."
+        }
+      },
+      "description": "FoundryAIAllowance is how much of the AI a workspace's plan includes is\nused, as a share of it: an amount is never said. What running work still\nholds isn't counted until it is spent."
+    },
     "v1FoundryAIAnthropic": {
       "type": "object",
       "description": "Claude at api.anthropic.com."
@@ -12749,6 +12784,17 @@
       "type": "object",
       "description": "api.openai.com."
     },
+    "v1FoundryAIPeriod": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_AI_PERIOD_UNSPECIFIED",
+        "FOUNDRY_AI_PERIOD_TRIAL",
+        "FOUNDRY_AI_PERIOD_BILLING",
+        "FOUNDRY_AI_PERIOD_MONTH"
+      ],
+      "default": "FOUNDRY_AI_PERIOD_UNSPECIFIED",
+      "description": "FoundryAIPeriod is what an allowance lasts.\n\n - FOUNDRY_AI_PERIOD_UNSPECIFIED: A workspace whose plan ended before it had any.\n - FOUNDRY_AI_PERIOD_TRIAL: The workspace's trial, once for all of it.\n - FOUNDRY_AI_PERIOD_BILLING: The billing period of the plan it pays for.\n - FOUNDRY_AI_PERIOD_MONTH: A calendar month, UTC."
+    },
     "v1FoundryAIProbeState": {
       "type": "string",
       "enum": [
@@ -12812,6 +12858,34 @@
           "$ref": "#/definitions/v1FoundryAI"
         }
       }
+    },
+    "v1FoundryAIShare": {
+      "type": "object",
+      "properties": {
+        "work": {
+          "$ref": "#/definitions/v1FoundryAIWork"
+        },
+        "usedPermille": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Of the whole allowance, as FoundryAIAllowance.used_permille is."
+        }
+      },
+      "description": "FoundryAIShare is the part of the allowance one kind of work used."
+    },
+    "v1FoundryAIWork": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_AI_WORK_UNSPECIFIED",
+        "FOUNDRY_AI_WORK_QUESTIONS",
+        "FOUNDRY_AI_WORK_FOUNDER",
+        "FOUNDRY_AI_WORK_AGENTS",
+        "FOUNDRY_AI_WORK_LOADS",
+        "FOUNDRY_AI_WORK_DRAFTS",
+        "FOUNDRY_AI_WORK_CHECKS"
+      ],
+      "default": "FOUNDRY_AI_WORK_UNSPECIFIED",
+      "description": "FoundryAIWork is a kind of AI work as a person knows it.\n\n - FOUNDRY_AI_WORK_QUESTIONS: Questions people, their own agents and Founder ask.\n - FOUNDRY_AI_WORK_FOUNDER: Founder's replies, chat titles and suggestions, and company research.\n - FOUNDRY_AI_WORK_AGENTS: The steps of Foundry agents, and the questions they ask.\n - FOUNDRY_AI_WORK_LOADS: Documents read into ontologies, and scanned PDFs.\n - FOUNDRY_AI_WORK_DRAFTS: Ontology drafts, subgraph plans, and their titles and advice.\n - FOUNDRY_AI_WORK_CHECKS: Use case runs' assessments, and review suggestions."
     },
     "v1FoundryAccessChange": {
       "type": "object",
@@ -19016,6 +19090,10 @@
         "limits": {
           "$ref": "#/definitions/v1FoundryLimits",
           "description": "The fixed limits every workspace here has."
+        },
+        "ai": {
+          "$ref": "#/definitions/v1FoundryAIAllowance",
+          "description": "Where the workspace stands with the AI its plan includes. Unset where\nnothing limits it: on an install, before the day allowances decide\n(billing.autumn.foundry.allowance_from), and while its plan can't be\nread."
         }
       }
     },

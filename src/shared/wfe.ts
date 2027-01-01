@@ -609,8 +609,8 @@ export const FOUNDRY_PLAN_ENDED = "FOUNDRY_PLAN_ENDED";
 // GET /v1/workspaces/{workspaceId}/foundry/usage: the workspace's AI spend
 // this UTC calendar month by task, with each task's cap, as the caps count
 // it (spend on the workspace's own model key included), loads' and
-// questions' by day, and the fixed limits every workspace has. Any member
-// reads it.
+// questions' by day, the fixed limits every workspace has, and how much of
+// the AI its plan includes it has used. Any member reads it.
 // Amounts are millionths of a US dollar.
 
 /**
@@ -697,7 +697,55 @@ export type FoundryLimits = {
 export type FoundryUsageResponse = {
   usage?: FoundryUsage;
   limits?: FoundryLimits;
+  ai?: FoundryAIAllowance | null;
 };
+
+/**
+ * v1FoundryAIAllowance: how much of the AI the workspace's plan includes is
+ * used, as a share of it; no amount is ever sent. Unset where nothing limits
+ * it: on an install, before the day allowances decide, and while its plan
+ * can't be read. What running work still holds isn't in it.
+ */
+export type FoundryAIAllowance = {
+  // 0 to 1000, and 1000 only once it is used up.
+  usedPermille?: number;
+  // Unset when nothing says it starts over, as in a trial.
+  resetsAt?: string | null;
+  period?: FoundryAIPeriod;
+  // New work on Helix's key is refused (FOUNDRY_AI_ALLOWANCE_USED).
+  usedUp?: boolean;
+  // Largest first, adding up to usedPermille: a kind of work that spent
+  // anything, were it under a thousandth.
+  shares?: FoundryAIShare[];
+  // New work runs on a key of the workspace's own, neither counted nor
+  // refused.
+  ownKey?: boolean;
+};
+
+/** v1FoundryAIPeriod: UNSPECIFIED is a workspace whose plan ended before it
+ * had any. */
+export type FoundryAIPeriod =
+  | "FOUNDRY_AI_PERIOD_UNSPECIFIED"
+  | "FOUNDRY_AI_PERIOD_TRIAL"
+  | "FOUNDRY_AI_PERIOD_BILLING"
+  | "FOUNDRY_AI_PERIOD_MONTH";
+
+/** v1FoundryAIShare: the part of the whole allowance one kind of work used. */
+export type FoundryAIShare = {
+  work?: FoundryAIWork;
+  usedPermille?: number;
+};
+
+/** v1FoundryAIWork: agents' own questions are AGENTS, scanned PDFs LOADS,
+ * company research FOUNDER, and assessments and review suggestions CHECKS. */
+export type FoundryAIWork =
+  | "FOUNDRY_AI_WORK_UNSPECIFIED"
+  | "FOUNDRY_AI_WORK_QUESTIONS"
+  | "FOUNDRY_AI_WORK_FOUNDER"
+  | "FOUNDRY_AI_WORK_AGENTS"
+  | "FOUNDRY_AI_WORK_LOADS"
+  | "FOUNDRY_AI_WORK_DRAFTS"
+  | "FOUNDRY_AI_WORK_CHECKS";
 
 // ---------------------------------------------------------------- Workspace: audit log
 // GET /v1/workspaces/{workspaceId}/foundry/audit-events (Settings ›
