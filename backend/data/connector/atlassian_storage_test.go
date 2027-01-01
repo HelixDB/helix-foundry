@@ -47,6 +47,12 @@ func TestConfluenceMarkdown(t *testing.T) {
 		"a date, an empty time element, is its day": {
 			`<p>Ship <time datetime="2026-03-15" /> or <time datetime="2026-04-01"/>, not later.</p>`,
 			"Ship 2026-03-15 or 2026-04-01, not later."},
+		"a date in a table, in a task, with text of its own, and in code": {
+			`<table><tbody><tr><th>Due</th></tr><tr><td><time datetime="2026-03-15" /></td></tr></tbody></table>` +
+				`<ac:task-list><ac:task><ac:task-status>incomplete</ac:task-status><ac:task-body>ship <time datetime="2026-04-01" /></ac:task-body></ac:task></ac:task-list>` +
+				`<p>On <time datetime="2026-05-01">1 May</time><time /></p>` +
+				`<ac:structured-macro ac:name="code"><ac:plain-text-body><![CDATA[<time datetime="2026-06-01" />]]></ac:plain-text-body></ac:structured-macro>`,
+			"| Due        |\n|------------|\n| 2026-03-15 |\n\n- [ ] ship 2026-04-01\n\nOn 1 May\n\n```\n<time datetime=\"2026-06-01\" />\n```"},
 		"links by what they name": {
 			`<p><ac:link><ri:page ri:content-title="Onboarding" /><ac:plain-text-link-body><![CDATA[the guide]]></ac:plain-text-link-body></ac:link>, ` +
 				`<ac:link><ri:page ri:content-title="Runbook"/></ac:link>, <ac:link><ri:attachment ri:filename="plan.pdf"/></ac:link>, ` +
