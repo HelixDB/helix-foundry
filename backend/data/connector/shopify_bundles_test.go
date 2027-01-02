@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -29,8 +30,8 @@ func TestShopifyBundles(t *testing.T) {
 	t.Run("the table", func(t *testing.T) {
 		got, _ := json.Marshal(shopifyTableNamed(shopifyTestComponents).table())
 		want, _ := json.Marshal(Table{Name: shopifyTestComponents, Dense: true,
-			PrimaryKey: []string{"product_variant_id", "component_variant_id"},
-			Columns: []Column{{Name: "product_variant_id", Type: "string"}, {Name: "component_variant_id", Type: "string"},
+			PrimaryKey: []string{"product_variant_id", "component_variant_id", "id"},
+			Columns: []Column{{Name: "id", Type: "string"}, {Name: "product_variant_id", Type: "string"}, {Name: "component_variant_id", Type: "string"},
 				{Name: "quantity", Type: "number", Nullable: true}},
 			ForeignKeys: []ForeignKey{foreignKey("product_variant_id", "product_variants", "id"),
 				foreignKey("component_variant_id", "product_variants", "id")}})
@@ -38,7 +39,26 @@ func TestShopifyBundles(t *testing.T) {
 			t.Errorf("table = %s\nwant %s", got, want)
 		}
 	})
-	t.Run("a row for every bundle variant and component", func(t *testing.T) {
+	t.Run("a bundle that holds one variant as two components", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.bulk[shopifyTestComponents] = shopifyTestBundle(1, 11, "12 1", "13 1", "12 2")
+		got, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), shopifyTestComponents)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quantities := map[any][]string{}
+		for _, row := range got[shopifyTestComponents] {
+			quantities[row["component_variant_id"]] = append(quantities[row["component_variant_id"]], fmt.Sprint(row["id"], " ", row["quantity"]))
+		}
+		want := map[any][]string{
+			"gid://shopify/ProductVariant/12": {"gid://shopify/ProductVariantComponent/11000 1", "gid://shopify/ProductVariantComponent/11002 2"},
+			"gid://shopify/ProductVariant/13": {"gid://shopify/ProductVariantComponent/11001 1"},
+		}
+		if !maps.EqualFunc(quantities, want, slices.Equal) {
+			t.Errorf("components = %v, want %v", quantities, want)
+		}
+	})
+	t.Run("a row for every component of a bundle variant", func(t *testing.T) {
 		s := shopifyFullStore(t)
 		// More components than a page of any read holds, of one bundle; a
 		// variant two bundles hold; and a variant of a bundle product that
@@ -57,9 +77,9 @@ func TestShopifyBundles(t *testing.T) {
 			t.Fatalf("%d rows, want 301", len(rows))
 		}
 		for i, row := range rows {
-			want := fmt.Sprintf("map[component_variant_id:gid://shopify/ProductVariant/%d product_variant_id:gid://shopify/ProductVariant/11 quantity:%d]", 1000+i, i%7+1)
+			want := fmt.Sprintf("map[component_variant_id:gid://shopify/ProductVariant/%d id:gid://shopify/ProductVariantComponent/11%03d product_variant_id:gid://shopify/ProductVariant/11 quantity:%d]", 1000+i, i, i%7+1)
 			if i == 300 {
-				want = "map[component_variant_id:gid://shopify/ProductVariant/1000 product_variant_id:gid://shopify/ProductVariant/21 quantity:12]"
+				want = "map[component_variant_id:gid://shopify/ProductVariant/1000 id:gid://shopify/ProductVariantComponent/21000 product_variant_id:gid://shopify/ProductVariant/21 quantity:12]"
 			}
 			if fmt.Sprint(row) != want {
 				t.Fatalf("row %d = %v, want %s", i, row, want)
@@ -147,7 +167,7 @@ func TestShopifyBundlesUnavailable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		const want = `[{"component_variant_id":"gid://shopify/ProductVariant/102","product_variant_id":"gid://shopify/ProductVariant/101","quantity":2}]`
+		const want = `[{"component_variant_id":"gid://shopify/ProductVariant/102","id":"gid://shopify/ProductVariantComponent/103","product_variant_id":"gid://shopify/ProductVariant/101","quantity":2}]`
 		if got, _ := json.Marshal(findTable(t, d, shopifyTestComponents).Preview); string(got) != want {
 			t.Errorf("preview = %s, want %s", got, want)
 		}
@@ -163,7 +183,7 @@ func shopifyTestBundlePage(variant string) string {
 }
 
 // A read of the components that fails, takes too long or holds what can't be
-// one row a pair fails its table alone: the variants and transfers are written.
+// one row a component fails its table alone: the variants and transfers are written.
 func TestShopifyBundlesFailAlone(t *testing.T) {
 	for name, c := range map[string]struct {
 		set func(*shopifyStore)
@@ -189,8 +209,8 @@ func TestShopifyBundlesFailAlone(t *testing.T) {
 			s.bulk[shopifyTestComponents] = strings.Replace(shopifyTestBundle(1, 11, "12 1"), `{"id":"gid://shopify/ProductVariant/12"}`, "null", 1)
 		}, "without its component_variant_id"},
 		"a component listed twice": {func(s *shopifyStore) {
-			s.bulk[shopifyTestComponents] = shopifyTestBundle(1, 11, "12 1", "13 1", "12 2")
-		}, "listed gid://shopify/ProductVariant/11 with gid://shopify/ProductVariant/12 twice"},
+			s.bulk[shopifyTestComponents] = strings.Replace(shopifyTestBundle(1, 11, "12 1", "13 1", "12 1"), "ProductVariantComponent/11002", "ProductVariantComponent/11000", 1)
+		}, "listed gid://shopify/ProductVariant/11 with gid://shopify/ProductVariant/12 with gid://shopify/ProductVariantComponent/11000 twice"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := shopifyFullStore(t)

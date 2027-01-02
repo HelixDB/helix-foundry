@@ -103,7 +103,8 @@ type shopifyFakeStore struct {
 	// their files lack them.
 	lostTransactions int
 	// components are the bundles': "variant component" to its quantity, 0 one
-	// that names no variant. Each variant has its product's number.
+	// that names no variant. A third word sets a component of the same variant
+	// apart. Each variant has its product's number.
 	components map[string]int
 	// deniedComponents refuses the app the read of them.
 	deniedComponents bool
@@ -232,6 +233,7 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 		written := map[string]bool{}
 		for _, pair := range slices.Sorted(maps.Keys(s.components)) {
 			bundle, component, _ := strings.Cut(pair, " ")
+			component, position, _ := strings.Cut(component, " ")
 			if !written[bundle] {
 				written[bundle] = true
 				line(`{"__typename":"Product","id":"gid://shopify/Product/%s"}`, bundle)
@@ -241,8 +243,8 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 			if s.components[pair] == 0 {
 				variant = "null"
 			}
-			line(`{"__typename":"ProductVariantComponent","id":"gid://shopify/ProductVariantComponent/%s%s","quantity":%d,"productVariant":%s,"__parentId":"gid://shopify/ProductVariant/%s"}`,
-				bundle, component, s.components[pair], variant, bundle)
+			line(`{"__typename":"ProductVariantComponent","id":"gid://shopify/ProductVariantComponent/%s%s%s","quantity":%d,"productVariant":%s,"__parentId":"gid://shopify/ProductVariant/%s"}`,
+				bundle, component, position, s.components[pair], variant, bundle)
 		}
 	case strings.HasPrefix(query, "{ products"):
 		each(s.products, func(n int, o shopifyObject) {
@@ -2049,23 +2051,27 @@ func TestShopifyBundles(t *testing.T) {
 				defer s.mu.Unlock()
 				s.components = components
 			}
-			want := func(rows ...string) {
+			held := func(rows ...string) {
 				t.Helper()
 				var got []string
 				if f.store.tables[table].RowCount > 0 {
 					for _, raw := range f.snapshotRows(t, table) {
-						got = append(got, strings.NewReplacer("gid://shopify/ProductVariant/", "", `"`, "").Replace(raw))
+						got = append(got, strings.NewReplacer("gid://shopify/ProductVariantComponent/", "", "gid://shopify/ProductVariant/", "", `"`, "").Replace(raw))
 					}
 				}
 				if slices.Sort(got); !slices.Equal(got, rows) {
 					t.Fatalf("components = %q, want %q", got, rows)
 				}
+			}
+			want := func(rows ...string) {
+				t.Helper()
+				held(rows...)
 				if got := f.snapshotRows(t, "product_variants"); len(got) != 3 {
 					t.Fatalf("product_variants = %v, want 3", got)
 				}
 			}
 			row := func(bundle, component, quantity int) string {
-				return fmt.Sprintf("{component_variant_id:%d,product_variant_id:%d,quantity:%d}", component, bundle, quantity)
+				return fmt.Sprintf("{component_variant_id:%d,id:%d%d,product_variant_id:%d,quantity:%d}", component, bundle, component, bundle, quantity)
 			}
 			sync := func(id string, changed bool) {
 				t.Helper()
@@ -2086,6 +2092,40 @@ func TestShopifyBundles(t *testing.T) {
 			sync("sync-edited", true)
 			want(row(1, 2, 5), row(3, 2, 1))
 
+			// A table stored before it had the components' ids, in its rows, its
+			// columns or its key, by a bundle that now holds one variant three times.
+			old := f.snapshotRows(t, table)
+			for i, raw := range old {
+				var fields map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(raw), &fields); err != nil || fields["id"] == nil {
+					t.Fatalf("row = %s, %v", raw, err)
+				}
+				delete(fields, "id")
+				b, _ := json.Marshal(fields)
+				old[i] = string(b)
+			}
+			f.storeRows(table, old)
+			var columns []connector.Column
+			if err := json.Unmarshal(f.store.tables[table].Columns, &columns); err != nil {
+				t.Fatal(err)
+			}
+			columns = slices.DeleteFunc(columns, func(c connector.Column) bool { return c.Name == "id" })
+			f.store.tables[table].Columns, _ = json.Marshal(columns)
+			f.store.tables[table].PrimaryKey = json.RawMessage(`["product_variant_id","component_variant_id"]`)
+			set(map[string]int{"1 2": 1, "1 2 1": 1, "1 2 2": 1, "3 2": 1})
+			sync("sync-positions", true)
+			position := func(id string) string {
+				return strings.Replace(row(1, 2, 1), "id:12,", "id:"+id+",", 1)
+			}
+			want(position("12"), position("121"), position("122"), row(3, 2, 1))
+			if key := string(f.store.tables[table].PrimaryKey); key != `["product_variant_id","component_variant_id","id"]` {
+				t.Fatalf("key = %s", key)
+			}
+			sync("sync-positions-same", false)
+			set(map[string]int{"1 2": 5, "3 2": 1})
+			sync("sync-position-out", true)
+			want(row(1, 2, 5), row(3, 2, 1))
+
 			for name, broken := range map[string]func(){
 				"denied":     func() { s.deniedComponents = true },
 				"no variant": func() { s.components = map[string]int{"1 2": 7, "1 3": 0} },
@@ -2101,6 +2141,7 @@ func TestShopifyBundles(t *testing.T) {
 				if got := f.snapshotRows(t, "product_variants"); len(got) != 4 {
 					t.Fatalf("%s: product_variants = %v, want 4", name, got)
 				}
+				held(row(1, 2, 5), row(3, 2, 1))
 				s.mu.Lock()
 				s.deniedComponents, s.components = false, map[string]int{"1 2": 5, "3 2": 1}
 				delete(s.products, 4)

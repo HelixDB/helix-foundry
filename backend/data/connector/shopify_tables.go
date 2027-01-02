@@ -499,10 +499,12 @@ var shopifyTables = []shopifyTable{
 			// also one an app puts together at checkout, which lists none.
 			shopifyBool("requires_components", "requiresComponents"),
 			shopifyStr("created_at", "createdAt"), shopifyStr("updated_at", "updatedAt")}},
-	{name: shopifyVariantComponents, key: []string{"product_variant_id", "component_variant_id"},
+	// A bundle can hold one variant as several components, each with an id and
+	// a quantity of its own.
+	{name: shopifyVariantComponents, key: []string{"product_variant_id", "component_variant_id", "id"},
 		fks: []ForeignKey{foreignKey("product_variant_id", "product_variants", "id"),
 			foreignKey("component_variant_id", "product_variants", "id")},
-		columns: []shopifyColumn{shopifyParent("product_variant_id"), shopifyStr("component_variant_id", "productVariant.id"),
+		columns: []shopifyColumn{shopifyID, shopifyParent("product_variant_id"), shopifyStr("component_variant_id", "productVariant.id"),
 			shopifyNum("quantity", "quantity")}},
 	{name: "inventory_items",
 		columns: []shopifyColumn{shopifyID, shopifyStr("sku", "sku"), shopifyBool("tracked", "tracked"),

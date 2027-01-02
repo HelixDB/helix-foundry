@@ -373,9 +373,15 @@ func TestReadModeOfAnUnfinishedRead(t *testing.T) {
 // version of its kind wrote it.
 func (f fixture) storeRow(t *testing.T, table, row string) {
 	t.Helper()
+	f.storeRows(table, append(f.snapshotRows(t, table), row))
+}
+
+// storeRows replaces the snapshot of a stored table, as an earlier version of
+// its kind wrote it.
+func (f fixture) storeRows(table string, rows []string) {
 	var stored bytes.Buffer
 	zw := gzip.NewWriter(&stored)
-	_, _ = zw.Write([]byte(strings.Join(append(f.snapshotRows(t, table), row), "\n") + "\n"))
+	_, _ = zw.Write([]byte(strings.Join(rows, "\n") + "\n"))
 	_ = zw.Close()
 	f.snapshots.objects[f.store.tables[table].S3Key] = stored.Bytes()
 	f.store.tables[table].ContentDigest = []byte("another")

@@ -2540,10 +2540,10 @@ describe("testing and creating", () => {
       "balance_transactions",
       "disputes",
     ]);
-    // Each keyed by id, but a bundle's components, by their two variants.
+    // Each keyed by id, but a bundle's components, by their two variants too.
     const { product_variant_components, ...others } = keys(all);
     expect(product_variant_components).toBe(
-      "product_variant_id+component_variant_id",
+      "product_variant_id+component_variant_id+id",
     );
     expect(new Set(Object.values(others))).toEqual(new Set(["id"]));
     expect(links(all, "product_variant_components")).toEqual([
