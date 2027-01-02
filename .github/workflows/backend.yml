@@ -1,9 +1,13 @@
-# The backend's slow jobs: its tests against MySQL and PostgreSQL, and its
-# image, on changes to backend/. backend-check.yml runs the fast checks on
-# every change.
+# The backend's slow job: its tests against MySQL, PostgreSQL and the other
+# test databases, on changes to backend/. backend-check.yml runs the fast
+# checks (and the image's static build) on every pull request, and
+# foundry-image.yml builds and starts the image itself.
 name: Backend
 on:
+  # Pushes only to dev and main: a pull request's
+  # commits run once, on pull_request. Any other branch can be run by hand.
   push:
+    branches: [dev, main]
     paths:
       - backend/**
       - .github/workflows/backend.yml
@@ -11,6 +15,7 @@ on:
     paths:
       - backend/**
       - .github/workflows/backend.yml
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to the same pull request cancels the run it replaces.
@@ -46,8 +51,3 @@ jobs:
           FOUNDRY_TEST_MAILPIT: http://127.0.0.1:8025
           FOUNDRY_TEST_SMTP_STARTTLS: localhost:1026
           FOUNDRY_TEST_MAILPIT_STARTTLS: http://127.0.0.1:8026
-  image:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - run: docker build --tag helix-foundry/foundry:ci .

@@ -28,9 +28,12 @@ const env = { ...mockEnv(e2ePorts), NEXT_DIST_DIR: ".next-e2e" },
 export default defineConfig({
   testDir: "tests/e2e",
   timeout: 60_000,
-  // The mock WFE holds one shared state.
+  // The mock WFE holds one shared state, so one worker runs the tests in
+  // turn, each from a freshly reset mock (the `fresh` fixtures). Tests rather
+  // than whole files are split across CI's shards (--shard), so a long file
+  // no longer holds up one shard.
   workers: 1,
-  fullyParallel: false,
+  fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
