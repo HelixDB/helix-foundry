@@ -44,23 +44,42 @@ import (
 // Migrate applies the directory's migrations, then Foundry's (which keep
 // goose's default version table, goose_db_version, as a hosted deployment's
 // do). Each set records its own versions, so a re-run applies only what is
-// new.
+// new. Canceling ctx stops between migrations, not within one.
 func Migrate(ctx context.Context, db *sql.DB) error {
 	dir, err := directorymigrations.Provider(db)
 	if err != nil {
 		return err
 	}
-	if _, err := dir.Up(ctx); err != nil {
+	if err := migrateUp(ctx, dir); err != nil {
 		return fmt.Errorf("directory migrations: %w", err)
 	}
 	foundry, err := goose.NewProvider(goose.DialectMySQL, db, foundrymigrations.FS)
 	if err != nil {
 		return fmt.Errorf("foundry migrations: %w", err)
 	}
-	if _, err := foundry.Up(ctx); err != nil {
+	if err := migrateUp(ctx, foundry); err != nil {
 		return fmt.Errorf("foundry migrations: %w", err)
 	}
 	return nil
+}
+
+// migrateUp applies p's pending migrations one at a time. MySQL finishes a
+// schema change its client gave up on, so a running migration must not be
+// canceled: it would change the schema without being recorded, and fail on
+// every later run.
+func migrateUp(ctx context.Context, p *goose.Provider) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, err := p.UpByOne(context.WithoutCancel(ctx))
+		if errors.Is(err, goose.ErrNoNextVersion) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 // Workspaces is the directory's workspaces table as Foundry's store reads
