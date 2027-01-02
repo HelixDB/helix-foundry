@@ -13,8 +13,8 @@ import (
 	"time"
 )
 
-// restOffsetBody serves a report of three pages of one row for each range its
-// POST body asks for, paged by body.pagination.offset.
+// restOffsetBody serves a report of a page of two rows and one of one for each
+// range its POST body asks for, paged by body.pagination.offset.
 func restOffsetBody(t *testing.T, window, fault string) (*restKind, Source, *[]string) {
 	t.Helper()
 	var bodies []string
@@ -38,13 +38,18 @@ func restOffsetBody(t *testing.T, window, fault string) (*restKind, Source, *[]s
 		case fault == "ignored":
 			offset = 0
 		}
-		_, _ = io.WriteString(w, `{"results":[{"date":"`+body.Range[0]+`","n":`+strconv.Itoa(offset)+`}],"meta":{"total_rows":`+strconv.Itoa(total)+`}}`)
+		row := func(n int) string { return `{"date":"` + body.Range[0] + `","n":` + strconv.Itoa(n) + `}` }
+		rows := row(offset)
+		if offset == 0 {
+			rows += "," + row(1)
+		}
+		_, _ = io.WriteString(w, `{"results":[`+rows+`],"meta":{"total_rows":`+strconv.Itoa(total)+`}}`)
 	}))
 	t.Cleanup(server.Close)
 	return &restKind{http: server.Client()}, Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",
 	  "root":{"name":"visits","path":"/query","method":"REPORT_POST","rows":"results","key":["date","n"],"total_rows":"meta.total_rows",
 	    "pagination":{"offset_body_path":"pagination.offset"},
-	    "body":{"seed":9007199254740993,"date_range":["{from}","{through}"],"pagination":{"limit":1}}},
+	    "body":{"seed":9007199254740993,"date_range":["{from}","{through}"],"pagination":{"limit":2}}},
 	  "window":{"days":30,"column":"date","completed_days":true` + window + `}}`)}, &bodies
 }
 
@@ -69,12 +74,12 @@ func TestRESTOffsetInBody(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || len(sink.dates) != 3*tc.parts || len(*bodies) != 3*tc.parts {
+			if err != nil || len(sink.dates) != 3*tc.parts || len(*bodies) != 2*tc.parts {
 				t.Fatalf("rows %v, %d requests, err %v", sink.dates, len(*bodies), err)
 			}
-			for part := range slices.Chunk(*bodies, 3) {
-				for i, offset := range []string{"", `,"offset":1`, `,"offset":2`} {
-					want := strings.Replace(part[0], `"limit":1`, `"limit":1`+offset, 1)
+			for part := range slices.Chunk(*bodies, 2) {
+				for i, offset := range []string{"", `,"offset":2`} {
+					want := strings.Replace(part[0], `"limit":2`, `"limit":2`+offset, 1)
 					if part[i] != want || !strings.Contains(part[i], "9007199254740993") {
 						t.Errorf("body %d = %s, want %s", i, part[i], want)
 					}

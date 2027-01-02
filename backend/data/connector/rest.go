@@ -446,7 +446,7 @@ func (s restStream) validate(at string, parentKey []string) error {
 			cursored && (len(p.CursorParams) == 0 || p.HasMore == "") {
 			return invalid("REST definition field %s.pagination needs one complete REST pagination mode: cursor_params with has_more, or page_param with page_path and total_pages, offset_param or offset_body_path with total_rows, or next_link", at)
 		}
-		if _, used := s.Query[p.OffsetParam]; offset && used {
+		if _, used := s.Query[p.OffsetParam]; p.OffsetParam != "" && used {
 			return invalid("the REST offset parameter must not also be in the fixed query")
 		}
 		if path := p.OffsetBodyPath; path != "" {
