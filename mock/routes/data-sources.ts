@@ -12802,31 +12802,65 @@ function restCounted(p: RestStream["pagination"]) {
   return !!(p?.page_param || p?.offset_param || p?.offset_body_path);
 }
 
-// rest.go's checks of pagination.offset_body_path.
+// rest.go's checks of pagination.offset_body_path. Unset, null and "" leave
+// the other pagination modes to the server.
 function restOffsetBodyError({ root, child }: RestDefinition) {
   for (const [at, t] of [
     ["root", root],
     ["child", child],
   ] as const) {
-    const p = t?.pagination;
-    if (!p?.offset_body_path) continue;
+    const p = t?.pagination as Record<string, unknown> | undefined,
+      path: unknown = p?.offset_body_path;
+    if (!t || !p || path === undefined || path === null || path === "")
+      continue;
+    const field = `REST definition field ${at}.pagination`;
+    if (typeof path !== "string")
+      return `${field}.offset_body_path must be text`;
     if (p.offset_param)
-      return `REST definition field ${at}.pagination takes one of offset_param and offset_body_path`;
-    const steps = p.offset_body_path.split(".");
-    let value: unknown =
-      (t as RestStream & { method?: string }).method === "REPORT_POST" &&
-      t?.body;
-    const reached = steps.every((step, i) => {
-      if (!step || typeof value !== "object" || !value || Array.isArray(value))
-        return false;
-      const next = (value as Record<string, unknown>)[step];
-      if (i === steps.length - 1) return next === undefined;
-      value = next === undefined ? {} : next;
-      return true;
-    });
-    if (!reached)
-      return `REST definition field ${at}.pagination.offset_body_path must be a path in a REPORT_POST body that runs through only objects to a field the body doesn't set`;
+      return `${field} takes one of offset_param and offset_body_path`;
+    const { cursor_param, method } = t as RestStream & {
+      cursor_param?: string;
+      method?: string;
+    };
+    const other = [
+      "page_param",
+      "page_path",
+      "total_pages",
+      "has_more",
+      "allow_boundary_overlap",
+      "next_link",
+    ].some((name) => p[name]);
+    if (
+      other ||
+      cursor_param ||
+      Object.keys(p.cursor_params ?? {}).length ||
+      !t.total_rows
+    )
+      return `${field} needs one complete REST pagination mode: cursor_params with has_more, or page_param with page_path and total_pages, offset_param or offset_body_path with total_rows, or next_link`;
+    if (
+      at !== "root" ||
+      method !== "REPORT_POST" ||
+      !restOffsetPathFree(t.body, path)
+    )
+      return `${field}.offset_body_path must be a path in a REPORT_POST body that runs through only objects to a field the body doesn't set`;
   }
+}
+
+// rest.go's restResponsePath and restBodyWithOffset: at most 255 bytes and 16
+// steps, through objects, to a field the body doesn't set.
+function restOffsetPathFree(body: unknown, path: string) {
+  const steps = path.split(".");
+  if (new TextEncoder().encode(path).length > 255 || steps.length > 16)
+    return false;
+  let value = body;
+  return steps.every((step, i) => {
+    if (!step || typeof value !== "object" || !value || Array.isArray(value))
+      return false;
+    const set = Object.hasOwn(value, step);
+    if (i === steps.length - 1) return !set;
+    value = set ? (value as Record<string, unknown>)[step] : {};
+    return true;
+  });
 }
 
 // rest.go's checks of empty_keys; a child is keyed by its parent's key too.

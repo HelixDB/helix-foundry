@@ -96,6 +96,8 @@ func TestRESTOffsetInBodyDefinition(t *testing.T) {
 		{"taken", post + `"body":{"page":{"offset":0}},` + at("page.offset"), "only objects"},
 		{"empty step", post + `"body":{},` + at("page..offset"), "only objects"},
 		{"without a body", `"total_rows":"total",` + at("offset"), "only objects"},
+		{"from alone", post + `"body":{"since":"{from}"},` + at("offset") + `},"window":{"days":30,"column":"id","backfill_from":"2024-01-01"`, "needs cursor or next_link pagination"},
+		{"not text", post + `"body":{},"pagination":{"offset_body_path":0}`, "offset_body_path must be text"},
 		{"without a total", `"method":"REPORT_POST","body":{},` + at("offset"), "one complete REST pagination mode"},
 		{"with next_link", post + `"body":{},"pagination":{"offset_body_path":"offset","next_link":"next"}`, "one complete REST pagination mode"},
 	} {
