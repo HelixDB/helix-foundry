@@ -2345,6 +2345,14 @@ export const dataRoutes: MockRoute[] = [
               "create a new connection to change the Microsoft Ads account",
             );
           if (
+            c.kind === "amazon_seller" &&
+            target(tested.source.settings) !== target(c.source.settings)
+          )
+            return fail(
+              "INVALID_ARGUMENT",
+              "create a new connection to change the Amazon region or app",
+            );
+          if (
             kept &&
             target(tested.source.settings) !== target(c.source.settings)
           )

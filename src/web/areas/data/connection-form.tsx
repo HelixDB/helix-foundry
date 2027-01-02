@@ -904,19 +904,10 @@ export function ConnectionForm({
       !!storedShopify &&
       (shopifyStore(form.shop) !== shopifyStore(storedShopify.shop || "") ||
         form.clientId.trim() !== (storedShopify.clientId || ""));
-  // An Amazon secret pair belongs to its region and app: another one takes
-  // its own.
-  const storedAmazon =
-      stored && "amazonSeller" in stored ? stored.amazonSeller : undefined,
-    amazonMoved =
-      form.kind === "amazon_seller" &&
-      !!storedAmazon &&
-      (form.region !== storedAmazon.region ||
-        form.clientId.trim() !== storedAmazon.clientId),
-    // Its client secret and refresh token go together: one asks for both.
-    amazonPair =
-      form.kind === "amazon_seller" &&
-      (!!form.clientSecret.trim() || !!form.refreshToken.trim());
+  // An Amazon client secret and refresh token go together: one asks for both.
+  const amazonPair =
+    form.kind === "amazon_seller" &&
+    (!!form.clientSecret.trim() || !!form.refreshToken.trim());
   // An eBay secret belongs to its keyset: another App ID takes its own. Its
   // parts are stored as one: a change to any takes the Cert ID and the
   // refresh token, and a signing key's two parts go together.
@@ -953,7 +944,6 @@ export function ConnectionForm({
       convexMoved ||
       restMoved ||
       shopifyMoved ||
-      amazonMoved ||
       ebayMoved,
     // An OAuth grant's parts go together: once one is set, all are needed.
     grantStarted =
@@ -1901,6 +1891,7 @@ export function ConnectionForm({
                 options={(Object.keys(AMAZON_REGIONS) as AmazonRegion[]).map(
                   (value) => ({ value, label: AMAZON_REGIONS[value] }),
                 )}
+                disabled={editing}
               />
             </label>
             <label>
@@ -1960,8 +1951,15 @@ export function ConnectionForm({
                 placeholder="amzn1.application-oa2-client.…"
                 value={form.clientId}
                 onChange={(e) => update("clientId", e.target.value)}
+                readOnly={editing}
               />
             </label>
+            {editing && (
+              <p className="span2 muted small">
+                For another seller, region or app, make a new connection: this
+                one keeps what it has read.
+              </p>
+            )}
             <label>
               LWA client secret
               <input
@@ -1971,7 +1969,7 @@ export function ConnectionForm({
                 spellCheck={false}
                 required={credentialRequired || amazonPair}
                 placeholder={
-                  secretHint && !amazonMoved && !amazonPair
+                  secretHint && !amazonPair
                     ? "Leave blank to keep the stored one"
                     : "amzn1.oa2-cs.v1.…"
                 }
@@ -1987,7 +1985,7 @@ export function ConnectionForm({
                 spellCheck={false}
                 required={credentialRequired || amazonPair}
                 placeholder={
-                  secretHint && !amazonMoved && !amazonPair
+                  secretHint && !amazonPair
                     ? `Leave blank to keep ${secretHint}`
                     : "Atzr|…"
                 }

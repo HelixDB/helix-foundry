@@ -390,6 +390,13 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 		if moved && kind.Name() == "microsoft_ads" {
 			return nil, status.Error(codes.InvalidArgument, "create a new connection to change the Microsoft Ads account")
 		}
+		// Nor from another Amazon seller: a connection keeps the settlements,
+		// transactions and days Amazon no longer serves, and no row says
+		// whose it is. A refresh token alone names no seller, so one of the
+		// same app goes through.
+		if moved && kind.Name() == "amazon_seller" {
+			return nil, status.Error(codes.InvalidArgument, "create a new connection to change the Amazon region or app")
+		}
 		if kept && moved {
 			return nil, status.Error(codes.InvalidArgument, "these settings connect to a different server; enter the credential again")
 		}
