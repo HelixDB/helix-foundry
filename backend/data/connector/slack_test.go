@@ -1958,3 +1958,18 @@ func TestSlackAttachmentBlocks(t *testing.T) {
 		}
 	}
 }
+
+// Cells pasted into a message arrive as a table block in an attachment,
+// left out of the message's text.
+func TestSlackTableBlock(t *testing.T) {
+	var m slackMessage
+	m.attach(json.RawMessage(`{"attachments":[{"fallback":"[no preview available]","blocks":[{"type":"table","rows":[` +
+		`[{"type":"raw_text","text":"Item"},{"type":"raw_text","text":"Price"},{"type":"raw_text","text":"Note"}],` +
+		`[{"type":"raw_text","text":"R&D"},{"type":"raw_number","value":1250.5,"text":"$1,250.50"},{"type":"raw_text","text":"two\nlines"}],` +
+		`[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"link","text":"Docs","url":"https://slack.com"}]}]},` +
+		`{"type":"raw_text","text":""},{"type":"raw_text","text":"<ok>"}]]}]}]}`))
+	want := "Item | Price | Note\nR&amp;D | $1,250.50 | two lines\n<https://slack.com|Docs> |  | &lt;ok&gt;"
+	if shown, _ := m.content(); shown != want {
+		t.Errorf("content = %q, want %q", shown, want)
+	}
+}

@@ -33,12 +33,14 @@ type slackAttachment struct {
 
 // slackBlock is a Block Kit block, or an element of one, as far as its text
 // goes: a section's or header's text and fields, a context's or rich text's
-// elements, and a rich text element's text, link, mention or emoji.
+// elements, a table's rows of cells, and a rich text element's text, link,
+// mention or emoji.
 type slackBlock struct {
 	Type      string           `json:"type,omitempty"`
 	Text      slackBlockText   `json:"text,omitempty"`
 	Fields    []slackBlockText `json:"fields,omitempty"`
 	Elements  []slackBlock     `json:"elements,omitempty"`
+	Rows      []slackBlocks    `json:"rows,omitempty"`
 	URL       string           `json:"url,omitempty"`
 	UserID    string           `json:"user_id,omitempty"`
 	ChannelID string           `json:"channel_id,omitempty"`
@@ -213,10 +215,10 @@ func slackBlockWrite(out *strings.Builder, b slackBlock) {
 	switch b.Type {
 	case "image", "divider", "actions", "input", "file", "video":
 		return
-	case "text", "plain_text":
-		// A rich text element's text, and a context's plain_text element's,
-		// is as typed, where a message's text escapes &, < and >
-		// (slackUnescape), which mrkdwn reads it by.
+	case "text", "plain_text", "raw_text", "raw_number":
+		// A rich text element's text, a context's plain_text element's, and
+		// a table cell's raw text or number, is as typed, where a message's
+		// text escapes &, < and > (slackUnescape), which mrkdwn reads it by.
 		out.WriteString(slackEscape.Replace(string(b.Text)))
 		return
 	case "link":
@@ -250,5 +252,19 @@ func slackBlockWrite(out *strings.Builder, b slackBlock) {
 			out.WriteString("\n")
 		}
 		slackBlockWrite(out, e)
+	}
+	// A table reads a row a line, whatever lines a cell holds.
+	for i, row := range b.Rows {
+		if i > 0 {
+			out.WriteString("\n")
+		}
+		for j, cell := range row {
+			if j > 0 {
+				out.WriteString(" | ")
+			}
+			var text strings.Builder
+			slackBlockWrite(&text, cell)
+			out.WriteString(strings.ReplaceAll(strings.TrimSpace(text.String()), "\n", " "))
+		}
 	}
 }
