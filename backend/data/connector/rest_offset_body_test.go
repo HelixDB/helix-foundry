@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// restOffsetBody serves a report of a page of two rows and one of one for each
+// restOffsetBody serves a report of pages of two, one and one row for each
 // range its POST body asks for, paged by body.pagination.offset.
 func restOffsetBody(t *testing.T, window, fault string) (*restKind, Source, *[]string) {
 	t.Helper()
@@ -31,10 +31,10 @@ func restOffsetBody(t *testing.T, window, fault string) (*restKind, Source, *[]s
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		offset, total := body.Pagination.Offset, 3
+		offset, total := body.Pagination.Offset, 4
 		switch {
 		case fault == "total" && offset > 0:
-			total = 4
+			total = 5
 		case fault == "ignored":
 			offset = 0
 		}
@@ -74,11 +74,11 @@ func TestRESTOffsetInBody(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || len(sink.dates) != 3*tc.parts || len(*bodies) != 2*tc.parts {
+			if err != nil || len(sink.dates) != 4*tc.parts || len(*bodies) != 3*tc.parts {
 				t.Fatalf("rows %v, %d requests, err %v", sink.dates, len(*bodies), err)
 			}
-			for part := range slices.Chunk(*bodies, 2) {
-				for i, offset := range []string{"", `,"offset":2`} {
+			for part := range slices.Chunk(*bodies, 3) {
+				for i, offset := range []string{"", `,"offset":2`, `,"offset":3`} {
 					want := strings.Replace(part[0], `"limit":2`, `"limit":2`+offset, 1)
 					if part[i] != want || !strings.Contains(part[i], "9007199254740993") {
 						t.Errorf("body %d = %s, want %s", i, part[i], want)
