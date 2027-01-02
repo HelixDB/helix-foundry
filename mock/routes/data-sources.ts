@@ -12652,7 +12652,11 @@ type RestStream = {
   total_rows?: string;
   query?: Record<string, string>;
   body?: unknown;
-  pagination?: { page_param?: string; offset_param?: string };
+  pagination?: {
+    page_param?: string;
+    offset_param?: string;
+    offset_body_path?: string;
+  };
 };
 type RestDefinition = {
   url: string;
@@ -12764,7 +12768,7 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
     if (missing)
       return `REST table ${t.name} must have its key column ${missing} in columns or project`;
   }
-  return restTablesError(d) ?? d;
+  return restOffsetBodyError(d) ?? restTablesError(d) ?? d;
 }
 
 // rest.go's checks across the tables and the window.
@@ -12778,7 +12782,7 @@ function restTablesError(d: RestDefinition) {
   if (restEndless(d)) {
     if (d.window?.completed_days)
       return "window.completed_days needs a {to} or {through} bound in the REST root query or body";
-    if (d.root.pagination?.page_param || d.root.pagination?.offset_param)
+    if (restCounted(d.root.pagination))
       return "a REST root with {from} alone needs cursor or next_link pagination: numbered and offset pages can skip a row when another changes";
   }
   if (!restHistoryStartOk(d))
@@ -12791,6 +12795,38 @@ function restTablesError(d: RestDefinition) {
     !d.window.completed_days
   )
     return "window.backfill_from needs window.days of at least 2, or completed_days";
+}
+
+// Pagination by page number or offset, which an endless root can't use.
+function restCounted(p: RestStream["pagination"]) {
+  return !!(p?.page_param || p?.offset_param || p?.offset_body_path);
+}
+
+// rest.go's checks of pagination.offset_body_path.
+function restOffsetBodyError({ root, child }: RestDefinition) {
+  for (const [at, t] of [
+    ["root", root],
+    ["child", child],
+  ] as const) {
+    const p = t?.pagination;
+    if (!p?.offset_body_path) continue;
+    if (p.offset_param)
+      return `REST definition field ${at}.pagination takes one of offset_param and offset_body_path`;
+    const steps = p.offset_body_path.split(".");
+    let value: unknown =
+      (t as RestStream & { method?: string }).method === "REPORT_POST" &&
+      t?.body;
+    const reached = steps.every((step, i) => {
+      if (!step || typeof value !== "object" || !value || Array.isArray(value))
+        return false;
+      const next = (value as Record<string, unknown>)[step];
+      if (i === steps.length - 1) return next === undefined;
+      value = next === undefined ? {} : next;
+      return true;
+    });
+    if (!reached)
+      return `REST definition field ${at}.pagination.offset_body_path must be a path in a REPORT_POST body that runs through only objects to a field the body doesn't set`;
+  }
 }
 
 // rest.go's checks of empty_keys; a child is keyed by its parent's key too.
