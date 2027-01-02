@@ -293,6 +293,9 @@ func TestMicrosoft365TeamsMarkdown(t *testing.T) {
 		{m365Body{"html", `<p><b>Bold</b> and <s>gone</s></p><ul><li>one</li><li>two</li></ul>`}, "**Bold** and ~~gone~~\n\n- one\n- two"},
 		{m365Body{"html", `<attachment id="1"></attachment><img src="https://x/y.png" alt="photo"><systemEventMessage/>`}, ""},
 		{m365Body{"HTML", "bad \xff byte"}, "bad � byte"},
+		// A line break in one cell makes the table plugin give up on the table.
+		{m365Body{"html", `<table><tr><td>Bolt</td><td></td><td>100</td></tr><tr><td>a<br>b</td><td><code>x|y</code></td><td>c|d</td></tr></table>`},
+			"Bolt |  | 100\n\na b | `x|y` | c\\|d"},
 	} {
 		if got := m365TeamsMarkdown(c.body); got != c.want {
 			t.Errorf("%q = %q, want %q", c.body.Content, got, c.want)
