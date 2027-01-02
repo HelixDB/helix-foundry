@@ -205,7 +205,10 @@ site and report. For a breakdown, add its dimension to the request and its
 output column to the projection and key. Plausible may omit buckets with no
 data. A report over the provider's 10,000 rows is read in further pages, with
 the number of rows read so far at `pagination.offset` of the body. The read
-fails if the total changes between pages or a page repeats rows.
+fails if the total changes between pages or a page repeats rows. Rows that
+tie in the report's order can change places between pages, so a breakdown
+read in pages needs an `order_by` over every dimension, such as
+`[["time:day", "asc"], ["visit:source", "asc"]]`.
 
 A window rereads the last 1–366 calendar days, even on a manual full sync.
 It defaults to UTC including today. Set `completed_days` to omit the current
