@@ -1244,14 +1244,12 @@ func TestGoogleSync(t *testing.T) {
 			},
 		}})
 		googleInterval = 50 * time.Millisecond
-		if _, err := read(t, kind, googleSource(), "users"); err != nil {
+		source := googleSource() // its first call makes the key, which takes a while
+		start := time.Now()
+		if _, err := read(t, kind, source, "users"); err != nil {
 			t.Fatal(err)
 		}
-		for i := 1; i < len(at); i++ {
-			if gap := at[i].Sub(at[i-1]); gap < 40*time.Millisecond {
-				t.Fatalf("request %d came %s after the one before", i, gap)
-			}
-		}
+		pacedSince(t, start, at, 50*time.Millisecond)
 	})
 	t.Run("refuses a read Google could not be reached for", func(t *testing.T) {
 		closed := httptest.NewServer(http.NotFoundHandler())

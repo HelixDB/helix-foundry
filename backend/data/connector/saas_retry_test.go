@@ -368,6 +368,23 @@ func liftsIn(t *testing.T, err error, want time.Duration) {
 	}
 }
 
+// pacedSince checks three requests' arrivals at the fake server against a
+// limiter that lets one go each interval and started no sooner than start. A
+// busy machine can delay an arrival, so the gap between two can be shorter than
+// the interval. But request i goes no sooner than i intervals after start, and
+// never arrives before it goes.
+func pacedSince(t *testing.T, start time.Time, at []time.Time, interval time.Duration) {
+	t.Helper()
+	if len(at) != 3 {
+		t.Fatalf("requests = %d, want 3", len(at))
+	}
+	for i, arrived := range at {
+		if since, least := arrived.Sub(start), time.Duration(i)*interval-5*time.Millisecond; since < least {
+			t.Fatalf("request %d came %s after the start, want at least %s", i, since, least)
+		}
+	}
+}
+
 // TestRefusedRateLimitsSayWhenTheyLift: a rate limit too long to wait out
 // is refused at once, carrying when it lifts for the sync worker.
 func TestRefusedRateLimitsSayWhenTheyLift(t *testing.T) {
