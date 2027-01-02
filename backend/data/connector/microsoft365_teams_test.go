@@ -319,6 +319,39 @@ func TestMicrosoft365TeamsForwarded(t *testing.T) {
 	if want := "**Ada** 09:00: FYI\n\n> Initech signs Monday.\n"; line.String() != want {
 		t.Errorf("line = %q, want %q", line.String(), want)
 	}
+	// Forwarded without a word of the sender's, it is still a quote.
+	m.Body.Content = `<attachment id="17"></attachment>`
+	for _, at := range []struct{ bullet, indent, want string }{
+		{"", "", "**Ada** 09:00:\n\n> Initech signs Monday.\n"},
+		{"  - ", "    ", "  - **Ada** 09:00:\n\n    > Initech signs Monday.\n"},
+	} {
+		line.Reset()
+		m365TeamsLine(&line, at.bullet, at.indent, m, "2026-11-18")
+		if line.String() != at.want {
+			t.Errorf("line = %q, want %q", line.String(), at.want)
+		}
+	}
+	// One of an image alone leaves nothing.
+	words := m.Attachments[0].Content
+	m.Attachments[0].Content = `{"originalMessageContent":"<p><img src=\"x\"></p>"}`
+	if got := m.text(); got != "" {
+		t.Errorf("text of a forwarded image = %q", got)
+	}
+	m.Attachments[0].Content = words
+	// A thread keeps what it forwards and drops other attachments.
+	card := m365Attachment{ID: "c", ContentType: "application/vnd.microsoft.card.adaptive", Content: "{}"}
+	reply := m
+	m.ID, reply.ID = "1", "2"
+	m.Attachments, reply.Attachments = []m365Attachment{card, m.Attachments[0]}, []m365Attachment{m.Attachments[0], card}
+	m.Replies = []m365Message{reply}
+	thread, err := (*m365Client)(nil).thread(context.Background(), m365Channel{}, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = thread.root
+	if len(m.Attachments) != 1 || len(thread.replies) != 1 || len(thread.replies[0].Attachments) != 1 || m.text() != thread.replies[0].text() || m.text() != "> Initech signs Monday." {
+		t.Errorf("thread = %+v", thread)
+	}
 	// A tag left open in the forwarded words doesn't take the sender's.
 	m.Body.Content = `<p>FYI</p><attachment class="x" id='17'></attachment><p>Call me</p>`
 	m.Attachments[0].Content = `{"originalMessageContent":"<p>Signed</p></blockquote><b>now<!--"}`

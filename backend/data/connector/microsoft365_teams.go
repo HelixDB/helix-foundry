@@ -394,14 +394,21 @@ type m365Message struct {
 	Body        m365Body      `json:"body"`
 	Replies     []m365Message `json:"replies"`
 	RepliesNext string        `json:"replies@odata.nextLink"`
-	// Attachments are read for forwarded messages alone, whose content is
-	// JSON holding the original message.
-	Attachments []struct {
-		ID          string `json:"id"`
-		ContentType string `json:"contentType"`
-		Content     string `json:"content"`
-	} `json:"attachments"`
+	// Attachments are the messages m forwards: a thread drops the others,
+	// whose cards can be large, as it is read.
+	Attachments []m365Attachment `json:"attachments"`
 }
+
+// m365Attachment is something attached to a message. A forwarded message's
+// content is JSON holding the original message.
+type m365Attachment struct {
+	ID          string `json:"id"`
+	ContentType string `json:"contentType"`
+	Content     string `json:"content"`
+}
+
+// notForward reports an attachment that is no forwarded message.
+func (a m365Attachment) notForward() bool { return a.ContentType != "forwardedMessageReference" }
 
 // text is m's body as Markdown (m365TeamsMarkdown), each message it
 // forwards quoted where the body holds its place.
@@ -411,7 +418,7 @@ func (m m365Message) text() string {
 		var forwarded struct {
 			OriginalMessageContent string `json:"originalMessageContent"`
 		}
-		if a.ContentType == "forwardedMessageReference" && json.Unmarshal([]byte(a.Content), &forwarded) == nil {
+		if !a.notForward() && json.Unmarshal([]byte(a.Content), &forwarded) == nil {
 			forwards[a.ID] = strings.ReplaceAll(forwarded.OriginalMessageContent, "\r\n", "\n")
 		}
 	}
@@ -480,6 +487,7 @@ func (c *m365Client) thread(ctx context.Context, ch m365Channel, root m365Messag
 		}
 	}
 	root.Replies, root.RepliesNext = nil, ""
+	root.Attachments = slices.DeleteFunc(root.Attachments, m365Attachment.notForward)
 	t := m365Thread{root: root}
 	var err error
 	if t.at, err = time.Parse(time.RFC3339, root.Created); err != nil {
@@ -494,6 +502,7 @@ func (c *m365Client) thread(ctx context.Context, ch m365Channel, root m365Messag
 		if _, err := time.Parse(time.RFC3339, r.Created); err != nil {
 			return m365Thread{}, fmt.Errorf("microsoft365 channel %s: reply %s has no send time", ch.ID, r.ID)
 		}
+		r.Attachments = slices.DeleteFunc(r.Attachments, m365Attachment.notForward)
 		byID[r.ID] = r
 	}
 	t.replies = slices.SortedFunc(maps.Values(byID), func(a, b m365Message) int {
@@ -697,7 +706,8 @@ func (d *m365TeamsDay) document() ([]byte, bool) {
 // m365TeamsLine writes one message as "**Name** HH:MM: text" after bullet,
 // its date before the time when it was sent on another day than day, its
 // subject in brackets, and its text's later lines after indent (a blank
-// one left blank).
+// one left blank). Text that opens with a quote starts below, since ">" is
+// one only at the start of a line.
 func m365TeamsLine(b *strings.Builder, bullet, indent string, m m365Message, day string) {
 	sent, _ := time.Parse(time.RFC3339, m.Created)
 	sent = sent.UTC()
@@ -717,7 +727,11 @@ func m365TeamsLine(b *strings.Builder, bullet, indent string, m m365Message, day
 				lines[i+1] = indent + line
 			}
 		}
-		b.WriteString(" " + strings.Join(lines, "\n"))
+		lead := " "
+		if strings.HasPrefix(said, "> ") {
+			lead = "\n\n" + indent
+		}
+		b.WriteString(lead + strings.Join(lines, "\n"))
 	}
 	b.WriteString("\n")
 }
