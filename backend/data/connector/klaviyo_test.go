@@ -1419,14 +1419,22 @@ func TestKlaviyoSync(t *testing.T) {
 func TestKlaviyoEventsPageTimeout(t *testing.T) {
 	klaviyoNoPace(t)
 	for _, tc := range []struct {
-		name     string
-		timeouts int32
-		wantIDs  []string
+		name      string
+		timeouts  int32 // How many requests of the second page time out.
+		endsAt    int32 // The request of the second page the sync ends during, 0 for none.
+		wantIDs   []string
+		wantCalls int32
+		wantErr   error
 	}{
-		{"resumes the same page", 1, []string{"first", "second"}},
-		{"stops after one retry", 2, []string{"first"}},
+		{"resumes the same page", 1, 0, []string{"first", "second"}, 2, nil},
+		{"resumes after every retry but the last timed out", maxRetries, 0, []string{"first", "second"}, maxRetries + 1, nil},
+		{"stops when the retries are spent", maxRetries + 1, 0, []string{"first"}, maxRetries + 1, context.DeadlineExceeded},
+		{"stops when the sync ends", maxRetries + 1, 2, []string{"first"}, 2, context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, end := context.WithCancel(t.Context())
+			defer end()
 			const first = "/api/events?include=attributions"
 			const second = "/api/events?include=attributions&page%5Bcursor%5D=next"
 			var firstCalls, secondCalls atomic.Int32
@@ -1436,7 +1444,11 @@ func TestKlaviyoEventsPageTimeout(t *testing.T) {
 					firstCalls.Add(1)
 					fmt.Fprintf(w, `{"data":[{"type":"event","id":"first"}],"links":{"next":%q}}`, "http://"+r.Host+second)
 				case second:
-					if secondCalls.Add(1) <= tc.timeouts {
+					call := secondCalls.Add(1)
+					if call == tc.endsAt {
+						end()
+					}
+					if call <= tc.timeouts {
 						<-r.Context().Done() // The client times out waiting for headers.
 						return
 					}
@@ -1453,15 +1465,15 @@ func TestKlaviyoEventsPageTimeout(t *testing.T) {
 			k := &klaviyoKind{base: server.URL, http: &http.Client{Transport: transport}}
 
 			var ids []string
-			err := k.client(Source{Secret: klaviyoTestKey}).list(t.Context(), "/api/events",
+			err := k.client(Source{Secret: klaviyoTestKey}).list(ctx, "/api/events",
 				url.Values{"include": {"attributions"}}, func(page klaviyoPage) error {
 					ids = append(ids, page.Data[0].ID)
 					return nil
 				})
-			if tc.timeouts == 1 && err != nil || tc.timeouts == 2 && !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("list error = %v", err)
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("list error = %v, want %v", err, tc.wantErr)
 			}
-			if !slices.Equal(ids, tc.wantIDs) || firstCalls.Load() != 1 || secondCalls.Load() != 2 {
+			if !slices.Equal(ids, tc.wantIDs) || firstCalls.Load() != 1 || secondCalls.Load() != tc.wantCalls {
 				t.Errorf("ids = %v, first page requests = %d, second page requests = %d", ids, firstCalls.Load(), secondCalls.Load())
 			}
 		})
