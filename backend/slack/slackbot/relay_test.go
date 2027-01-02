@@ -240,7 +240,7 @@ func TestRelayTellsConversationsTheirInstallIsOffline(t *testing.T) {
 }
 
 func TestRelayTellsExpiredDeliveriesOnce(t *testing.T) {
-	w := newWorld(t)
+	w := newWorld(t, realClock(t))
 	link, install := w.relayed()
 	require.NoError(t, w.db.SeeFoundryRelayLink(w.ctx, link.ID, "203.0.113.7"))
 	a := w.deliver(install, wrote(ada, general, ts(1), ts(1), false), time.Hour)

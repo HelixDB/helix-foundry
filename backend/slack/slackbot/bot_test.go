@@ -253,7 +253,7 @@ func TestWorkspaceGoneRevokesTheInstall(t *testing.T) {
 }
 
 func TestAPIRefusalsAndFailures(t *testing.T) {
-	w := newWorld(t, func(o *Options) { o.Cfg.MaxAttempts = 2 })
+	w := newWorld(t, realClock(t), func(o *Options) { o.Cfg.MaxAttempts = 2 })
 	w.founder.sendErr = status.Error(codes.ResourceExhausted, "you've sent 30 messages in the last hour")
 	first := w.message(ada, dmAda, ts(1), ts(1), "hello")
 	w.settle()
@@ -349,7 +349,7 @@ func TestBusyThreadWaitsAndRunsInOrder(t *testing.T) {
 }
 
 func TestBusyPastItsWaitIsTurnedAway(t *testing.T) {
-	w := newWorld(t, func(o *Options) { o.Cfg.BusyWait = 200 * time.Millisecond })
+	w := newWorld(t, realClock(t), func(o *Options) { o.Cfg.BusyWait = 200 * time.Millisecond })
 	w.message(ada, dmAda, ts(1), ts(1), "first")
 	w.handle()
 	second := w.message(ada, dmAda, ts(1), ts(2), "second")
@@ -525,7 +525,7 @@ func TestQuestionsAreAnsweredByReplying(t *testing.T) {
 func TestStopButtonAndAgentSessionStop(t *testing.T) {
 	for _, viaSlack := range []bool{false, true} {
 		t.Run(fmt.Sprint("slack's stop button: ", viaSlack), func(t *testing.T) {
-			w := newWorld(t)
+			w := newWorld(t, realClock(t))
 			w.message(ada, general, ts(1), ts(1), "<@U0BOT> count everything")
 			w.settle()
 			turn := w.only()
@@ -581,7 +581,7 @@ func TestUnlinkClick(t *testing.T) {
 }
 
 func TestRateLimitsDeferNeverLose(t *testing.T) {
-	w := newWorld(t)
+	w := newWorld(t, realClock(t))
 	w.slack.queue("chat.postMessage", http.StatusTooManyRequests, "1", `{"ok":false,"error":"ratelimited"}`)
 	in := w.message(ada, dmAda, ts(1), ts(1), "hello")
 	w.handle()
@@ -609,6 +609,36 @@ func TestRateLimitsDeferNeverLose(t *testing.T) {
 		return reply.Status == model.SlackReplyFollowing && reply.NextPollAt.After(time.Now().Add(500*time.Millisecond))
 	})
 	w.until("the reply", w.replyDone(turn.ID))
+}
+
+// The bot's own Limiter holds back a second message in a channel within a
+// second: Slack isn't asked, and the message waits, counting no failure. The
+// clock stands still until the wait was seen, however slow the machine.
+func TestChannelLimitDefersTheNextMessage(t *testing.T) {
+	var runs atomic.Bool
+	start := time.Now()
+	w := newWorld(t, func(o *Options) {
+		o.Slack = newClient(t, slack.ClientOptions{BaseURL: o.WebAPI, Now: func() time.Time {
+			if runs.Load() {
+				return time.Now().Add(time.Second)
+			}
+			return start
+		}})
+	})
+	first := w.message(ada, dmAda, ts(1), ts(1), "hello")
+	second := w.message(ada, dmAda, ts(2), ts(2), "and hello")
+	w.handle()
+	assert.Equal(t, "done", w.row(first).status)
+	held := w.row(second)
+	assert.Equal(t, "queued", held.status)
+	assert.Zero(t, held.failures)
+	assert.Contains(t, held.error.String, "rate limited")
+	assert.Len(t, w.slack.posts("Working"), 1, "the second was never sent")
+
+	runs.Store(true)
+	w.settle()
+	assert.Equal(t, "done", w.row(second).status)
+	assert.Len(t, w.slack.posts("Working"), 2)
 }
 
 // crashing is the store a worker killed partway uses: once, when crash
@@ -675,7 +705,6 @@ func TestCrashMidFollowPostsAtMostOnceMore(t *testing.T) {
 	card := run.card(time.Now().Add(time.Hour))
 	run.finish(agent.StopAnswered, "")
 	db.update = func(u model.SlackReplyUpdate) bool { return model.ValidSlackTS(u.Posted["a:"+card.ID]) }
-	time.Sleep(1100 * time.Millisecond) // the channel's limit, after "Working…"
 	follow, err := w.bot.NextFollow(w.ctx)
 	require.NoError(t, err)
 	killed(follow, w.ctx)
@@ -705,7 +734,7 @@ func TestFollowEndsForTurnsThatEndWithoutFinishing(t *testing.T) {
 }
 
 func TestLongRepliesOverflowIntoMoreMessages(t *testing.T) {
-	w := newWorld(t)
+	w := newWorld(t, realClock(t))
 	w.message(ada, dmAda, ts(1), ts(1), "write a lot")
 	w.handle()
 	turn := w.only()
@@ -870,7 +899,7 @@ func TestBusyWaitsAndDeferralsDontUseUpAttempts(t *testing.T) {
 }
 
 func TestHeldReplyOfAGivenUpRowIsFollowedAtOnce(t *testing.T) {
-	w := newWorld(t, func(o *Options) { o.Cfg.MaxAttempts = 1 })
+	w := newWorld(t, realClock(t), func(o *Options) { o.Cfg.MaxAttempts = 1 })
 	w.slack.queue("chat.postMessage", http.StatusOK, "", `{"ok":false,"error":"internal_error"}`)
 	in := w.message(ada, dmAda, ts(1), ts(1), "hello")
 	w.handle()
@@ -1064,7 +1093,7 @@ func TestSlackStopOfOnesOwnTurnBesideAnothersSaysNothing(t *testing.T) {
 }
 
 func TestClicksInChannelsSharedWithOtherOrganisations(t *testing.T) {
-	w := newWorld(t)
+	w := newWorld(t, realClock(t))
 	a, cardTS := w.cardInThread(general)
 	approve := func() {
 		w.click(slack.Approve{Clicked: w.clicked(ada, general, ts(1), cardTS), ActionID: a.ID, PayloadHash: a.PayloadHash}, ada)
@@ -1108,7 +1137,7 @@ func TestClicksInChannelsSharedWithOtherOrganisations(t *testing.T) {
 }
 
 func TestWorkflowCardsRunOnlyInFoundry(t *testing.T) {
-	w := newWorld(t)
+	w := newWorld(t, realClock(t))
 	w.message(ada, dmAda, ts(1), ts(1), "make a workflow")
 	w.handle()
 	turn := w.only()

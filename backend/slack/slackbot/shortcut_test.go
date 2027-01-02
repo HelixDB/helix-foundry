@@ -91,7 +91,7 @@ func TestShortcutAnswersInTheMessagesThread(t *testing.T) {
 // answers in a thread of the person's direct message, opened by a line
 // naming the message, where their replies go on.
 func TestShortcutWhereTheBotIsntAnswersInADirectMessage(t *testing.T) {
-	w := newWorld(t)
+	w := newWorld(t, realClock(t))
 	w.slack.outside["C0RANDOM"] = true
 	w.ask(ada, "C0RANDOM", "", ts(1), grace, "Renewal is *due*")
 	w.settle()
@@ -176,7 +176,7 @@ func TestShortcutUnlinkedGetsALinkPrompt(t *testing.T) {
 // organisation, and a message with nothing to read, or too long to quote,
 // are refused; a person the bot can't message hears nothing.
 func TestShortcutRefusals(t *testing.T) {
-	w := newWorld(t)
+	w := newWorld(t, realClock(t))
 	w.slack.users["U0CONNECT"] = map[string]any{"id": "U0CONNECT", "team_id": "T0OTHER", "name": "connect", "is_stranger": true}
 	w.slack.shared["C0EXT"] = true
 	w.ask(guest, general, "", ts(1), grace, "hi")
@@ -206,7 +206,7 @@ func TestShortcutRefusals(t *testing.T) {
 // Slack refusing the bot's post in a channel it is in moves the answer to a
 // direct message, and tells the person so in the channel, once.
 func TestShortcutRefusedInTheChannelAnswersInADirectMessage(t *testing.T) {
-	w := newWorld(t)
+	w := newWorld(t, realClock(t))
 	w.slack.queue("chat.postMessage", http.StatusOK, "", `{"ok":false,"error":"restricted_action"}`)
 	in := w.ask(ada, general, ts(1), ts(2), grace, "Renewal is due")
 	w.settle()

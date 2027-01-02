@@ -116,12 +116,10 @@ func newLocalWorld(t *testing.T) (*world, *fakeDoor) {
 	w := newWorld(t, func(o *Options) {
 		door.slackAPI = o.WebAPI
 		relayed := &Relayed{DB: o.DB, Access: door.access}
-		limiter, err := slack.NewLimiter(1)
-		require.NoError(t, err)
-		client, err := slack.NewClient(slack.ClientOptions{HTTP: relayed.Client(), Limiter: limiter})
-		require.NoError(t, err)
-		o.Slack, o.Relayed = client, relayed
+		o.Slack, o.Relayed = newClient(t, slack.ClientOptions{HTTP: relayed.Client(), Now: spacedOut()}), relayed
 	})
+	require.Equal(t, relayedUpdateGap, w.bot.updateGap)
+	w.bot.updateGap = testUpdateGap
 	require.NoError(t, w.db.DeleteFoundrySlackLink(w.ctx, w.install.ID, grace))
 	_, err := w.db.AllowFoundrySlackUser(w.ctx, w.install.ID, grace, adaID)
 	require.NoError(t, err)
@@ -144,7 +142,6 @@ func TestLocalOwnerAsksThroughTheRelay(t *testing.T) {
 		assert.Equal(t, w.ws, c.workspace, c.method)
 	}
 	require.Len(t, w.slack.posts("Working"), 1, "the reply went through the relay to Slack")
-	assert.Equal(t, relayedUpdateGap, w.bot.updateGap)
 
 	door.approve(false)
 	w.message(ada, dmAda, ts(2), ts(2), "And last month?")
