@@ -138,6 +138,7 @@ type restPagination struct {
 	PagePath             string            `json:"page_path,omitempty"`
 	TotalPages           string            `json:"total_pages,omitempty"`
 	OffsetParam          string            `json:"offset_param,omitempty"`
+	OffsetBodyPath       string            `json:"offset_body_path,omitempty"`
 	NextLink             string            `json:"next_link,omitempty"`
 }
 
@@ -295,7 +296,7 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 		}
 		// A row that changes or goes moves the rows after it up a place, and
 		// the next page then leaves one out.
-		if p := s.Root.Pagination; w.endless && p != nil && (p.PageParam != "" || p.OffsetParam != "") {
+		if p := s.Root.Pagination; w.endless && p != nil && (p.PageParam != "" || p.OffsetParam != "" || p.OffsetBodyPath != "") {
 			return s, invalid("a REST root with {from} alone needs cursor or next_link pagination: numbered and offset pages can skip a row when another changes")
 		}
 		if s.Child != nil && len(s.Root.Key) != 1 {
@@ -430,7 +431,10 @@ func (s restStream) validate(at string, parentKey []string) error {
 	if p := s.Pagination; p != nil {
 		paged := p.PageParam != "" || p.PagePath != "" || p.TotalPages != ""
 		cursored := len(p.CursorParams) != 0 || p.HasMore != "" || p.AllowBoundaryOverlap
-		offset, linked := p.OffsetParam != "", p.NextLink != ""
+		offset, linked := p.OffsetParam != "" || p.OffsetBodyPath != "", p.NextLink != ""
+		if p.OffsetParam != "" && p.OffsetBodyPath != "" {
+			return invalid("REST definition field %s.pagination takes one of offset_param and offset_body_path", at)
+		}
 		modes := 0
 		for _, mode := range []bool{paged, cursored, offset, linked} {
 			if mode {
@@ -440,10 +444,15 @@ func (s restStream) validate(at string, parentKey []string) error {
 		if s.CursorParam != "" || modes != 1 || offset && s.TotalRows == "" ||
 			paged && (p.PageParam == "" || p.PagePath == "" || p.TotalPages == "") ||
 			cursored && (len(p.CursorParams) == 0 || p.HasMore == "") {
-			return invalid("REST definition field %s.pagination needs one complete REST pagination mode: cursor_params with has_more, or page_param with page_path and total_pages, offset_param with total_rows, or next_link", at)
+			return invalid("REST definition field %s.pagination needs one complete REST pagination mode: cursor_params with has_more, or page_param with page_path and total_pages, offset_param or offset_body_path with total_rows, or next_link", at)
 		}
-		if _, used := s.Query[p.OffsetParam]; offset && used {
+		if _, used := s.Query[p.OffsetParam]; p.OffsetParam != "" && used {
 			return invalid("the REST offset parameter must not also be in the fixed query")
+		}
+		if path := p.OffsetBodyPath; path != "" {
+			if _, ok := restBodyWithOffset(s.Body, path, "0"); s.Method != restReportMethod || !restResponsePath(path) || !ok {
+				return invalid("REST definition field %s.pagination.offset_body_path must be a path in a REPORT_POST body that runs through only objects to a field the body doesn't set", at)
+			}
 		}
 		if _, used := s.Query[p.PageParam]; paged && used {
 			return invalid("the REST page parameter must not also be in the fixed query")
@@ -486,6 +495,35 @@ func (s restStream) columnNames() []string {
 func restResponsePath(path string) bool {
 	steps := strings.Split(path, ".")
 	return len(path) <= restMaxPath && len(steps) <= restMaxSteps && !slices.Contains(steps, "")
+}
+
+// restBodyWithOffset is the body raw with offset at path, making the objects on the
+// way. It reports false where the field is set or the path leaves the objects.
+func restBodyWithOffset(raw json.RawMessage, path string, offset json.Number) (json.RawMessage, bool) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var body map[string]any
+	if d.Decode(&body) != nil || body == nil {
+		return nil, false
+	}
+	steps := strings.Split(path, ".")
+	at := body
+	for _, step := range steps[:len(steps)-1] {
+		if _, present := at[step]; !present {
+			at[step] = map[string]any{}
+		}
+		next, ok := at[step].(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		at = next
+	}
+	last := steps[len(steps)-1]
+	if _, used := at[last]; used {
+		return nil, false
+	}
+	at[last] = offset
+	return encodeJSON(body), true
 }
 
 // responsePaths are the paths s reads out of a page beside its rows' own.
@@ -1535,7 +1573,12 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 		}
 		q.Set(name, value)
 	}
-	maps.Copy(q, cursor)
+	var bodyOffset string
+	if p := s.Pagination; p != nil && p.OffsetBodyPath != "" {
+		bodyOffset = cursor.Get(p.OffsetBodyPath) // absent on the first page
+	} else {
+		maps.Copy(q, cursor)
+	}
 	if p := s.Pagination; p != nil && p.PageParam != "" {
 		q.Set(p.PageParam, strconv.Itoa(number))
 	}
@@ -1548,6 +1591,10 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 		method = http.MethodPost
 		if r.settings.Window != nil {
 			body = bounds.body(body)
+		}
+		if bodyOffset != "" {
+			// validate has checked the path against this body.
+			body, _ = restBodyWithOffset(body, s.Pagination.OffsetBodyPath, json.Number(bodyOffset))
 		}
 	}
 	var gate func(context.Context) (func(time.Duration), bool, error)
@@ -1784,18 +1831,19 @@ func (r *restRead) row(s restStream, paths *restPaths, item gjson.Result, projec
 // pagination reads what page says comes next, at being its response paths.
 func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.Result, number int, path string, cursor url.Values) error {
 	switch p := s.Pagination; {
-	case p != nil && p.OffsetParam != "":
+	case p != nil && (p.OffsetParam != "" || p.OffsetBodyPath != ""):
+		name := p.OffsetParam + p.OffsetBodyPath // one of them is set
 		total := restCount(at[s.TotalRows])
 		if total < 0 {
 			return r.misfit(s.Name, "gave no whole number where total_rows says")
 		}
-		seen, _ := strconv.Atoi(cursor.Get(p.OffsetParam)) // absent on the first page
+		seen, _ := strconv.Atoi(cursor.Get(name)) // absent on the first page
 		if seen += page.rows; seen < total {
 			if page.rows == 0 {
 				return restChanged(s.Name, "it ran out of rows before its total row count")
 			}
 			page.more = true
-			page.cursor = url.Values{p.OffsetParam: {strconv.Itoa(seen)}}
+			page.cursor = url.Values{name: {strconv.Itoa(seen)}}
 		}
 	case p != nil && p.NextLink != "":
 		next, ok := r.nextLink(at[p.NextLink], path)

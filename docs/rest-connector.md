@@ -93,6 +93,11 @@ private destinations even in local mode, and never follows redirects.
   pagination settings the endpoint must return the whole result at once.
 - For offset pages set `pagination.offset_param` and `total_rows`; the
   offset is the number of rows read so far. Set the page size in `query`.
+  A `REPORT_POST` API that takes the offset in its JSON body uses
+  `pagination.offset_body_path` instead, the dotted path of the field, such as
+  `pagination.offset`, with the page size in `body`. Objects missing on the
+  way are added; the field must not be set in `body`, and the path must run
+  through objects only. The first page's body has no offset.
 - For linked pages set `pagination.next_link` to the response path of the next
   page's URL, or of a list of `{"rel", "href"}` links, of which the one whose
   `rel` is `next`, or a list holding `next`, in upper or lower case, is
@@ -177,7 +182,8 @@ Configure numbered returns in a separate connection:
       "date_range": ["{from}", "{through}"],
       "include": { "total_rows": true },
       "pagination": { "limit": 10000 }
-    }
+    },
+    "pagination": { "offset_body_path": "pagination.offset" }
   },
   "window": {
     "days": 7,
@@ -197,9 +203,12 @@ This report follows [Plausible Stats API v2](https://plausible.io/docs/stats-api
 Set `timezone` to the site's reporting timezone. Use one connection per
 site and report. For a breakdown, add its dimension to the request and its
 output column to the projection and key. Plausible may omit buckets with no
-data. A report that exceeds the provider's 10,000 rows fails, saying how many
-of its rows came: use a narrower window or split the query, rather than
-storing partial rows.
+data. A report over the provider's 10,000 rows is read in further pages, with
+the number of rows read so far at `pagination.offset` of the body. The read
+fails if the total changes between pages or a page repeats rows. Rows that
+tie in the report's order can change places between pages, so a breakdown
+read in pages needs an `order_by` over every dimension, such as
+`[["time:day", "asc"], ["visit:source", "asc"]]`.
 
 A window rereads the last 1–366 calendar days, even on a manual full sync.
 It defaults to UTC including today. Set `completed_days` to omit the current
@@ -315,7 +324,7 @@ Many APIs give the rows changed or created since a time and take no end
 - Page with a cursor or `next_link`, or leave paging out if one answer holds
   every row. A cursor or link must go on after the last row given: one that
   counts rows, as numbered and offset pages do, skips a row when an earlier one
-  changes or is deleted, so `page_param` and `offset_param` are refused here.
+  changes or is deleted, so `page_param`, `offset_param` and `offset_body_path` are refused here.
 - An answer with no next page is taken as the end of the list, and later syncs
   don't look before the recent window again. If the API stops at a number of
   rows without saying so, set `total_rows` where it gives a total, so a short
