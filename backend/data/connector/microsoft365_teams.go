@@ -737,8 +737,13 @@ func m365TeamsLine(b *strings.Builder, bullet, indent string, m m365Message, day
 }
 
 // m365TeamsConverter converts a message's HTML to Markdown.
-var m365TeamsConverter = converter.NewConverter(converter.WithPlugins(base.NewBasePlugin(), commonmark.NewCommonmarkPlugin(),
-	table.NewTablePlugin(), strikethrough.NewStrikethroughPlugin()))
+var m365TeamsConverter = func() *converter.Converter {
+	conv := converter.NewConverter(converter.WithPlugins(base.NewBasePlugin(), commonmark.NewCommonmarkPlugin(),
+		table.NewTablePlugin(), strikethrough.NewStrikethroughPlugin()))
+	// A row the table plugin gives up on reads as Confluence's do.
+	conv.Register.Renderer(confluenceRow, converter.PriorityEarly)
+	return conv
+}()
 
 // m365TeamsMarkdown is a message's body as Markdown, trimmed: text as it
 // is; HTML (Teams' own) converted, a mention (<at>) as @ and its name, an
@@ -762,7 +767,7 @@ func m365TeamsQuoting(body m365Body, forwards map[string]string) string {
 	if err != nil {
 		return strings.TrimSpace(confluenceTextOf(doc))
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(strings.ReplaceAll(string(out), confluenceCodePipe, "|"))
 }
 
 // m365TeamsRewrite replaces Teams' own elements under n with what a reader
