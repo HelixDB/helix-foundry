@@ -279,18 +279,20 @@ test("on Max the one thing left is the workspace's own key, which takes the bann
   await expect(banner(page)).toHaveCount(0);
 });
 
-test("Settings > Usage goes on saying what stopped and what to do once the banner is put away", async ({
+test("Settings > Usage says what stopped and what to do once, itself", async ({
   page,
 }) => {
   await usedUp();
   await signIn(page);
+  await expect(banner(page)).toBeVisible();
   await page.goto("/settings/usage");
-  await banner(page).getByRole("button", { name: "Later" }).click();
-  await expect(banner(page)).toHaveCount(0);
   const main = page.getByRole("main");
   await expect(main.getByText("All used", { exact: true })).toBeVisible();
   await expect(main).toContainText(STOPPED);
   await expect(main).toContainText(RESETS);
+  // No banner over it says the same, and nothing links to where it is.
+  await expect(banner(page)).toHaveCount(0);
+  await expect(main.getByRole("link", { name: "See usage" })).toHaveCount(0);
   await main.getByRole("link", { name: "Upgrade" }).click();
   await expect(page).toHaveURL(/\/settings\/billing$/);
 });

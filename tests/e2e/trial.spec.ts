@@ -79,6 +79,13 @@ test("a new workspace's first page starts its trial, and says how long is left",
     page.getByRole("heading", { name: /Foundry Pro/ }),
   ).toContainText("Active");
   await expect(line).toHaveCount(0);
+  // Each plan goes on saying how much it holds beside the other.
+  await expect(page.getByRole("region", { name: "Foundry Pro" })).toContainText(
+    "More usage",
+  );
+  await expect(page.getByRole("region", { name: "Foundry Max" })).toContainText(
+    "Most usage",
+  );
 });
 
 test("asks for a card in the trial's last three days", async ({
@@ -275,6 +282,56 @@ test("an action refused before the page knew says so, and the app follows", asyn
     /Your Foundry plan ended on /,
   );
   await expect(page.locator(SIDE)).toContainText("Foundry has stopped");
+});
+
+test("an agent that is on says it waits once the plan has ended, and never when it next runs", async ({
+  page,
+}) => {
+  await signIn(page);
+  const {
+    automation: { id, revision },
+  } = await postToWfe(page, `${WS}/automations`, {
+    name: "Weekly note",
+    clientToken: "weekly",
+    specJson: JSON.stringify({
+      v: 1,
+      nodes: [
+        {
+          id: "start",
+          kind: "trigger",
+          config: {
+            kind: "schedule",
+            every: "week",
+            weekday: "monday",
+            at: "09:00",
+            time_zone: "UTC",
+          },
+          position: { x: 0, y: 0 },
+        },
+        {
+          id: "tell",
+          kind: "notify",
+          config: { message: "Monday" },
+          position: { x: 0, y: 150 },
+        },
+      ],
+      edges: [{ from: "start", to: "tell" }],
+    }),
+  });
+  await postToWfe(page, `${WS}/automations/${id}:approve`, {
+    expectedRevision: revision,
+  });
+  await page.goto(`/agents/${id}`);
+  const side = page.locator(".au-side-body");
+  await expect(side.locator(".au-summary-head")).toContainText("Live");
+  await expect(side).toContainText("Next run");
+  await end("trial");
+  await page.reload();
+  await expect(side.locator(".au-summary-head")).toContainText("Waiting");
+  await expect(side).toContainText(
+    "Foundry has stopped, so it won’t run until someone adds a card.",
+  );
+  await expect(side).not.toContainText("Next run");
 });
 
 test("a card carries on what waited", async ({ page }) => {

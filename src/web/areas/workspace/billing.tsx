@@ -167,14 +167,21 @@ function standing(
 /** What a workspace that pays for nothing yet buys a plan from. */
 type Buying = Exclude<PlanSummary, PaidSummary>;
 
-/** `tier` as its card and the checkout list it, beside the plan held. */
-function features(tier: Tier, s: PlanSummary): readonly string[] {
+/**
+ * `tier` as its card and the checkout list it, beside the plan held.
+ * `usageCounts` is whether how much AI a plan includes decides what runs.
+ */
+function features(
+  tier: Tier,
+  s: PlanSummary,
+  usageCounts: boolean,
+): readonly string[] {
   if (tier === "free" || s.state === "free" || s.state === "scheduled")
     return PLAN_FEATURES[tier];
-  // No Free beside it: what every plan has is said outright, but to someone
-  // choosing how much to buy.
+  // No Free beside it: how much the plan holds beside the other, or, where
+  // that is the same on each, what every plan has.
   return [
-    s.state === "trial" || s.state === "ended"
+    usageCounts || s.state === "trial" || s.state === "ended"
       ? PLAN_USAGE[tier]
       : PLAN_FEATURES.free[0]!,
     ...PLAN_FEATURES[tier].slice(1),
@@ -273,7 +280,7 @@ function UpgradeDialog({
         </fieldset>
         <ul className="wk-plan-features">
           {(from.state === "trial" || from.state === "ended"
-            ? features(tier, from)
+            ? features(tier, from, false)
             : PLAN_FEATURES[tier].slice(1)
           ).map((f) => (
             <li key={f}>
@@ -628,7 +635,7 @@ export function BillingTab() {
             <PlanCard
               key={t}
               tier={t}
-              features={features(t, s)}
+              features={features(t, s, !!ai)}
               current={
                 paid
                   ? paid.tier === t

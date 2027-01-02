@@ -21,6 +21,7 @@ import {
   useNow,
 } from "../../kit";
 import { useWorkspace } from "../../ui";
+import { usePlanEnded } from "../workspace/plan-ended";
 import { zoneOptions } from "./inspector";
 import {
   LIMITS,
@@ -96,9 +97,10 @@ export function Problems({
 /**
  * The automation with nothing selected, short: its name and status, its
  * description when it has one (the canvas shows the steps), why it isn't
- * running (and its owner's approval, which turns it on), when it starts and
- * next runs (as saved), whose it is when not yours, its last runs, and how
- * much the ontologies it used helped, once a run used one.
+ * running (and its owner's approval, which turns it on, or the workspace's
+ * plan having ended), when it starts and next runs (as saved), whose it is
+ * when not yours, its last runs, and how much the ontologies it used helped,
+ * once a run used one.
  */
 export function Summary({
   automation: a,
@@ -121,6 +123,8 @@ export function Summary({
   onRuns: () => void;
 }) {
   const now = useNow(30_000);
+  // Nothing starts once the plan has ended, whatever its switch says.
+  const waits = !!usePlanEnded() && a?.status === "active";
   const status = a && automationStatus(a),
     stopped = a && stoppedText(a, mine),
     lastFailed = runs.find((r) => r.status === "failed"),
@@ -133,10 +137,19 @@ export function Summary({
           <Zap size={15} />
         </span>
         <h2>{draft.name || "Untitled agent"}</h2>
-        {status && <StatusBadge status={status.dot} label={status.label} />}
+        {waits ? (
+          <StatusBadge status="paused" label="Waiting" />
+        ) : (
+          status && <StatusBadge status={status.dot} label={status.label} />
+        )}
       </div>
       {draft.description.trim() && (
         <p className="au-summary-text">{draft.description.trim()}</p>
+      )}
+      {waits && (
+        <div className="au-callout is-muted" role="status">
+          <p>Foundry has stopped, so it won’t run until someone adds a card.</p>
+        </div>
       )}
       {a && stopped && (
         <div
@@ -181,7 +194,7 @@ export function Summary({
               label: "Starts",
               value: capital(startsText(runsNow, lists.names)),
             },
-            ...(a.nextRunAt
+            ...(a.nextRunAt && !waits
               ? [
                   {
                     label: "Next run",
