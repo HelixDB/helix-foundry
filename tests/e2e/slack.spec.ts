@@ -292,7 +292,7 @@ test("members see the setting and link themselves, without managing it", async (
   );
 });
 
-test("a restricted member links themselves and unlinks from Connectors › Slack", async ({
+test("a restricted member links themselves and unlinks from Connectors > Slack", async ({
   page,
   browser,
 }) => {

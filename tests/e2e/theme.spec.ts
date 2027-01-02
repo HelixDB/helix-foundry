@@ -31,7 +31,7 @@ async function chooseFromPalette(page: Page, name: "dark" | "system") {
 const themeChoice = (page: Page, name: "System" | "Light" | "Dark") =>
   page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name });
 
-test("switches between System, Light and Dark in Settings › Appearance", async ({
+test("switches between System, Light and Dark in Settings > Appearance", async ({
   page,
 }) => {
   await page.emulateMedia({ colorScheme: "light" });

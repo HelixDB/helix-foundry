@@ -1,0 +1,33 @@
+name: Set up Go
+description: Go at backend/go.mod's version, with the module and build caches backend.yml's tests keep
+# One entry for every Go job: setup-go's own cache is keyed by go.sum alone, so
+# it is saved once and then ages, each run compiling all that changed since.
+# backend.yml's pushes to dev and main save a new one each, and ci.yml's
+# prune-caches deletes the older. Every other run only reads it.
+outputs:
+  go-version:
+    description: The Go version it set up
+    value: ${{ steps.go.outputs.go-version }}
+  cache-key:
+    description: The key to save this commit's caches under
+    value: ${{ steps.cache.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - id: go
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      with:
+        go-version-file: backend/go.mod
+        cache: false
+    # The last restore key, another go.sum's entry, is only for pull requests: a
+    # push that took it would save the replaced modules again, for good.
+    - id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: go-backend-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('backend/go.sum') }}-${{ github.sha }}
+        restore-keys: |
+          go-backend-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('backend/go.sum') }}-
+          ${{ github.event_name == 'pull_request' && format('go-backend-{0}-{1}-{2}-', runner.os, runner.arch, steps.go.outputs.go-version) || '' }}

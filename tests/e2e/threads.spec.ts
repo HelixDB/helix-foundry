@@ -345,7 +345,7 @@ test("puts back a change the WFE refuses, saying why", async ({ page }) => {
   ).toHaveCount(2);
 });
 
-test("Settings › Threads sets how long a thread idles before it settles, and the sidebar follows", async ({
+test("Settings > Threads sets how long a thread idles before it settles, and the sidebar follows", async ({
   page,
 }) => {
   // Threads of every age, as the WFE lists them with the setting.
