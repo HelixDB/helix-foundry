@@ -32,6 +32,10 @@ type S3Settings struct {
 	Role   *S3Role  `json:"role,omitempty"`
 	Keys   *S3Keys  `json:"keys,omitempty"`
 	Tables []string `json:"tables,omitempty"`
+	// WholeRecords reads a JSON file that is one object as one record, as
+	// every new connection does (filesource.Limits.WholeRecords). One from
+	// before it was a choice goes on reading the list in it alone.
+	WholeRecords bool `json:"whole_records,omitempty"`
 }
 
 // S3Role is access through the customer's role, which trusts Helix's.
@@ -381,8 +385,7 @@ func (k *s3Kind) Sync(ctx context.Context, src Source, table Table, w RowWriter)
 	if err != nil {
 		return Table{}, err
 	}
-	lim := filesource.DefaultLimits
-	lim.MaxDecompressedBytes = 2 * k.opts.MaxTableBytes
+	lim := k.limits(sess.settings)
 	schema, err := filesource.Scan(ctx, files, lim)
 	if err != nil {
 		return Table{}, readFailure(err, files)
@@ -401,6 +404,13 @@ func (k *s3Kind) Sync(ctx context.Context, src Source, table Table, w RowWriter)
 		written.Columns = append(written.Columns, Column{Name: c.Name, Type: c.Type.String(), Nullable: c.Nullable})
 	}
 	return written, nil
+}
+
+// limits are how a sync reads s's files.
+func (k *s3Kind) limits(s S3Settings) filesource.Limits {
+	lim := filesource.DefaultLimits
+	lim.MaxDecompressedBytes, lim.WholeRecords = 2*k.opts.MaxTableBytes, s.WholeRecords
+	return lim
 }
 
 // countRead records files whose rows were all read.

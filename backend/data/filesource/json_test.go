@@ -37,6 +37,59 @@ func TestJSONShapes(t *testing.T) {
 	}
 }
 
+// With whole records a file holding one object is that record, whatever
+// lists it holds, and an API's answer is still read as its list.
+func TestJSONWholeRecords(t *testing.T) {
+	order := `{"id":7,"customer":"Ada","line_items":[{"sku":"a"},{"sku":"b"}]}`
+	lim := DefaultLimits
+	lim.WholeRecords = true
+	for name, tc := range map[string]struct {
+		file, body string
+		rows       []string
+	}{
+		"a record with a list":           {"x.json", order, []string{order}},
+		"a record after its list":        {"x.json", `{"line_items":[{"sku":"a"}],"id":7}`, []string{`{"line_items":[{"sku":"a"}],"id":7}`}},
+		"a record with two lists":        {"x.json", `{"id":7,"items":[{"s":1}],"refunds":[{"r":1}]}`, []string{`{"id":7,"items":[{"s":1}],"refunds":[{"r":1}]}`}},
+		"a record with an empty list":    {"x.json", `{"id":7,"items":[]}`, []string{`{"id":7,"items":[]}`}},
+		"a list of values is a field":    {"x.json", `{"tags":["x"],"items":[{"s":1}]}`, []string{`{"tags":["x"],"items":[{"s":1}]}`}},
+		"a single object without lists":  {"x.json", `{"a":1}`, []string{`{"a":1}`}},
+		"a list alone":                   {"x.json", `{"orders":[{"a":1},{"a":2}]}`, []string{`{"a":1}`, `{"a":2}`}},
+		"an answer":                      {"x.json", `{"object":"list","data":[{"a":1}],"has_more":false,"next-page":null}`, []string{`{"a":1}`}},
+		"an answer's own lists":          {"x.json", `{"data":[{"a":1}],"links":[{"rel":"self"}],"errors":[{"m":1}]}`, []string{`{"a":1}`}},
+		"OData's answer":                 {"x.json", `{"@odata.context":"c","value":[{"a":1}],"@odata.nextLink":"n"}`, []string{`{"a":1}`}},
+		"an answer with nothing in it":   {"x.json", `{"data":[],"has_more":false}`, nil},
+		"an answer beside an empty list": {"x.json", `{"data":[{"a":1}],"rest":[]}`, []string{`{"a":1}`}},
+		"an array":                       {"x.json", "[" + order + "]", []string{order}},
+		"lines":                          {"x.json", order + "\n" + order, []string{order, order}},
+		"a .jsonl file":                  {"x.jsonl", order, []string{order}},
+		"an answer in a .jsonl file":     {"x.jsonl", `{"data":[{"a":1}]}`, []string{`{"data":[{"a":1}]}`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.rows, scanWith(t, lim, tempFile(t, tc.file, []byte(tc.body))).raw)
+			// The preview shows what the sync reads.
+			whole := DefaultSampleLimits
+			whole.WholeRecords = true
+			require.Equal(t, append([]string{}, tc.rows...), rowStrings(sample(t, []byte(tc.body), tc.file, false, whole).Rows))
+		})
+	}
+	t.Run("a day's orders are one table", func(t *testing.T) {
+		r := scanWith(t, lim, tempFile(t, "1.json", []byte(order)), tempFile(t, "2.json", []byte(`{"id":8,"line_items":[]}`)))
+		require.Equal(t, []string{"id", "customer", "line_items"}, colNames(r.cols))
+		require.Len(t, r.raw, 2)
+	})
+	t.Run("two lists and nothing else", func(t *testing.T) {
+		requireKind(t, scanErr(t, lim, tempFile(t, "x.json", []byte(`{"a":[{"x":1}],"b":[{"y":1}]}`))), ErrAmbiguousJSON, "x.json", 0)
+	})
+	t.Run("a cut sample", func(t *testing.T) {
+		whole := DefaultSampleLimits
+		whole.WholeRecords = true
+		// Not the list's rows, which the sync won't write.
+		require.Empty(t, sample(t, []byte(order[:len(order)-8]), "x.json", true, whole).Rows)
+		s := sample(t, []byte(`{"object":"list","data":[{"a":1},{"a":2},{"a":3`), "x.json", true, whole)
+		require.Equal(t, []string{`{"a":1}`, `{"a":2}`}, rowStrings(s.Rows))
+	})
+}
+
 // A JSON Lines file's objects are its rows: a day holding one event with a
 // list of items is that event, not its items, so it merges with the other
 // days' files instead of corrupting the table.

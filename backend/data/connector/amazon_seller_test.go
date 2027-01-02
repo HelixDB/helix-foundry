@@ -102,6 +102,7 @@ type amazonFake struct {
 	kioskPages   int
 	kioskEmpty   bool
 	kioskEnd     string            // every query ends so: CANCELLED, or FATAL with an error document
+	kioskLost    map[string]string // how each marketplace's queries end, as kioskEnd, or REFUSED when asked
 	kioskNoASIN  bool              // a by-ASIN result also holds a group without an ASIN
 	invalid      map[string]int    // an operation's next answers are 400
 	foreignDocs  bool              // report documents are on another host
@@ -114,7 +115,16 @@ type amazonFake struct {
 	// range, hours after UTC's midnight, not every day the range touches.
 	ledgerCloses bool
 
+	// listings are the header lines the next listings reports come with, in
+	// place of the English one; the last stays. lately is the header of one
+	// another of the seller's apps asked for a moment ago.
+	listings []string
+	lately   string
+	// sells are the region's other marketplaces the seller sells in.
+	sells []string
+
 	reports  map[string]*amazonFakeReport
+	listed   [][]string        // the marketplaces of each getReports
 	rdts     map[string]string // each Restricted Data Token's document
 	lapsed   bool              // a Restricted Data Token answers 401
 	queries  []string
@@ -286,12 +296,16 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case op == "getMarketplaceParticipations":
-		f.json(w, http.StatusOK, map[string]any{"payload": []any{
+		markets := []any{
 			amazonFakeParticipation(amazonDE, "Amazon.de", "DE", "EUR", "www.amazon.de", true),
 			amazonFakeParticipation(amazonUK, "Amazon.co.uk", "GB", "GBP", "www.amazon.co.uk", true),
 			amazonFakeParticipation(amazonFR, "Amazon.fr", "FR", "EUR", "www.amazon.fr", false),
 			amazonFakeParticipation("ATVPDKIKX0DER", "Amazon.com", "US", "USD", "www.amazon.com", true),
-		}})
+		}
+		for _, id := range f.sells {
+			markets = append(markets, amazonFakeParticipation(id, "Amazon "+id, amazonMarketplaces[amazonEU][id], "EUR", "www.amazon."+id, true))
+		}
+		f.json(w, http.StatusOK, map[string]any{"payload": markets})
 	case op == "getReports":
 		f.listReports(w, r.URL.Query())
 	case op == "createReport":
@@ -377,15 +391,27 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 	case op == "getQueries":
 		f.json(w, http.StatusOK, map[string]any{"queries": []any{}})
 	case op == "createQuery":
+		for marketplace, end := range f.kioskLost {
+			if end == "REFUSED" && strings.Contains(create.Query, marketplace) {
+				f.json(w, http.StatusBadRequest, amazonFakeError("InvalidInput", "Requested marketplace(s) are not supported", ""))
+				return
+			}
+		}
 		f.queries = append(f.queries, create.Query+" token="+create.Token)
 		f.json(w, http.StatusAccepted, map[string]any{"queryId": "q" + strconv.Itoa(len(f.queries))})
 	case op == "getQuery":
 		n, _ := strconv.Atoi(strings.TrimPrefix(path, "/dataKiosk/2023-11-15/queries/q"))
-		body := map[string]any{"processingStatus": cmpString(f.kioskEnd, "DONE")}
+		end := f.kioskEnd
+		for marketplace, lost := range f.kioskLost {
+			if strings.Contains(f.queries[n-1], marketplace) {
+				end = lost
+			}
+		}
+		body := map[string]any{"processingStatus": cmpString(end, "DONE")}
 		switch {
-		case f.kioskEnd == "FATAL":
+		case end == "FATAL":
 			body["errorDocumentId"] = "ke" + strconv.Itoa(n)
-		case f.kioskEnd != "":
+		case end != "":
 		case !f.kioskEmpty:
 			body["dataDocumentId"] = "kd" + strconv.Itoa(n)
 		}
@@ -452,6 +478,12 @@ func amazonFakeParticipation(id, name, country, currency, domain string, partici
 }
 
 func (f *amazonFake) listReports(w http.ResponseWriter, q url.Values) {
+	if ids := strings.Split(q.Get("marketplaceIds"), ","); len(ids) > 10 {
+		f.json(w, http.StatusBadRequest, amazonFakeError("InvalidInput", "marketplaceIds holds more than 10 items.", ""))
+		return
+	} else if q.Get("nextToken") == "" {
+		f.listed = append(f.listed, ids)
+	}
 	if q.Get("nextToken") == "" && q.Get("reportTypes") == amazonSettlements {
 		since, _ := time.Parse(time.RFC3339, q.Get("createdSince"))
 		f.settledSince = since
@@ -484,7 +516,12 @@ func (f *amazonFake) listReports(w http.ResponseWriter, q url.Values) {
 		f.json(w, http.StatusOK, map[string]any{"reports": list})
 		return
 	}
-	f.json(w, http.StatusOK, map[string]any{"reports": []any{}})
+	list := []any{}
+	if f.lately != "" && q.Get("reportTypes") == amazonListings {
+		list = append(list, map[string]any{"reportId": "lately", "reportDocumentId": "doc-lately", "processingStatus": "DONE",
+			"createdTime": time.Now().UTC().Format(time.RFC3339)})
+	}
+	f.json(w, http.StatusOK, map[string]any{"reports": list})
 }
 
 func (f *amazonFake) transactions(w http.ResponseWriter, q url.Values) {
@@ -579,6 +616,8 @@ func (f *amazonFake) file(w http.ResponseWriter, id string) {
 		text = `{"errorDetails":"Report processing failed"}`
 	case rep != nil:
 		text = f.reportText(rep)
+	case id == "doc-lately":
+		text = f.lately + "\nWidget\tSKU-1\t19.99\tB0001\n"
 	case strings.HasPrefix(id, "doc-rs-"):
 		for _, s := range f.settled {
 			if "doc-"+s.report == id {
@@ -663,7 +702,14 @@ func (f *amazonFake) reportText(rep *amazonFakeReport) string {
 			})))
 		}
 	case amazonListings:
-		b.WriteString("item-name\tseller-sku\tprice\tasin1\n")
+		header := "item-name\tseller-sku\tprice\tasin1"
+		if len(f.listings) > 0 {
+			header = f.listings[0]
+			if len(f.listings) > 1 {
+				f.listings = f.listings[1:]
+			}
+		}
+		b.WriteString(header + "\n")
 		b.WriteString("Café Widget\tSKU-1\t19.99\tB0001\nGadget\tSKU-2\t5.00\tB0002\nMissing\tSKU-3\t1.00\tB000MISSING\n")
 	}
 	return b.String()
@@ -1215,6 +1261,75 @@ func TestAmazonSellerSync(t *testing.T) {
 		delete(f.txs[0], "transactionId")
 		if _, err := amazonSync(t, f, "", "transactions"); err == nil || !strings.Contains(err.Error(), "without a transactionId") {
 			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("settlements of more marketplaces than one call takes, each once", func(t *testing.T) {
+		f := newAmazonFake(t)
+		for id := range amazonMarketplaces[amazonEU] {
+			if id != amazonDE && id != amazonUK && id != amazonFR && len(f.sells) < 9 {
+				f.sells = append(f.sells, id)
+			}
+		}
+		rows, err := amazonSync(t, f, "", "settlement_lines")
+		if err != nil || len(f.listed) != 2 || len(f.listed[0]) != 10 || len(f.listed[1]) != 1 {
+			t.Fatalf("listed %v, %v", f.listed, err)
+		}
+		// Both calls give every report: none is read twice.
+		if got := slices.DeleteFunc(f.took(), func(op string) bool { return op != "getReportDocument" }); len(got) != len(f.settled) {
+			t.Fatalf("read %d documents of %d reports", len(got), len(f.settled))
+		}
+		one := newAmazonFake(t)
+		want, err := amazonSync(t, one, "", "settlement_lines")
+		if err != nil || len(rows) != len(want) || !slices.Equal(amazonColumnOf(rows, "report_id"), amazonColumnOf(want, "report_id")) {
+			t.Fatalf("read %v, want %v, %v", amazonColumnOf(rows, "report_id"), amazonColumnOf(want, "report_id"), err)
+		}
+	})
+	t.Run("listings in the store's language are refused, never stored", func(t *testing.T) {
+		const german = "Artikelbezeichnung\tHändler-SKU\tPreis\tASIN 1"
+		// Each fails alone, to be read again.
+		refuses := func(t *testing.T, f *amazonFake, table, column string) {
+			t.Helper()
+			rows, err := amazonSync(t, f, "", table)
+			var limit *TableLimitError
+			if !errors.As(err, &limit) || !limit.Passing || !strings.HasPrefix(limit.Message, "table "+table+" can't be synced: Amazon's listings report has no "+column+" column") {
+				t.Fatalf("%s: err = %v", table, err)
+			}
+			if len(rows) != 0 {
+				t.Fatalf("%s: wrote %v", table, rows)
+			}
+		}
+		f := newAmazonFake(t)
+		if rows, err := amazonSync(t, f, "", "listings"); err != nil || len(rows) != 6 {
+			t.Fatalf("listings = %v, %v", rows, err)
+		}
+		for _, rep := range f.reports {
+			if rep.options["preferredReportDocumentLocale"] != "en_US" {
+				t.Fatalf("asked for listings with %v", rep.options)
+			}
+		}
+		for table, column := range map[string]string{"listings": "seller-sku", "catalog_items": "asin1"} {
+			f := newAmazonFake(t)
+			f.listings = []string{german}
+			refuses(t, f, table, column)
+		}
+		// A report without ASINs still lists its SKUs.
+		f = newAmazonFake(t)
+		f.listings = []string{"item-name\tseller-sku\tprice\tproduct-id"}
+		if rows, err := amazonSync(t, f, "", "listings"); err != nil || len(rows) != 6 {
+			t.Fatalf("listings without ASINs = %v, %v", rows, err)
+		}
+		refuses(t, f, "catalog_items", "asin1")
+		// The catalog asks for a report of its own when the last one is another
+		// app's, in its language.
+		f = newAmazonFake(t)
+		f.lately = german
+		if rows, err := amazonSync(t, f, "", "catalog_items"); err != nil || len(rows) != 4 || len(f.reports) != 2 {
+			t.Fatalf("catalog = %v by %d reports, %v", rows, len(f.reports), err)
+		}
+		f = newAmazonFake(t)
+		f.lately = "item-name\tseller-sku\tprice\tasin1"
+		if rows, err := amazonSync(t, f, "", "catalog_items"); err != nil || len(rows) != 2 || len(f.reports) != 0 {
+			t.Fatalf("catalog = %v by %d reports, %v", rows, len(f.reports), err)
 		}
 	})
 	t.Run("payouts, inventory and catalog items", func(t *testing.T) {

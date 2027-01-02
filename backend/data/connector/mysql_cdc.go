@@ -218,9 +218,10 @@ func (k *mysqlKind) startBinlog(ctx context.Context, s DatabaseSettings, src Sou
 // fetched with the full read's query and written as it is now, or deleted
 // when it is gone. A replayed batch therefore lands on the same rows, and an
 // upserted row's bytes equal a full read's.
-//  1. Read the selected tables' columns, then the target position. In this
-//     order a DDL after the column read is before the target, so it is in
-//     the batch and resets its table.
+//  1. Read the selected tables' columns and the foreign keys whose cascades
+//     the binlog leaves out (mysqlUnloggedCascades), then the target
+//     position. In this order a DDL after the column read is before the
+//     target, so it is in the batch and resets its table.
 //  2. Stream as a replica from the cursor, collecting changed keys and resets.
 //  3. Fetch the remaining keys and return the target as the next cursor.
 func (k *mysqlKind) binlogChanges(ctx context.Context, s DatabaseSettings, src Source, tables []Table, raw json.RawMessage,
@@ -237,9 +238,8 @@ func (k *mysqlKind) binlogChanges(ctx context.Context, s DatabaseSettings, src S
 		return nil, connectFailure(err)
 	}
 	r := newMySQLKeyRead(db, s.Database, w, tables, columns, prev.Version)
-	selected := map[string]bool{}
-	for _, t := range tables {
-		selected[t.Name] = true
+	if r.cascades, err = mysqlUnloggedCascades(ctx, db); err != nil {
+		return nil, connectFailure(err)
 	}
 	target, err := mysqlBinlogStatus(ctx, db)
 	if err != nil {
@@ -251,7 +251,7 @@ func (k *mysqlKind) binlogChanges(ctx context.Context, s DatabaseSettings, src S
 	}
 	if !from.same(target) && r.following() {
 		err := k.readBinlog(ctx, s, src.Secret, mysqlServerID(s, src.ConnectorID), from, target,
-			r.decoder(selected), func(e *replication.BinlogEvent) error { return r.event(ctx, e) })
+			r.decoder(tables), func(e *replication.BinlogEvent) error { return r.event(ctx, e) })
 		switch code := mysqlErrorNumber(err); {
 		case errors.Is(err, ErrCursorExpired):
 			return nil, err
@@ -496,11 +496,12 @@ func newMySQLKeyRead(db queryer, database string, w ChangeWriter, tables []Table
 				}
 			}
 		}
+		oldRows, status := mysqlOldRows(version, f.columns)
 		switch {
 		case len(f.key) != len(t.PrimaryKey):
 			r.reset(f, "key type", "")
-		case mysqlOldRows(version, f.columns):
-			r.reset(f, "bit values", "its BIT columns are now read as true or false, or as numbers")
+		case oldRows != "":
+			r.reset(f, oldRows, status)
 		}
 	}
 	return r
@@ -509,11 +510,13 @@ func newMySQLKeyRead(db queryer, database string, w ChangeWriter, tables []Table
 // mysqlBinlogRead is one log read's state, the binlog's or a VStream's: the
 // followed tables and the keys that changed in each.
 type mysqlBinlogRead struct {
-	db        queryer
-	database  string
-	w         ChangeWriter
-	tables    map[string]*mysqlFollowed
-	maps      map[uint64]*mysqlMapped
+	db       queryer
+	database string
+	w        ChangeWriter
+	tables   map[string]*mysqlFollowed
+	maps     map[uint64]*mysqlMapped
+	// cascades are the binlog's alone: a VStream reads without them.
+	cascades  mysqlCascades
 	lastReset string
 }
 
@@ -562,17 +565,22 @@ func (r *mysqlBinlogRead) reset(f *mysqlFollowed, reason, status string) {
 	}
 }
 
-// decoder leaves the rows of tables the read doesn't follow undecoded: the
-// binlog carries every database on the server. It runs on go-mysql's
-// goroutine, so it reads only selected, which never changes.
-func (r *mysqlBinlogRead) decoder(selected map[string]bool) func(*replication.RowsEvent, []byte) error {
-	database := r.database
+// decoder leaves undecoded the rows of tables the read follows neither for
+// themselves nor for their cascades: the binlog carries every database on
+// the server. It runs on go-mysql's goroutine, so it reads only what never
+// changes: the tables and the cascades.
+func (r *mysqlBinlogRead) decoder(tables []Table) func(*replication.RowsEvent, []byte) error {
+	selected := map[mysqlTable]bool{}
+	for _, t := range tables {
+		selected[mysqlTable{r.database, t.Name}] = true
+	}
 	return func(e *replication.RowsEvent, data []byte) error {
 		pos, err := e.DecodeHeader(data)
 		if err != nil {
 			return err
 		}
-		if string(e.Table.Schema) != database || !selected[string(e.Table.Table)] {
+		t := mysqlTable{string(e.Table.Schema), string(e.Table.Table)}
+		if !selected[t] && !r.cascades.decodes(t) {
 			return nil
 		}
 		return e.DecodeData(pos, data)
@@ -584,6 +592,7 @@ func (r *mysqlBinlogRead) event(ctx context.Context, e *replication.BinlogEvent)
 	case *replication.TableMapEvent:
 		r.tableMap(ev)
 	case *replication.RowsEvent:
+		r.cascade(ev)
 		return r.rows(ctx, ev)
 	case *replication.QueryEvent:
 		r.statement(string(ev.Schema), string(ev.Query))

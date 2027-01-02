@@ -3,10 +3,13 @@ import type {
   FinishFoundryGmailRequest,
   FoundryGmail,
   FoundryGmailResponse,
+  StartFoundryGmailRequest,
   StartFoundryGmailResponse,
 } from "../../../shared/wfe";
+import { parseReturnPath } from "../../../shared/return-path";
 import { trackBeforeLeaving, trackEvent } from "../../analytics";
 import { api, ApiError, errorText } from "../../api";
+import { forgetEdits } from "../agent/gmail-draft-edits";
 import { SLACK_RETURN_TTL_MS } from "../workspace/slack-return";
 
 // Connectors › Gmail's WFE calls and words (hosted): each person's own
@@ -22,11 +25,18 @@ export type GmailOffer = "offered" | "off" | "own_ai_provider";
 /**
  * The caller's Gmail as the page shows it: no sign-in, or one Google still
  * honours (`live`) or ended. One kept while the workspace doesn't offer
- * Gmail shows, to be removed.
+ * Gmail shows, to be removed. `sendOffered`: Founder drafts emails here, which
+ * only their person sends; `sends`: Google lets Foundry do that for them.
  */
-export type GmailView = { offer: GmailOffer } & (
+export type GmailView = { offer: GmailOffer; sendOffered: boolean } & (
   | { kind: "none" }
-  | { kind: "kept"; live: boolean; address: string; connectedAt: string }
+  | {
+      kind: "kept";
+      live: boolean;
+      sends: boolean;
+      address: string;
+      connectedAt: string;
+    }
 );
 
 /**
@@ -34,8 +44,8 @@ export type GmailView = { offer: GmailOffer } & (
  * no sign-in.
  *
  * @example
- * gmailView({ availability: "FOUNDRY_GMAIL_AVAILABILITY_OFFERED" }); // { offer: "offered", kind: "none" }
- * gmailView(undefined); // { offer: "off", kind: "none" }
+ * gmailView({ availability: "FOUNDRY_GMAIL_AVAILABILITY_OFFERED" }); // { offer: "offered", sendOffered: false, kind: "none" }
+ * gmailView(undefined); // { offer: "off", sendOffered: false, kind: "none" }
  */
 export function gmailView(g: FoundryGmail | undefined): GmailView {
   const offer: GmailOffer =
@@ -44,16 +54,19 @@ export function gmailView(g: FoundryGmail | undefined): GmailView {
       : g?.availability === "FOUNDRY_GMAIL_AVAILABILITY_OWN_AI_PROVIDER"
         ? "own_ai_provider"
         : "off";
-  const live = g?.state === "FOUNDRY_GMAIL_STATE_CONNECTED";
+  const live = g?.state === "FOUNDRY_GMAIL_STATE_CONNECTED",
+    sendOffered = !!g?.sendOffered;
   return live || g?.state === "FOUNDRY_GMAIL_STATE_NEEDS_SIGN_IN"
     ? {
         offer,
+        sendOffered,
         kind: "kept",
         live,
+        sends: !!g.sends,
         address: g.address || "",
         connectedAt: g.connectedAt || "",
       }
-    : { offer, kind: "none" };
+    : { offer, sendOffered, kind: "none" };
 }
 
 /** Whether the Connectors panel lists Gmail: offered (or refused for a reason the page explains), or a sign-in to remove. */
@@ -72,11 +85,16 @@ export const gmailQuery = (ws: string) => ({
       return gmailView((await api<FoundryGmailResponse>(path(ws))).gmail);
     } catch (e) {
       if (e instanceof ApiError && [403, 404, 501].includes(e.status))
-        return { offer: "off", kind: "none" };
+        return gmailView(undefined);
       throw e;
     }
   },
 });
+
+/** Where a sign-in goes back to in place of Connectors › Gmail: the page of an email Founder drafted. */
+export type GmailBack = { path: string; draftId: string };
+/** What the page a sign-in went back to is told (its router state): whether Google lets Foundry send. */
+export type GmailBackState = { gmailDraft: { id: string; sends: boolean } };
 
 /** Where Start keeps the workspace a sign-in is for, in this tab. */
 const CONNECT_KEY = "foundry.gmail.connect.v1";
@@ -84,29 +102,39 @@ const CONNECT_KEY = "foundry.gmail.connect.v1";
 const WORKSPACE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
- * The workspace this tab started a Gmail sign-in for, while it is fresh (a
- * state lives ten minutes): /gmail/connected finishes it there, since
- * Google's return names no workspace. Null for none, an old one, or one this
- * build can't read.
+ * The workspace this tab started a Gmail sign-in for, and where to go back
+ * to, while it is fresh (a state lives ten minutes): /gmail/connected
+ * finishes it there, since Google's return names no workspace. Null for none,
+ * an old one, or one this build can't read; a way back that isn't a path of
+ * this site is left out.
  *
  * @example
- * gmailConnectWorkspace(sessionStorage); // "ws_acme"
+ * gmailConnect(sessionStorage); // { workspaceId: "ws_acme" }
  */
-export function gmailConnectWorkspace(
+export function gmailConnect(
   storage: Storage | null,
   now = Date.now(),
-): string | null {
+): { workspaceId: string; back?: GmailBack } | null {
   try {
     const kept: unknown = JSON.parse(storage?.getItem(CONNECT_KEY) || "null");
     if (!kept || typeof kept !== "object") return null;
-    const { workspaceId, at } = kept as Record<string, unknown>;
-    return typeof workspaceId === "string" &&
-      WORKSPACE_ID.test(workspaceId) &&
-      typeof at === "number" &&
-      at <= now &&
-      now - at <= SLACK_RETURN_TTL_MS
-      ? workspaceId
-      : null;
+    const { workspaceId, at, back } = kept as Record<string, unknown>;
+    if (
+      typeof workspaceId !== "string" ||
+      !WORKSPACE_ID.test(workspaceId) ||
+      typeof at !== "number" ||
+      at > now ||
+      now - at > SLACK_RETURN_TTL_MS
+    )
+      return null;
+    const { path: to, draftId } = (back ?? {}) as Partial<GmailBack>,
+      safe = typeof to === "string" && parseReturnPath(to);
+    return {
+      workspaceId,
+      ...(safe && typeof draftId === "string"
+        ? { back: { path: safe, draftId } }
+        : {}),
+    };
   } catch {
     return null;
   }
@@ -125,23 +153,28 @@ export function clearGmailConnect(storage: Storage | null) {
  * Starts the caller's sign-in: Google's page to send the browser to, an
  * http(s) address only, which returns to /gmail/connected. The workspace is
  * kept in `storage` first (without it the sign-in couldn't finish, so it
- * doesn't start), and the event goes before the page leaves.
+ * doesn't start), with where to go `back` to, and the event goes before the
+ * page leaves. `send` asks Google to let Foundry send their email too.
  */
 export async function startGmail(
   ws: string,
   storage: Storage | null,
+  { send = false, back }: { send?: boolean; back?: GmailBack } = {},
   now = Date.now(),
 ): Promise<string> {
   const { authorizeUrl } = await api<StartFoundryGmailResponse>(
     path(ws) + ":start",
-    {},
+    (send ? { send } : {}) satisfies StartFoundryGmailRequest,
   );
   const url = URL.parse(authorizeUrl || "");
   if (!url || !/^https?:$/.test(url.protocol))
     throw new Error("Google’s page didn’t come back. Try again.");
   try {
     if (!storage) throw new Error("no storage");
-    storage.setItem(CONNECT_KEY, JSON.stringify({ workspaceId: ws, at: now }));
+    storage.setItem(
+      CONNECT_KEY,
+      JSON.stringify({ workspaceId: ws, at: now, ...(back ? { back } : {}) }),
+    );
   } catch {
     throw new Error(
       "This browser blocks what the sign-in keeps in this tab. Allow site data for Foundry, then connect again.",
@@ -158,6 +191,7 @@ export type GmailFailure =
   | "scopes"
   | "expired"
   | "refused"
+  | "other_account"
   | "own_ai_provider"
   | "unavailable"
   | "error";
@@ -168,6 +202,7 @@ const REASONS: Record<string, GmailFailure> = {
   FOUNDRY_GMAIL_SCOPES: "scopes",
   FOUNDRY_GMAIL_CONNECT_EXPIRED: "expired",
   FOUNDRY_GMAIL_REFUSED: "refused",
+  FOUNDRY_GMAIL_OTHER_ACCOUNT: "other_account",
   FOUNDRY_GMAIL_OWN_AI_PROVIDER: "own_ai_provider",
   FOUNDRY_GMAIL_DISABLED: "unavailable",
   FOUNDRY_AGENT_DISABLED: "unavailable",
@@ -239,6 +274,10 @@ export const GMAIL_FAILURE_COPY: Record<
     text: `It took over ten minutes, or was finished already. ${AGAIN}`,
   },
   refused: { title: "Google refused the sign-in", text: AGAIN },
+  other_account: {
+    title: "That’s another Google account",
+    text: "Founder reads the one you connected. To use the other, disconnect the first one first.",
+  },
   own_ai_provider: {
     title: "Your Gmail wasn’t connected",
     text: "Your workspace uses its own AI provider, which could keep your email.",
@@ -286,6 +325,7 @@ export async function finishGmail(
 /**
  * Removes the caller's sign-in and the chats that read mail through it, after
  * which Helix asks Google to revoke it: they are gone whatever Google says.
+ * What this tab holds of an email those chats drafted goes too.
  */
 export async function disconnectGmail(ws: string): Promise<GmailView> {
   const { gmail } = await api<FoundryGmailResponse>(
@@ -294,6 +334,7 @@ export async function disconnectGmail(ws: string): Promise<GmailView> {
     "DELETE",
   );
   trackEvent("gmail_disconnected");
+  forgetEdits({ workspaceId: ws });
   return gmailView(gmail);
 }
 
@@ -304,7 +345,7 @@ export async function disconnectGmail(ws: string): Promise<GmailView> {
  * open chat is read afresh, and says it is gone.
  */
 export function forgetChats(qc: QueryClient, ws: string) {
-  for (const kept of ["thread", "events"])
+  for (const kept of ["thread", "events", "gmail-draft"])
     void qc.resetQueries({ queryKey: [ws, "agent", kept] });
   void qc.invalidateQueries({ queryKey: [ws, "agent", "threads"] });
 }

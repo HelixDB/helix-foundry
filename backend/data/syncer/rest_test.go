@@ -30,6 +30,10 @@ func restFixture(t *testing.T, handler http.HandlerFunc, definition string) fixt
 	t.Cleanup(server.Close)
 	original := http.DefaultTransport
 	transport := original.(*http.Transport).Clone()
+	// A table's children are read several at once: at the default of two idle
+	// connections most of those requests would make a TLS handshake each,
+	// which is most of a test's time.
+	transport.MaxIdleConnsPerHost = transport.MaxIdleConns
 	transport.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if addr != "helpdesk.example:443" {
 			return nil, fmt.Errorf("unexpected dial: %s", addr)

@@ -84,6 +84,8 @@ type ebayFake struct {
 	most int
 	// withheld is the ID of a row eBay counts but leaves out of its page.
 	withheld string
+	// shipping runs before an order's shipping fulfillments are answered.
+	shipping func(order string)
 }
 
 // ebayLimits are the least and most limit each list takes, by eBay's OpenAPI
@@ -174,6 +176,9 @@ var ebayApizPath = regexp.MustCompile(`^/(sell/finances|commerce/identity|sell/f
 
 func (f *ebayFake) serve() string {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if order, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/sell/fulfillment/v1/order/"), "/shipping_fulfillment"); ok && f.shipping != nil {
+			f.shipping(order)
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.calls = append(f.calls, r.URL.Path+"?"+r.URL.RawQuery)
@@ -1113,8 +1118,9 @@ func TestEbayRefusals(t *testing.T) {
 		{"GraphQL down", "/graphql", http.StatusServiceUnavailable, "", "HTTP 503"},
 		{"GraphQL refused", "/graphql", http.StatusBadRequest, "", "HTTP 400"},
 		{"a GraphQL error", "", 0, `{"errorCode":"INTERNAL_SERVER_ERROR"}`, "the search failed"},
-		{"a GraphQL error's limit", "", 0, `{"errorCode":"RATE_LIMITED"}`, "limiting this keyset's calls"},
-		{"a GraphQL error's numbered limit", "", 0, `{"code":2001,"category":"REQUEST"}`, "limiting this keyset's calls"},
+		{"a GraphQL error's limit", "", 0, `{"errorCode":"RATE_LIMITED"}`, "calls is used up"},
+		{"a GraphQL error's numbered limit", "", 0, `{"code":2001,"category":"REQUEST"}`, "calls is used up"},
+		{"personal data's limit", "", 0, `{"errorCode":"PERSONAL_DATA_TRANSFER_THRESHOLD_REACHED"}`, "limiting this keyset's calls"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f.mu.Lock()
@@ -1218,4 +1224,182 @@ func TestEbayRSASignature(t *testing.T) {
 	if _, err := ebaySigner(base64.StdEncoding.EncodeToString(der)); invalidMessage(t, err) == "" {
 		t.Fatal("an ECDSA key was taken")
 	}
+}
+
+// ebayShippingSink is a table's writer that keeps what a read leaves out of
+// periods it says it didn't read, and that the kind may fail alone.
+type ebayShippingSink struct {
+	*unreadSink
+	failed *TableLimitError
+}
+
+func (s *ebayShippingSink) FailTable(why *TableLimitError) error {
+	s.failed = why
+	return nil
+}
+
+// TestEbayShipments: an order's shipping fulfillments, one call an order, are
+// read after every other list, newest order first. Those the attempt has no
+// time for, or eBay stops answering for, keep the rows stored, and the read
+// says how many and of which days; only when it read none do their tables
+// fail, alone.
+func TestEbayShipments(t *testing.T) {
+	shipping := func(order string) string { return "/sell/fulfillment/v1/order/" + order + "/shipping_fulfillment" }
+	const orders = 40
+	order := func(i int) string { return fmt.Sprintf("S%02d", i) } // S00 the newest
+	read := func(t *testing.T, ctx context.Context, edit func(f *ebayFake)) (*ebayFake, map[string]*ebayShippingSink, error) {
+		t.Helper()
+		f := newEbayFake(t)
+		ebayEverything(f)
+		f.orders = nil
+		for i := range orders {
+			f.orders = append(f.orders, ebayOrder(order(i), i+1, i+1, true))
+			f.fulfillments[order(i)] = []map[string]any{{"fulfillmentId": "F", "lineItems": []any{map[string]any{"lineItemId": order(i) + "-1", "quantity": 1}}}}
+		}
+		if edit != nil {
+			edit(f)
+		}
+		k := ebayTestKind(t, f.serve())
+		sinks, rows := map[string]*ebayShippingSink{}, map[string]RowWriter{}
+		var tables []Table
+		for _, et := range ebayTables {
+			sinks[et.name] = &ebayShippingSink{unreadSink: newUnreadSink()}
+			rows[et.name] = sinks[et.name]
+			tables = append(tables, Table{Name: et.name})
+		}
+		_, err := k.SyncPass(ctx, ebaySource(t, k, "", ""), tables, rows, noDocuments{})
+		return f, sinks, err
+	}
+	// left checks that the newest orders were read, and returns how many.
+	left := func(t *testing.T, sinks map[string]*ebayShippingSink, why string) int {
+		t.Helper()
+		if got := len(sinks["orders"].rows); got != orders {
+			t.Fatalf("orders = %d", got)
+		}
+		n := 0
+		for _, table := range ebayShippingTables {
+			sink := sinks[table]
+			n = len(sink.rows)
+			if sink.failed != nil || n == 0 || n == orders || len(sink.gaps) != 1 {
+				t.Fatalf("%s: %d rows, gaps %v, failed %v", table, n, sink.gaps, sink.failed)
+			}
+			gap := sink.gaps[0]
+			if want := fmt.Sprintf("the shipping fulfillments of %d of %d orders weren't read: ", orders-n, orders); !strings.HasPrefix(gap.Reason, want) || !strings.Contains(gap.Reason, why) {
+				t.Errorf("%s: reason = %q", table, gap.Reason)
+			}
+			var unread []int
+			for i := range orders {
+				id := order(i)
+				was := slices.ContainsFunc(sink.rows, func(row map[string]any) bool { return row["order_id"] == id })
+				if kept := len(sink.keeps("order_id", id)) == 1; kept == was {
+					t.Errorf("%s: %s read %v, its stored rows kept %v", table, id, was, kept)
+				}
+				if !was {
+					unread = append(unread, i)
+				}
+			}
+			// A few are read at once, newest first.
+			if unread[0] < n-ebayBurst {
+				t.Errorf("%s: of %d read, order %d wasn't", table, n, unread[0])
+			}
+			for at, i := range map[time.Time]int{gap.Start: unread[len(unread)-1], gap.End: unread[0]} {
+				if off := time.Since(at) - time.Duration(i+1)*24*time.Hour; off.Abs() > time.Hour {
+					t.Errorf("%s: gap = %s to %s, unread = %v", table, gap.Start, gap.End, unread)
+				}
+			}
+		}
+		return n
+	}
+
+	t.Run("in time", func(t *testing.T) {
+		f, sinks, err := read(t, t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, table := range ebayShippingTables {
+			if sink := sinks[table]; len(sink.rows) != orders || len(sink.gaps) != 0 || sink.failed != nil {
+				t.Errorf("%s: %d rows, gaps %v, failed %v", table, len(sink.rows), sink.gaps, sink.failed)
+			}
+		}
+		if last := f.calls[len(f.calls)-orders:]; slices.ContainsFunc(last, func(c string) bool { return !strings.Contains(c, "/shipping_fulfillment") }) {
+			t.Errorf("the shipping fulfillments weren't read last: %v", last)
+		}
+	})
+	t.Run("longer than the attempt has", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), ebayPublishTime+2*time.Second)
+		defer cancel()
+		_, sinks, err := read(t, ctx, func(f *ebayFake) {
+			// By order, not by arrival: a few are asked for at once, and a busy
+			// machine may hold the newest one back past twenty others.
+			f.shipping = func(id string) {
+				if id >= order(20) {
+					time.Sleep(3 * time.Second)
+				}
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := left(t, sinks, "longer than a sync has"); n != 20 {
+			t.Errorf("read %d orders' fulfillments", n)
+		}
+	})
+	t.Run("eBay stops answering", func(t *testing.T) {
+		for status, why := range map[int]string{http.StatusNotImplemented: "HTTP 501", http.StatusTooManyRequests: "limiting this keyset's calls"} {
+			_, sinks, err := read(t, t.Context(), func(f *ebayFake) {
+				for i := 25; i < orders; i++ {
+					f.status[shipping(order(i))] = status
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			left(t, sinks, why)
+		}
+	})
+	t.Run("none could be read", func(t *testing.T) {
+		_, sinks, err := read(t, t.Context(), func(f *ebayFake) {
+			for i := range orders {
+				f.status[shipping(order(i))] = http.StatusNotImplemented
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for table, sink := range sinks {
+			if fails := slices.Contains(ebayShippingTables, table); fails != (sink.failed != nil) || fails && (!sink.failed.Passing || !strings.Contains(sink.failed.Message, "table "+table+" can't be synced: eBay failed (HTTP 501)")) {
+				t.Errorf("%s failed with %+v", table, sink.failed)
+			}
+			if len(sink.gaps) != 0 {
+				t.Errorf("%s: gaps %v", table, sink.gaps)
+			}
+		}
+	})
+	t.Run("what is every list's stops the sync", func(t *testing.T) {
+		_, _, err := read(t, t.Context(), func(f *ebayFake) { f.status[shipping(order(25))] = http.StatusUnauthorized })
+		var rejected *AuthError
+		if !errors.As(err, &rejected) {
+			t.Fatalf("SyncPass = %v", err)
+		}
+	})
+	t.Run("a test warns of more orders than an attempt reads", func(t *testing.T) {
+		saved := ebayShipmentsMost
+		t.Cleanup(func() { ebayShipmentsMost = saved })
+		f := newEbayFake(t)
+		ebayEverything(f)
+		for i := range 10 {
+			f.orders = append(f.orders, ebayOrder(fmt.Sprintf("W%d", i), 3, 3, false))
+		}
+		k := ebayTestKind(t, f.serve())
+		for _, most := range []int{1_000, 20} {
+			ebayShipmentsMost = most
+			d, err := k.Discover(t.Context(), ebaySource(t, k, "", ""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if warned := slices.ContainsFunc(d.Warnings, func(w string) bool { return strings.Contains(w, "shipping fulfillments one order a call") }); warned != (most == 20) {
+				t.Errorf("most %d: warnings = %q", most, d.Warnings)
+			}
+		}
+	})
 }

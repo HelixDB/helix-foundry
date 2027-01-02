@@ -228,9 +228,11 @@ type Actor struct {
 	// cover, and list them: a partner app's install whose token holds
 	// foundry.write. Set only for SOURCE_GRANTEE with service_credential_id.
 	SendsToSources bool `protobuf:"varint,8,opt,name=sends_to_sources,json=sendsToSources,proto3" json:"sends_to_sources,omitempty"`
-	// How the caller reached Foundry, for the workspace's audit log only: it
-	// grants nothing, and Foundry never reads it to decide access. Any source
-	// but SOURCE_EVENT_SOURCE may carry it.
+	// How the caller reached Foundry, which the workspace's audit log shows.
+	// It gives a caller nothing, and takes away what is a person's alone on
+	// Foundry's site: their answers to Google and the emails they send. A front
+	// end passes on every one it is given. One Foundry doesn't know refuses the
+	// call. Any source but SOURCE_EVENT_SOURCE may carry it.
 	Via Via `protobuf:"varint,9,opt,name=via,proto3,enum=helix.foundry.v1.Via" json:"via,omitempty"`
 	// The automation run this call is a step of; set exactly when via is
 	// VIA_AUTOMATION.

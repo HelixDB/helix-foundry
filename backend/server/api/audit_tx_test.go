@@ -657,6 +657,29 @@ func securityFixtures() []securityFixture {
 			want: func(f *securityState) audit.Resource {
 				return audit.Resource{Type: audit.ResourceTypeGmailAccount, ID: f.gmail().NewID}
 			}},
+		{name: "a person's Send", method: foundryv1.FoundryService_SendFoundryGmailDraft_FullMethodName,
+			seed: func(t *testing.T, st foundrystore.Store, f *securityState) {
+				_, _, err := st.ConnectFoundryGmail(ctx, f.gmail(), sealGmail)
+				seeding(t, err)
+				seedGmailDraft(t, auditTxDB.db, st, gmailDraftSeed{id: f.connector, ws: f.ws, user: user, account: f.gmail().NewID, says: "canary-email",
+					email: func(*foundrymodel.GmailDraft) (foundrymodel.GmailSealed, error) {
+						return foundrymodel.GmailSealed{Sealed: []byte("sealed"), KeyID: "k1"}, nil
+					}})
+			},
+			req: func(f *securityState) proto.Message {
+				return &foundryv1.SendFoundryGmailDraftRequest{WorkspaceId: f.ws, Id: f.connector, Revision: 1, Press: &foundryv1.SendFoundryGmailDraftRequest_Email{
+					Email: &foundryv1.FoundryGmailEmail{To: []string{"canary-to@example.com"}, Subject: "canary-subject", Body: "canary-body"}}}
+			},
+			change: func(ctx context.Context, st foundrystore.Store, f *securityState) error {
+				_, _, err := st.StartFoundryGmailSend(ctx, f.ws, user, f.connector, func(held *foundrymodel.GmailDraft) (foundrymodel.GmailSealed, bool, error) {
+					return held.Email, false, nil
+				})
+				return err
+			},
+			changed: exists(`SELECT COUNT(*) = 1 FROM foundry_gmail_drafts WHERE id=? AND status='sending'`, byConnector),
+			want: func(f *securityState) audit.Resource {
+				return audit.Resource{Type: audit.ResourceTypeGmailAccount, ID: f.gmail().NewID}
+			}},
 		{name: "Slack access", method: foundryv1.FoundryService_SetFoundrySlackAccess_FullMethodName, seed: installed,
 			req: func(f *securityState) proto.Message {
 				return &foundryv1.SetFoundrySlackAccessRequest{WorkspaceId: f.ws, SlackUserId: f.slackUser}

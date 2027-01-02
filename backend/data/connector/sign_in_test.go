@@ -155,8 +155,8 @@ func TestSignedInGitHub(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := []githubRepo{{ID: 1, FullName: "acme/api"}, {ID: 2, FullName: "acme/web"}}; !slices.Equal(repos, want) {
-			t.Fatalf("repos = %v, want %v", repos, want)
+		if got, want := pickRepos(repos), []githubRepo{{ID: 1, FullName: "acme/api"}, {ID: 2, FullName: "acme/web"}}; !slices.Equal(got, want) {
+			t.Fatalf("repos = %v, want %v", got, want)
 		}
 		if slices.ContainsFunc(requests, func(r string) bool { return strings.Contains(r, "/installations/8/") }) {
 			t.Fatalf("read a suspended installation: %v", requests)

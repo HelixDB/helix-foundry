@@ -658,5 +658,10 @@
     "key": "gmail_disconnected",
     "area": "gmail",
     "label": "Disconnected Gmail"
+  },
+  {
+    "key": "gmail_send_pressed",
+    "area": "gmail",
+    "label": "Pressed Send on an email Founder drafted"
   }
 ]

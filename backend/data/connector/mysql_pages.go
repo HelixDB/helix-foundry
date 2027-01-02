@@ -31,8 +31,9 @@ func mysqlTooLarge(err error) bool {
 // pageable reports a column whose values come back as text that, bound as an
 // argument, compares exactly as the column does: integers, strings in their
 // collation, bytes, dates and DATETIMEs. A DECIMAL bound as text would
-// compare as a double, and a TIMESTAMP's text is in the session's zone, which
-// repeats an hour when daylight saving ends, so neither pages a full read.
+// compare as a double, and a TIMESTAMP's text is in the session's zone, a
+// server's own behind a vtgate (open), which may repeat an hour when daylight
+// saving ends, so neither pages a full read.
 func (c mysqlColumn) pageable() bool {
 	switch c.DataType {
 	case "tinyint", "smallint", "mediumint", "int", "bigint",

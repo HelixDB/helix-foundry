@@ -407,17 +407,21 @@ func TestGoogleAdsDiscover(t *testing.T) {
 		}
 	})
 
-	t.Run("a sync's discovery checks the stored accounts only", func(t *testing.T) {
-		f := googleAdsAgency(t)
-		kind := f.serve()
-		src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), `{"login_customer_id":"1111111111","customer_ids":["2222222222"]}`)
-		src.ForSync = true
-		d, err := kind.Discover(context.Background(), src)
-		if err != nil || d.Settings != nil || len(d.Tables) != len(googleAdsTables) || d.Tables[0].Preview != nil {
-			t.Fatalf("discovery = %+v, %v", d, err)
-		}
-		if asked := f.took(); len(asked) != 1 || !strings.Contains(asked[0], "FROM customer_client") {
-			t.Fatalf("asked = %v", asked)
+	// An account it can't read any more is each table's read's to find, so it
+	// doesn't stop the others.
+	t.Run("a sync's discovery takes the stored accounts as they are", func(t *testing.T) {
+		for _, settings := range []string{`{"login_customer_id":"1111111111","customer_ids":["2222222222","4444444444"]}`, `{"customer_ids":["2222222222","3333333333"]}`} {
+			f := googleAdsAgency(t)
+			kind := f.serve()
+			src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), settings)
+			src.ForSync = true
+			d, err := kind.Discover(context.Background(), src)
+			if err != nil || d.Settings != nil || len(d.Tables) != len(googleAdsTables) || d.Tables[0].Preview != nil {
+				t.Fatalf("discovery = %+v, %v", d, err)
+			}
+			if asked := f.took(); len(asked) != 0 {
+				t.Fatalf("asked = %v", asked)
+			}
 		}
 	})
 
@@ -472,14 +476,16 @@ func TestGoogleAdsDiscover(t *testing.T) {
 		}
 	})
 
-	t.Run("an account lost since the connection was made fails the sync by its id", func(t *testing.T) {
-		f := googleAdsAgency(t)
-		f.accessible = []string{"3333333333"}
-		kind := f.serve()
-		src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), `{"customer_ids":["2222222222","3333333333"]}`)
-		src.ForSync = true
-		if _, err := kind.Discover(context.Background(), src); err == nil || !strings.Contains(err.Error(), "222-222-2222") {
-			t.Fatalf("err = %v", err)
+	t.Run("a sync whose credential or manager account is lost whole fails", func(t *testing.T) {
+		for accessible, want := range map[string]string{"": msgGoogleAdsNoAccounts, "3333333333": "111-111-1111 is not an account this credential is a user of"} {
+			f := googleAdsAgency(t)
+			f.accessible = strings.Fields(accessible)
+			kind := f.serve()
+			src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), `{"login_customer_id":"1111111111","customer_ids":["2222222222","3333333333"]}`)
+			src.ForSync = true
+			if _, err := kind.Discover(context.Background(), src); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %v", err)
+			}
 		}
 	})
 
@@ -1223,6 +1229,144 @@ func TestGoogleAdsSync(t *testing.T) {
 					t.Fatal("the read passed")
 				}
 			})
+		}
+	})
+}
+
+// An account Google refuses to read at all is left out of a table's full
+// read: the others' rows are written, its stored ones kept, and the read
+// says which account and why.
+func TestGoogleAdsLostAccount(t *testing.T) {
+	googleAdsPin(t)
+	noBackoff(t)
+	const settings = `{"login_customer_id":"1111111111","customer_ids":["2222222222","3333333333"],"history_start":"2026-11-01"}`
+	const stay = " (its stored rows stay as they were last read)"
+	// lose has Google refuse accounts' every search, naming value.
+	lose := func(value string, accounts ...string) func(customer, query string) (int, string, bool) {
+		return func(customer, _ string) (int, string, bool) {
+			if slices.Contains(accounts, customer) {
+				return http.StatusForbidden, googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", value, "no"), true
+			}
+			return 0, "", false
+		}
+	}
+	read := func(t *testing.T, f *googleAdsFake, table string, w RowWriter) error {
+		t.Helper()
+		kind := f.serve()
+		tbl, ok := googleAdsTableOf(table)
+		if !ok {
+			t.Fatal(table)
+		}
+		_, err := kind.Sync(context.Background(), googleAdsSourceOf(t, kind, googleAdsUserSecret(), settings), tbl.schema(), w)
+		return err
+	}
+
+	for table, rows := range map[string]int{"customers": 2, "campaigns": 1, "campaign_daily": 2, "campaign_budgets": 1, "clicks": 1, "change_events": 1} {
+		t.Run(table, func(t *testing.T) {
+			// 222-222-2222, first or last, holds every row but the customers'.
+			for _, lost := range []string{"3333333333", "2222222222"} {
+				f := googleAdsAgency(t)
+				f.hook = lose("CUSTOMER_NOT_ENABLED", lost)
+				w := newUnreadSink()
+				if err := read(t, f, table, w); err != nil {
+					t.Fatal(err)
+				}
+				want := rows
+				if lost == "2222222222" && table != "customers" {
+					want = 0
+				}
+				if len(w.rows) != want || slices.ContainsFunc(w.rows, func(r map[string]any) bool { return r["customer_id"] == lost }) {
+					t.Fatalf("lost %s: rows = %v", lost, w.rows)
+				}
+				if !slices.Contains(w.kept, "customer_id="+lost) || w.covered != "" {
+					t.Fatalf("lost %s: kept %v, covered %q", lost, w.kept, w.covered)
+				}
+				if reason := "Google Ads account " + googleAdsShown(lost) + " is cancelled or not set up; remove it from the accounts" + stay; !slices.Equal(w.gaps, []ReadGap{{Reason: reason}}) {
+					t.Fatalf("lost %s: gaps = %v", lost, w.gaps)
+				}
+			}
+		})
+	}
+
+	t.Run("whatever closes the account alone", func(t *testing.T) {
+		for _, value := range []string{"USER_PERMISSION_DENIED", "INVALID_LOGIN_CUSTOMER_ID_SERVING_CUSTOMER_ID_COMBINATION", "CUSTOMER_NOT_FOUND",
+			"TWO_STEP_VERIFICATION_NOT_ENROLLED", "ADVANCED_PROTECTION_NOT_ENROLLED"} {
+			f := googleAdsAgency(t)
+			f.hook = lose(value, "3333333333")
+			w := newUnreadSink()
+			if err := read(t, f, "campaigns", w); err != nil || len(w.rows) != 1 || len(w.gaps) != 1 || !strings.Contains(w.gaps[0].Reason, "333-333-3333") {
+				t.Fatalf("%s: rows %v, gaps %v, err %v", value, w.rows, w.gaps, err)
+			}
+		}
+	})
+
+	t.Run("nothing of the credential's, the project's or Google's", func(t *testing.T) {
+		for _, value := range []string{"OAUTH_TOKEN_REVOKED", "NOT_ADS_USER", "PROJECT_DISABLED", "MISSING_TOS", "ACTION_NOT_PERMITTED", "UNKNOWN"} {
+			f := googleAdsAgency(t)
+			f.hook = lose(value, "3333333333")
+			w := newUnreadSink()
+			if err := read(t, f, "campaigns", w); err == nil || len(w.gaps) != 0 || len(w.kept) != 0 {
+				t.Fatalf("%s: gaps %v, kept %v, err %v", value, w.gaps, w.kept, err)
+			}
+		}
+		f := googleAdsAgency(t)
+		f.hook = func(customer, _ string) (int, string, bool) {
+			return http.StatusServiceUnavailable, `{}`, customer == "3333333333"
+		}
+		if err := read(t, f, "campaigns", newUnreadSink()); err == nil {
+			t.Fatal("an outage left an account out")
+		}
+	})
+
+	t.Run("every account lost fails the read", func(t *testing.T) {
+		for _, table := range []string{"customers", "campaigns", "campaign_daily", "campaign_budgets"} {
+			f := googleAdsAgency(t)
+			f.hook = lose("CUSTOMER_NOT_ENABLED", "2222222222", "3333333333")
+			if err := read(t, f, table, newUnreadSink()); err == nil || !strings.Contains(err.Error(), "222-222-2222 is cancelled") {
+				t.Fatalf("%s: err = %v", table, err)
+			}
+		}
+	})
+
+	t.Run("a writer that can't keep its rows fails the read", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.hook = lose("CUSTOMER_NOT_ENABLED", "3333333333")
+		if err := read(t, f, "campaigns", &rowSink{}); err == nil || !strings.Contains(err.Error(), "333-333-3333 is cancelled") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("an account lost after some of its rows fails the read", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.hook = func(customer, query string) (int, string, bool) {
+			if customer != "2222222222" {
+				return 0, "", false
+			}
+			return http.StatusOK, `[{"results":[{"campaign":{"id":"9001","name":"Brand"}}]},` +
+				googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "CUSTOMER_NOT_ENABLED", "no") + `]`, true
+		}
+		w := newUnreadSink()
+		if err := read(t, f, "campaigns", w); err == nil || len(w.gaps) != 0 || len(w.rows) != 1 {
+			t.Fatalf("rows %v, gaps %v, err %v", w.rows, w.gaps, err)
+		}
+	})
+
+	// The next account then settles the first day Google serves.
+	t.Run("the first account lost and Google's first day moved", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		gone := lose("CUSTOMER_NOT_ENABLED", "2222222222")
+		f.hook = func(customer, query string) (int, string, bool) {
+			if status, body, ok := gone(customer, query); ok {
+				return status, body, ok
+			}
+			if strings.Contains(query, "BETWEEN '2026-11-01'") {
+				return http.StatusBadRequest, googleAdsFailureBody(400, "INVALID_ARGUMENT", "dateRangeError", "INVALID_DATE", "bad day"), true
+			}
+			return 0, "", false
+		}
+		w := newUnreadSink()
+		if err := read(t, f, "campaign_daily", w); err != nil || !slices.Equal(w.kept, []string{"customer_id=2222222222", "date=2026-11-01"}) {
+			t.Fatalf("kept %v, err %v", w.kept, err)
 		}
 	})
 }

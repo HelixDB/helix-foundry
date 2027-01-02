@@ -80,6 +80,9 @@ var refused = map[string]string{
 	foundry("StartFoundryGmail"):                                        noGmail,
 	foundry("FinishFoundryGmail"):                                       noGmail,
 	foundry("DeleteFoundryGmail"):                                       noGmail,
+	foundry("GetFoundryGmailDraft"):                                     noGmail,
+	foundry("SendFoundryGmailDraft"):                                    noGmail,
+	foundry("CloseFoundryGmailDraft"):                                   noGmail,
 	"/helix.foundry.v1.FoundryEventsService/ReceiveSlackRequest":        noDoor,
 	"/helix.foundry.v1.FoundryEventsService/RecordFoundrySlackFeedGaps": noDoor,
 	// Helix's side of the relay.

@@ -19,13 +19,19 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 	day := end.Format(time.DateOnly)
 	firstOfMonth := time.Date(end.Year(), end.Month(), 1, 0, 0, 0, 0, time.UTC)
 	lastOfPriorMonth := firstOfMonth.AddDate(0, 0, -1)
-	for _, scenario := range []string{"renew_poll", "empty", "wrong_account", "duplicate", "refused", "private_download", "largest_day", "month_boundary", "late_failure"} {
+	for _, scenario := range []string{"renew_poll", "empty", "wrong_account", "duplicate", "refused", "private_download", "largest_day", "month_boundary", "late_error", "late_failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			start := end
 			wantSubmits := 1
-			if scenario == "month_boundary" || scenario == "late_failure" {
-				start = lastOfPriorMonth
-				wantSubmits = 2
+			months := 1
+			if scenario == "month_boundary" || scenario == "late_error" || scenario == "late_failure" {
+				start, months, wantSubmits = lastOfPriorMonth, 2, 2
+			}
+			switch scenario {
+			case "late_error": // the second month's report fails twice
+				wantSubmits = 4
+			case "late_failure": // and each time it is asked for
+				wantSubmits = 1 + microsoftAdsSubmits
 			}
 			formatDate := func(d time.Time) string {
 				return fmt.Sprint(map[string]int{"Year": d.Year(), "Month": int(d.Month()), "Day": d.Day()})
@@ -71,7 +77,7 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 						}
 						report := body.ReportRequest
 						wantFrom, wantTo := start, end
-						if wantSubmits == 2 {
+						if months == 2 {
 							if submits == 1 {
 								wantTo = lastOfPriorMonth
 							} else {
@@ -102,7 +108,7 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 						w.WriteHeader(http.StatusUnauthorized)
 					case scenario == "renew_poll" && polls == 2:
 						fmt.Fprint(w, `{"ReportRequestStatus":{"Status":"Pending"}}`)
-					case scenario == "late_failure" && submits == 2:
+					case scenario == "late_failure" && submits > 1, scenario == "late_error" && (submits == 2 || submits == 3):
 						fmt.Fprint(w, `{"ReportRequestStatus":{"Status":"Error"}}`)
 					case scenario == "empty":
 						fmt.Fprint(w, `{"ReportRequestStatus":{"Status":"Success","ReportDownloadUrl":null}}`)
@@ -126,7 +132,7 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 					}
 					fmt.Fprintln(csv, "CampaignName,CampaignId,TimePeriod,AccountId,CurrencyCode,Spend,Impressions,Clicks,ConversionsQualified,AllConversionsQualified")
 					reportDay := day
-					if wantSubmits == 2 && submits == 1 {
+					if months == 2 && submits == 1 {
 						reportDay = lastOfPriorMonth.Format(time.DateOnly)
 					}
 					line := fmt.Sprintf(`"Brand, exact",400,%s,%s,EUR,001.234500,42,7,--,3.125`, reportDay, account)
@@ -179,13 +185,14 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 					row["date"] != day || row["clicks"] != float64(7) || row["conversions"] != nil || row["all_conversions_qualified"] != "3.125" || row["campaign_name"] != "Brand, exact" {
 					t.Fatalf("unexpected row: %v", row)
 				}
-			case "month_boundary":
+			case "month_boundary", "late_error":
 				if err != nil || len(sink.rows) != 2 || sink.rows[0]["date"] != start.Format(time.DateOnly) ||
 					sink.rows[1]["date"] != day || sink.unwritten {
 					t.Fatalf("month boundary: %v %+v", err, sink)
 				}
 			case "late_failure":
-				if err == nil || len(sink.rows) != 1 || sink.unwritten {
+				if len(sink.rows) != 1 || sink.unwritten || refusedMessage(t, err) != fmt.Sprintf("Microsoft Ads could not build the campaign report of %s to %s, "+
+					"asked for 3 times; Helix will retry", firstOfMonth.Format(time.DateOnly), day) {
 					t.Fatalf("later failure did not abort: %v %+v", err, sink)
 				}
 			case "largest_day":
@@ -373,4 +380,95 @@ func TestMicrosoftAdsKeepsEarlierDays(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Microsoft's own error codes say what to do, whatever the status: only a
+// refusal of the sign-in or the developer token is the credential's.
+func TestMicrosoftAdsFaults(t *testing.T) {
+	operation := func(code int, name, message, details string) string {
+		b, _ := json.Marshal(map[string]any{"TrackingId": "t", "Type": "ApiFaultDetail", "BatchErrors": []any{},
+			"OperationErrors": []any{map[string]any{"Code": code, "ErrorCode": name, "Message": message, "Details": details}}})
+		return string(b)
+	}
+	sign := func(code int, name, message string) string {
+		return fmt.Sprintf(`{"TrackingId":"t","Type":"AdApiFaultDetail","Errors":[{"Code":%d,"Detail":null,"ErrorCode":%q,"Message":%q}]}`, code, name, message)
+	}
+	for name, c := range map[string]struct {
+		status   int
+		body     string
+		want     string
+		rejected bool
+	}{
+		"a wrong developer token": {http.StatusUnauthorized, sign(105, "InvalidCredentials", "Authentication failed."),
+			"Microsoft Ads doesn't accept this sign-in or developer token (error 105); check that the developer token is approved for production", true},
+		"a user of another kind of account": {http.StatusBadRequest, sign(123, "WorkIdentityNotAvailable", "You must use a personal Microsoft account"),
+			"Microsoft Ads doesn't accept this user's sign-in: You must use a personal Microsoft account (error 123 WorkIdentityNotAvailable)", true},
+		"an account the user can't read": {http.StatusForbidden, operation(106, "UserIsNotAuthorized", "The user is not authorized", ""),
+			"the user who signed in can't read Microsoft Ads account 202 of customer 101 (error 106); check that the two IDs aren't swapped", false},
+		"days not counted yet": {http.StatusInternalServerError, operation(2004, "ReportingServiceNoCompleteDataAvaliable", "no data", ""),
+			"Microsoft Ads hasn't finished counting the days asked for yet (error 2004); Helix will retry", false},
+		"an item of the request": {http.StatusBadRequest, `{"OperationErrors":[],"BatchErrors":[{"Code":2018,"Index":0,"ErrorCode":"ReportingServiceInvalidAccountIdInCampaignReportScope",` +
+			`"Message":"The account is not valid.","Details":"Account\n 202"}]}`,
+			"Microsoft Ads refused report Submit: The account is not valid. Account 202 (error 2018 ReportingServiceInvalidAccountIdInCampaignReportScope)", false},
+		"a long reason":    {http.StatusBadRequest, operation(2011, "X", strings.Repeat("é", 400), ""), strings.Repeat("é", 300) + "… (error 2011 X)", false},
+		"no reason":        {http.StatusBadRequest, `<html>`, "Microsoft Ads report Submit failed (HTTP 400)", false},
+		"a bare HTTP 401":  {http.StatusUnauthorized, ``, "Microsoft Ads refused report Submit (HTTP 401)", true},
+		"an empty fault":   {http.StatusBadRequest, `{"OperationErrors":null,"BatchErrors":null}`, "Microsoft Ads report Submit failed (HTTP 400)", false},
+		"a gateway's page": {http.StatusBadGateway, `{"Errors":"down"}`, "Microsoft Ads report Submit failed (HTTP 502)", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kind, src := microsoftAdsAnswers(t, nil, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(c.status)
+				fmt.Fprint(w, c.body)
+			}, http.NotFound)
+			_, err := kind.Discover(t.Context(), src)
+			var rejected *AuthError
+			if got := refusedMessage(t, err); !strings.Contains(got, c.want) || errors.As(err, &rejected) != c.rejected {
+				t.Fatalf("err = %q, rejected %t; want %q, %t", got, !c.rejected, c.want, c.rejected)
+			}
+		})
+	}
+	for _, limit := range []string{operation(117, "CallRateExceeded", "slow down", ""), operation(207, "ConcurrentRequestOverLimit", "wait", "")} {
+		kind, src := microsoftAdsAnswers(t, nil, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprint(w, limit)
+		}, http.NotFound)
+		_, err := kind.Discover(t.Context(), src)
+		liftsIn(t, err, time.Minute)
+	}
+	t.Run("a token that ran out is renewed once", func(t *testing.T) {
+		for refusals, want := range map[int]bool{1: false, 2: true} {
+			submits, tokens := 0, 0
+			kind, src := microsoftAdsAnswers(t, func(w http.ResponseWriter, _ *http.Request) {
+				tokens++
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, `{"access_token":"synthetic","expires_in":3600}`)
+			}, func(w http.ResponseWriter, _ *http.Request) {
+				if submits++; submits <= refusals {
+					w.WriteHeader(http.StatusUnauthorized)
+					fmt.Fprint(w, sign(109, "AuthenticationTokenExpired", "Authentication token expired."))
+					return
+				}
+				fmt.Fprint(w, `{"ReportRequestId":"job-1"}`)
+			}, http.NotFound)
+			_, err := kind.Discover(t.Context(), src)
+			var rejected *AuthError
+			if (err != nil) != want || errors.As(err, &rejected) != want || submits != 2 || tokens != 2 {
+				t.Fatalf("%d refusals: %v after %d submits, %d tokens", refusals, err, submits, tokens)
+			}
+		}
+	})
+	t.Run("a status it doesn't know isn't asked for again", func(t *testing.T) {
+		submits := 0
+		kind, src := microsoftAdsAnswers(t, nil, func(w http.ResponseWriter, _ *http.Request) {
+			submits++
+			fmt.Fprint(w, `{"ReportRequestId":"job-1"}`)
+		}, func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"ReportRequestStatus":{"Status":"Cancelled"}}`)
+		})
+		_, err := kind.Sync(t.Context(), src, microsoftAdsTable(), &rowSink{})
+		if refusedMessage(t, err) != `Microsoft Ads answered a report status Helix doesn't know ("Cancelled")` || submits != 1 {
+			t.Fatalf("err %v after %d submits", err, submits)
+		}
+	})
 }

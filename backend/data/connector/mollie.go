@@ -35,7 +35,6 @@ type mollieTable struct {
 	parent, parentKey string
 	query             string
 	profileScoped     bool
-	alone             bool // a list the connection can do without
 }
 
 // errMollieList marks a list Mollie refuses or answers unreadably, which is that
@@ -56,23 +55,27 @@ var mollieTables = []mollieTable{
 	{name: "balances", path: "/balances", embedded: "balances", scopes: "balances.read", query: "limit=100"},
 	{name: "balance_transactions", path: "/balances/%s/transactions", embedded: "balance_transactions", scopes: "balances.read", parent: "balances", parentKey: "balance_id", query: "limit=100"},
 	{name: "invoices", path: "/invoices", embedded: "invoices", scopes: "invoices.read", query: "limit=100"},
-	{name: "disputes", path: "/disputes", embedded: "disputes", scopes: "disputes.read", query: "limit=100", alone: true},
-	{name: "payouts", path: "/payouts", embedded: "payouts", scopes: "payouts.read", query: "limit=100", alone: true},
-	{name: "unmatched_credit_transfers", path: "/unmatched-credit-transfers", embedded: "unmatched-credit-transfers", scopes: "unmatched-credit-transfers.read", query: "limit=100", alone: true},
+	{name: "disputes", path: "/disputes", embedded: "disputes", scopes: "disputes.read", query: "limit=100"},
+	{name: "payouts", path: "/payouts", embedded: "payouts", scopes: "payouts.read", query: "limit=100"},
+	{name: "unmatched_credit_transfers", path: "/unmatched-credit-transfers", embedded: "unmatched-credit-transfers", scopes: "unmatched-credit-transfers.read", query: "limit=100"},
 }
 
 // Not a table: profile-scoped collections are read once per profile.
 var mollieProfiles = mollieTable{name: "profiles", path: "/profiles", embedded: "profiles", query: "limit=100"}
 
 const molliePaymentColumns = "mode status description method profile_id customer_id settlement_id subscription_id mandate_id payment_link_id created_at paid_at canceled_at " +
-	"amount settlement_amount amount_refunded amount_remaining amount_captured amount_charged_back"
+	"amount amount_refunded amount_remaining amount_captured amount_charged_back"
 const molliePaymentExtras = "authorized_at capture_before expired_at expires_at failed_at country_code due_date locale order_id " +
 	"status_reason_code details_due_date details_failure_reason details_transfer_reference"
 const mollieCaptureExtras = "shipment_id"
 const mollieRefundExtras = "external_reference_id external_reference_type"
 const mollieSettlementColumns = "status reference balance_id invoice_id created_at settled_at amount periods"
-const mollieMoveColumns = "mode status description payment_id settlement_id created_at amount settlement_amount"
-const mollieChargebackColumns = "payment_id settlement_id created_at reversed_at reason_code reason_description amount settlement_amount"
+const mollieMoveColumns = "mode status description payment_id settlement_id created_at amount"
+const mollieChargebackColumns = "payment_id settlement_id created_at reversed_at reason_code reason_description amount"
+
+// What reached the account, in its currency. Only a settlement's own lists say
+// so: Mollie takes the field off the others on 1 February 2027.
+const mollieSettledColumns = " settlement_amount"
 
 // Columns read from a nested path. Every row is offered all of them; the
 // table's column list decides which it keeps.
@@ -100,13 +103,13 @@ var mollieColumnNames = map[string]string{
 	"settlements":            mollieSettlementColumns,
 	"current_settlements":    mollieSettlementColumns + " observation",
 	"payments":               molliePaymentColumns + " " + molliePaymentExtras,
-	"settlement_payments":    molliePaymentColumns + " " + molliePaymentExtras + " payment_id",
+	"settlement_payments":    molliePaymentColumns + " " + molliePaymentExtras + mollieSettledColumns + " payment_id",
 	"captures":               mollieMoveColumns + " " + mollieCaptureExtras,
-	"settlement_captures":    mollieMoveColumns + " " + mollieCaptureExtras + " method",
+	"settlement_captures":    mollieMoveColumns + " " + mollieCaptureExtras + mollieSettledColumns + " method",
 	"refunds":                mollieMoveColumns + " " + mollieRefundExtras + " profile_id",
-	"settlement_refunds":     mollieMoveColumns + " " + mollieRefundExtras,
+	"settlement_refunds":     mollieMoveColumns + " " + mollieRefundExtras + mollieSettledColumns,
 	"chargebacks":            mollieChargebackColumns + " profile_id",
-	"settlement_chargebacks": mollieChargebackColumns,
+	"settlement_chargebacks": mollieChargebackColumns + mollieSettledColumns,
 	"balances":               "mode status description currency created_at available_amount pending_amount transfer_destination_type transfer_frequency transfer_reference transfer_threshold_value transfer_threshold_currency",
 	"balance_transactions":   "type created_at balance_id payment_id capture_id refund_id chargeback_id settlement_id invoice_id transfer_id initial_amount result_amount deductions_amount deduction_details context_fee_type",
 	"invoices":               "reference status issued_at due_at paid_at net_amount vat_amount gross_amount",
@@ -333,7 +336,7 @@ func mollieRow(o mollieObject, t mollieTable) (map[string]any, error) {
 func (k *mollieKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
 	t := mollieTableOf(table.Name)
 	err := k.syncRows(ctx, src, t, time.Time{}, w.Write)
-	if t.alone && errors.Is(err, errMollieList) {
+	if errors.Is(err, errMollieList) {
 		err = tableAlone(ctx, t.name, err)
 	}
 	return table, err
@@ -397,7 +400,7 @@ func (k *mollieKind) syncRows(ctx context.Context, src Source, t mollieTable, si
 				return err
 			}
 			if reported := row[t.parentKey]; reported != nil && reported != id {
-				return refused(nil, "Mollie returned a %s row linked to a different parent", t.name)
+				return refused(errMollieList, "Mollie returned a %s row linked to a different parent", t.name)
 			}
 			row[t.parentKey] = id
 			switch t.name {
@@ -407,7 +410,7 @@ func (k *mollieKind) syncRows(ctx context.Context, src Source, t mollieTable, si
 				var contextFields mollieObject
 				if data := o["context"]; data != nil {
 					if err := json.Unmarshal(data, &contextFields); err != nil {
-						return refused(nil, "Mollie returned malformed balance transaction context")
+						return refused(errMollieList, "Mollie returned malformed balance transaction context")
 					}
 				}
 				for _, f := range mollieFields {
@@ -424,14 +427,14 @@ func (k *mollieKind) syncRows(ctx context.Context, src Source, t mollieTable, si
 			if t.name == "settlement_captures" {
 				paymentID := o.text("paymentId")
 				if !mollieID(paymentID) {
-					return refused(nil, "Mollie returned a capture without a valid payment id")
+					return refused(errMollieList, "Mollie returned a capture without a valid payment id")
 				}
 				method, ok := methods[paymentID]
 				if !ok {
 					var embed struct{ Payment mollieObject }
 					if data := o["_embedded"]; data != nil {
 						if err := json.Unmarshal(data, &embed); err != nil {
-							return refused(nil, "Mollie returned a malformed embedded payment")
+							return refused(errMollieList, "Mollie returned a malformed embedded payment")
 						}
 					}
 					payment := embed.Payment
@@ -443,12 +446,15 @@ func (k *mollieKind) syncRows(ctx context.Context, src Source, t mollieTable, si
 						}
 					}
 					method = payment.text("method")
-					if payment.text("id") != paymentID || method == "" {
-						return refused(nil, "Mollie returned no matching payment method for a settlement capture")
+					if payment.text("id") != paymentID {
+						return refused(errMollieList, "Mollie returned no matching payment for a settlement capture")
 					}
 					methods[paymentID] = method
 				}
-				row["method"] = method
+				// Mollie leaves a payment's method null until one is known.
+				if method != "" {
+					row["method"] = method
+				}
 			}
 			return write(row)
 		})
@@ -473,7 +479,7 @@ func mollieID(s string) bool {
 
 func mollieSettlementRow(o mollieObject, row map[string]any) error {
 	if row["status"] == nil || row["amount_value"] == nil || row["amount_currency"] == nil {
-		return refused(nil, "Mollie returned an incomplete settlement")
+		return refused(errMollieList, "Mollie returned an incomplete settlement")
 	}
 	if data := o["periods"]; len(data) > 0 && string(data) != "null" {
 		row["periods"] = data
@@ -550,14 +556,18 @@ func (k *mollieKind) object(ctx context.Context, src Source, path string, option
 		return nil, nil
 	}
 	if status != http.StatusOK {
-		return nil, refused(nil, "Mollie returned HTTP %d for a resource read", status)
+		var why error
+		if status < http.StatusInternalServerError {
+			why = errMollieList
+		}
+		return nil, refused(why, "Mollie returned HTTP %d for a resource read", status)
 	}
 	var o mollieObject
 	if err := json.Unmarshal(body, &o); err != nil || o == nil {
-		return nil, refused(nil, "Mollie returned a malformed resource")
+		return nil, refused(errMollieList, "Mollie returned a malformed resource")
 	}
 	if !mollieID(o.text("id")) {
-		return nil, refused(nil, "Mollie returned a resource without a valid id")
+		return nil, refused(errMollieList, "Mollie returned a resource without a valid id")
 	}
 	return o, nil
 }
@@ -575,7 +585,7 @@ func (k *mollieKind) readList(ctx context.Context, src Source, t mollieTable, pa
 	}); err != nil {
 		return err
 	}
-	for _, id := range profiles {
+	for i, id := range profiles {
 		q, err := url.ParseQuery(t.query)
 		if err != nil {
 			return err
@@ -586,11 +596,15 @@ func (k *mollieKind) readList(ctx context.Context, src Source, t mollieTable, pa
 		if err := k.list(ctx, src, read, path, func(o mollieObject) error {
 			if reported := o.text("profileId"); reported != "" && reported != id {
 				// A settlement's payments come back for every profile, whatever
-				// profileId asks for: each row is kept in its own profile's pass.
-				if t.parent == "settlements" && slices.Contains(profiles, reported) {
+				// profileId asks for: each row is kept in its own profile's pass,
+				// one of a profile the token doesn't list in the first.
+				switch {
+				case t.parent != "settlements":
+					return refused(errMollieList, "Mollie returned a %s row linked to a different profile", t.name)
+				case i > 0 || slices.Contains(profiles, reported):
 					return nil
 				}
-				return refused(nil, "Mollie returned a %s row linked to a different profile", t.name)
+				return write(o)
 			}
 			o["profileId"] = encodeJSON(id)
 			return write(o)

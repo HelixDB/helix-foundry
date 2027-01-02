@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -46,15 +47,28 @@ func (k *ebayKind) Capture(_ Source, table string) Capture {
 	return CaptureFull
 }
 
-// FullReadEvery has Finances' tables followed only once a full read has
-// stored them (FullReadSpacer), so a first read eBay fails leaves the others
-// to publish. Nothing waits: every sync reads a table not yet followed.
+// ebaySpaced is how often a sync that reads changes reads again the lists that
+// take many calls and that no change read follows: a returns read alone is
+// about a hundred searches, and eBay limits each search's calls a day.
+const ebaySpaced = 6 * time.Hour
+
+// FullReadEvery spaces the post-order searches and the feedback, and has
+// Finances' tables and the shipping fulfillments followed only once a full
+// read has stored them (FullReadSpacer), so a first read eBay fails leaves
+// the others to publish: every sync reads one of those not yet followed.
 func (k *ebayKind) FullReadEvery(table string) time.Duration {
-	if g := ebayFollowed[table]; g == ebayTransactions || g == ebayPayouts {
+	t, _ := ebayTableOf(table)
+	switch {
+	case slices.Contains([]ebayGroup{ebayReturns, ebayCancellations, ebayInquiries, ebayFeedback}, t.group):
+		return ebaySpaced
+	case slices.Contains(ebayFollowedLate, table):
 		return time.Nanosecond
 	}
 	return 0
 }
+
+// ebayFollowedLate are the tables followed only once stored.
+var ebayFollowedLate = []string{"transactions", "transaction_fees", "payouts", "shipping_fulfillments", "shipping_fulfillment_line_items"}
 
 // Start takes the cursor before the full read lists anything.
 func (k *ebayKind) Start(ctx context.Context, src Source, tables []Table) (Start, error) {
@@ -67,10 +81,13 @@ func (k *ebayKind) Start(ctx context.Context, src Source, tables []Table) (Start
 }
 
 // ebayCursorFor is the cursor of a read of tables that began at at. It holds
-// Finances' tables whether or not they are followed yet, so the sync after
-// the one that first stores them (FullReadEvery) follows them.
+// the tables of ebayFollowedLate whether or not they are followed yet, so the
+// sync after the one that first stores them follows them.
 func ebayCursorFor(user string, tables []Table, at time.Time) ebayCursor {
-	c := ebayCursor{User: user, Tables: map[string]time.Time{"transactions": at, "transaction_fees": at, "payouts": at}}
+	c := ebayCursor{User: user, Tables: map[string]time.Time{}}
+	for _, name := range ebayFollowedLate {
+		c.Tables[name] = at
+	}
 	for _, t := range tables {
 		c.Tables[t.Name] = at
 	}
@@ -128,8 +145,19 @@ func (k *ebayKind) Changes(ctx context.Context, src Source, tables []Table, curs
 		var err error
 		switch g {
 		case ebayOrders:
-			fulfillments := wanted["shipping_fulfillments"] || wanted["shipping_fulfillment_line_items"]
-			err = r.orders(ctx, "lastmodifieddate", at, r.now, fulfillments, time.Time{}, upsert)
+			var shipped func(ebayShipped) error
+			if wanted["shipping_fulfillments"] || wanted["shipping_fulfillment_line_items"] {
+				shipped = func(o ebayShipped) error {
+					rows, err := r.fulfillments(ctx, o)
+					for _, f := range rows {
+						if err == nil {
+							err = ebayWriteFulfillment(o.id, o.created, f, upsert)
+						}
+					}
+					return err
+				}
+			}
+			err = r.orders(ctx, "lastmodifieddate", at, r.now, upsert, shipped)
 		case ebayTransactions:
 			err = r.transactions(ctx, ebayLater(at.Add(-ebayRestated), r.floor(g)), r.now, upsert)
 		case ebayPayouts:

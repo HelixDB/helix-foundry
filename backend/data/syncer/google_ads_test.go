@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -41,6 +42,8 @@ type googleAdsAccount struct {
 	// status and a GoogleAdsError.
 	refused string
 	refusal googleAdsRefusal
+	// lost are the accounts Google refuses to read at all.
+	lost []string
 }
 
 type googleAdsRefusal struct {
@@ -67,11 +70,18 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		case r.URL.Path == "/v26/customers:listAccessibleCustomers":
-			_, _ = io.WriteString(w, `{"resourceNames":["customers/2222222222"]}`)
+			_, _ = io.WriteString(w, `{"resourceNames":["customers/2222222222","customers/3333333333"]}`)
 			return
-		case r.URL.Path != "/v26/customers/2222222222/googleAds:searchStream":
+		case r.URL.Path != "/v26/customers/2222222222/googleAds:searchStream" && r.URL.Path != "/v26/customers/3333333333/googleAds:searchStream":
 			t.Errorf("unexpected request %s", r.URL)
 			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		customer := strings.Split(r.URL.Path, "/")[3]
+		if slices.Contains(a.lost, customer) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":{"code":403,"details":[{"@type":"type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure",`+
+				`"errors":[{"errorCode":{"authorizationError":"CUSTOMER_NOT_ENABLED"}}]}]}}`)
 			return
 		}
 		var body struct {
@@ -91,7 +101,7 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 		}
 		switch from := body.Query[strings.Index(body.Query, " FROM ")+6:]; {
 		case strings.HasPrefix(from, "customer"):
-			rows = []string{`{"customer":{"id":"2222222222","descriptiveName":"Acme Shoes","status":"ENABLED"}}`}
+			rows = []string{`{"customer":{"id":"` + customer + `","descriptiveName":"` + cmp.Or(a.name, "Acme Shoes") + `","status":"ENABLED"}}`}
 		case strings.HasPrefix(from, "campaign WHERE") && strings.Contains(body.Query, "metrics.view_through_conversions"):
 			// A full read of campaign_daily, not of its days by device.
 			if days[1] == googleAdsStart() && !strings.Contains(body.Query, "segments.device") {
@@ -129,7 +139,11 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 				}
 			}
 		}
-		_, _ = io.WriteString(w, `[{"results":[`+strings.Join(rows, ",")+`]}]`)
+		answer := `[{"results":[` + strings.Join(rows, ",") + `]}]`
+		if customer == "3333333333" { // ids are one account's alone
+			answer = strings.NewReplacer(`"id":"9001"`, `"id":"9003"`, `"id":"77"`, `"id":"73"`, `"id":"321"`, `"id":"323"`).Replace(answer)
+		}
+		_, _ = io.WriteString(w, answer)
 	}))
 	t.Cleanup(server.Close)
 	return server.URL
@@ -306,8 +320,7 @@ func TestGoogleAdsSyncs(t *testing.T) {
 		}
 	})
 
-	// A followed table with no snapshot that goes over the row limit fails
-	// the sync for good, pausing the connector: so the per-entity days, which
+	// A table over the row limit is left out, so the per-entity days, which
 	// every existing connection reads in full once they appear, hold their
 	// last 90 days only. A year of a keyword's days is over this limit; its
 	// window isn't.
@@ -375,6 +388,89 @@ func TestGoogleAdsWindowSync(t *testing.T) {
 		if now := string(f.store.connectors["conn-1"].ChangeCursor); now != cursor {
 			t.Fatalf("cursor = %s, was %s", now, cursor)
 		}
+	}
+}
+
+// An account cancelled after a sync stored it: every other account goes on, in
+// a change read, a full read and a window, its own rows stay byte for byte,
+// and the sync says so in one line. The sync fails, changing nothing, once
+// every account is, and reads the account again once it is back.
+func TestGoogleAdsLostAccountKeepsItsRows(t *testing.T) {
+	for _, lost := range []string{"2222222222", "3333333333"} {
+		t.Run(lost, func(t *testing.T) {
+			account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(60): 9, googleAdsDay(3): 4, googleAdsDay(2): 5}}
+			f := googleAdsFixture(t, "pro", account)
+			f.store.connectors["conn-1"].Config = json.RawMessage(`{"customer_ids":["2222222222","3333333333"],"history_start":"` + googleAdsStart() + `"}`)
+			// rows are the stored rows of the lost account, or of the other.
+			rows := func(ofLost bool) []string {
+				var out []string
+				for _, table := range googleAdsTableNames {
+					for _, row := range f.snapshotRows(t, table) {
+						if row != "" && strings.Contains(row, `"customer_id":"`+lost+`"`) == ofLost {
+							out = append(out, table+" "+row)
+						}
+					}
+				}
+				return out
+			}
+			edit := func(name string, clicks map[string]int, gone ...string) {
+				account.mu.Lock()
+				defer account.mu.Unlock()
+				account.name, account.clicks, account.lost = name, clicks, gone
+			}
+			if res := f.run(t, "sync-1"); res.Gaps != nil {
+				t.Fatalf("gaps = %v", res.Gaps)
+			}
+			stored := rows(true)
+			if len(stored) != 10 || len(rows(false)) != 10 {
+				t.Fatalf("stored = %v, others = %v", stored, rows(false))
+			}
+			want := "ad_daily, ad_group_daily, ad_group_labels and 28 more: Google Ads account " + lost[:3] + "-" + lost[3:6] + "-" + lost[6:] +
+				" is cancelled or not set up; remove it from the accounts (its stored rows stay as they were last read)"
+			check := func(res Result, mode model.ConnectorSyncMode, want string, clicks int) {
+				t.Helper()
+				if res.Mode != mode || !slices.Equal(res.Gaps, []string{want}) {
+					t.Fatalf("mode = %s, gaps = %q", res.Mode, res.Gaps)
+				}
+				if got := rows(true); !slices.Equal(got, stored) {
+					t.Fatalf("the lost account's rows = %v, want %v", got, stored)
+				}
+				others := strings.Join(rows(false), "\n")
+				if !strings.Contains(others, fmt.Sprintf(`"clicks":%d`, clicks)) || strings.Contains(others, `"clicks":4`) {
+					t.Fatalf("the other account's rows = %s", others)
+				}
+			}
+
+			edit("Brand 2026", map[string]int{googleAdsDay(60): 9, googleAdsDay(2): 6}, lost)
+			check(f.run(t, "changes"), model.ConnectorSyncChanges, want, 6)
+
+			long := time.Now().Add(-48 * time.Hour)
+			for _, table := range f.store.tables {
+				table.ReconciledAt = &long
+			}
+			edit("Brand 2027", map[string]int{googleAdsDay(2): 7}, lost)
+			check(f.run(t, "reconcile"), model.ConnectorSyncChanges, want, 7)
+			if account.full < 2 {
+				t.Fatalf("full reads = %d", account.full)
+			}
+
+			edit("Brand 2027", map[string]int{googleAdsDay(2): 8}, lost)
+			window := newSync("window")
+			window.WindowStart, window.WindowEnd = googleAdsDay(3), googleAdsDay(2)
+			res, err := f.syncer.Run(context.Background(), window)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(res, model.ConnectorSyncChanges, strings.Replace(want, "ad_daily, ad_group_daily, ad_group_labels and 28 more", "ad_daily, ad_group_daily, campaign_audience_daily and 10 more", 1), 8)
+
+			edit("Brand 2028", nil, "2222222222", "3333333333")
+			f.refuses(t, "all-lost", "222-222-2222 is cancelled", false)
+
+			edit("Brand 2028", map[string]int{googleAdsDay(2): 11})
+			if res := f.run(t, "back"); res.Gaps != nil || !strings.Contains(strings.Join(rows(true), "\n"), `"clicks":11`) {
+				t.Fatalf("gaps = %v, rows = %v", res.Gaps, rows(true))
+			}
+		})
 	}
 }
 

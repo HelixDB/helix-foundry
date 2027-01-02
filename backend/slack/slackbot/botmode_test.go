@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -870,6 +871,27 @@ func TestBotModeStoreFailuresAreRetried(t *testing.T) {
 	})
 }
 
+// A click Slack rate limits, as the bot asks about its channel or answers
+// it, is deferred and then ends as it would have.
+func TestProposalClicksWaitOutRateLimits(t *testing.T) {
+	w, _, appr := newBotWorld(t)
+	actions, cards := w.proposed("create_load", time.Now().Add(time.Hour))
+	w.click(slack.Dismiss{Clicked: w.clicked(ada, general, ts(1), cards[0]), ActionID: actions[0].ID}, ada)
+	w.settle()
+	appr.set(model.FoundryAgentRefusal{Reason: model.FoundryAgentNotPrepared})
+	in := w.click(slack.Run{Clicked: w.clicked(ada, general, ts(1), cards[0]), ActionID: actions[0].ID, PayloadHash: actions[0].PayloadHash}, ada)
+	for _, method := range []string{"conversations.info", "chat.postEphemeral"} {
+		asked := len(w.slack.of(method))
+		w.slack.queue(method, http.StatusTooManyRequests, "1", `{"ok":false,"error":"ratelimited"}`)
+		w.until(method+" refused", func() bool { return len(w.slack.of(method)) > asked })
+		assert.Equal(t, "queued", w.row(in).status, method)
+	}
+	w.settle()
+	assert.Equal(t, "done", w.row(in).status)
+	assert.Zero(t, w.row(in).failures)
+	assert.True(t, w.told(ada, "It was already dismissed"))
+}
+
 // A retry of a Run that ran says again what the first attempt kept, and
 // runs nothing.
 func TestARunsRetrySaysWhatItKept(t *testing.T) {
@@ -1041,7 +1063,7 @@ func TestProposalCardsAsTheyStand(t *testing.T) {
 // A review drawn as an admin Foundry has no name for runs as "you"; one
 // whose card can't be drawn is given up.
 func TestReviewsDrawnAsTheirReviewer(t *testing.T) {
-	w, ppl, appr := newBotWorld(t)
+	w, ppl, appr := newBotWorld(t, realClock(t))
 	ppl.mu.Lock()
 	ppl.roles[graceID] = ports.RoleAdmin
 	ppl.mu.Unlock()

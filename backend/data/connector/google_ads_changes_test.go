@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // googleAdsChanges records a change read: deletes and upserts in order,
@@ -40,6 +42,24 @@ func (c *googleAdsChanges) DeleteWhere(table, column string, value any) error {
 func (c *googleAdsChanges) Reset(table, _ string) { c.resets = append(c.resets, table) }
 
 func (c *googleAdsChanges) Columns(table string, _ []Column) { c.columns = append(c.columns, table) }
+
+// googleAdsUnreadChanges takes what a change read left out too.
+type googleAdsUnreadChanges struct {
+	googleAdsChanges
+	gaps    []string
+	covered []string
+}
+
+func (c *googleAdsUnreadChanges) ChangeGap(table string, gap ReadGap) {
+	c.gaps = append(c.gaps, table+": "+gap.Reason)
+}
+func (c *googleAdsUnreadChanges) Spare(table, column string, value any) error {
+	c.ops = append(c.ops, fmt.Sprintf("spare %s where %s = %v", table, column, value))
+	return nil
+}
+func (c *googleAdsUnreadChanges) Covers(table string, _, _ time.Time) {
+	c.covered = append(c.covered, table)
+}
 
 func TestGoogleAdsCapture(t *testing.T) {
 	kind := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{}), "google_ads").(ChangeReader)
@@ -181,6 +201,60 @@ func TestGoogleAdsChanges(t *testing.T) {
 		}
 		if !slices.Equal(days, []string{"2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14"}) {
 			t.Fatalf("click days = %v", days)
+		}
+	})
+
+	// Its deletes are by date, every account's: the lost one's rows are spared.
+	t.Run("an account Google refuses keeps its rows while the others are read", func(t *testing.T) {
+		const why = ": Google Ads account 333-333-3333 is cancelled or not set up; remove it from the accounts (its stored rows stay as they were last read)"
+		f := googleAdsAgency(t)
+		lost := []string{"3333333333"}
+		f.hook = func(customer, _ string) (int, string, bool) {
+			return http.StatusForbidden, googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "CUSTOMER_NOT_ENABLED", "no"), slices.Contains(lost, customer)
+		}
+		kind := f.serve()
+		src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), settings)
+		cursor := json.RawMessage(`{"customers":["2222222222","3333333333"],"login":"1111111111","history_start":"2025-01-01",` +
+			`"read":{"campaign_daily":"2026-12-14","campaign_budgets":"2026-12-14"}}`)
+		read := map[string]func(ChangeWriter) error{
+			"changes": func(w ChangeWriter) error {
+				_, err := kind.Changes(context.Background(), src, tables("campaign_daily", "campaign_budgets"), cursor, w)
+				return err
+			},
+			"window": func(w ChangeWriter) error {
+				return kind.Window(context.Background(), src, tables("campaign_daily"), googleAdsToday.AddDate(0, 0, -30), googleAdsToday, w)
+			},
+		}
+		for name, tables := range map[string][]string{"changes": {"campaign_daily", "campaign_budgets"}, "window": {"campaign_daily"}} {
+			w := &googleAdsUnreadChanges{}
+			if err := read[name](w); err != nil {
+				t.Fatal(err)
+			}
+			var gaps []string
+			for _, table := range tables {
+				gaps = append(gaps, table+why)
+				if !slices.Contains(w.ops, "spare "+table+" where customer_id = 3333333333") || !slices.Contains(w.ops, "upsert "+table+" 2222222222 2026-12-14") {
+					t.Fatalf("%s: ops = %v", name, w.ops)
+				}
+			}
+			if !slices.Equal(w.gaps, gaps) || len(w.covered) != 0 || len(w.resets) != 0 {
+				t.Fatalf("%s: gaps %v, covered %v, resets %v", name, w.gaps, w.covered, w.resets)
+			}
+			// A writer that can't spare its rows would delete them.
+			if err := read[name](&googleAdsChanges{}); err == nil || !strings.Contains(err.Error(), "333-333-3333 is cancelled") {
+				t.Fatalf("%s: err = %v", name, err)
+			}
+		}
+		lost = []string{"2222222222", "3333333333"}
+		for name := range read {
+			if err := read[name](&googleAdsUnreadChanges{}); err == nil || !strings.Contains(err.Error(), "222-222-2222 is cancelled") {
+				t.Fatalf("%s: err = %v", name, err)
+			}
+		}
+		lost = nil
+		w := &googleAdsUnreadChanges{}
+		if err := read["changes"](w); err != nil || len(w.gaps) != 0 || !slices.Equal(w.covered, []string{"campaign_daily"}) {
+			t.Fatalf("gaps %v, covered %v, err %v", w.gaps, w.covered, err)
 		}
 	})
 

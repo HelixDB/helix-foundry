@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -74,4 +75,36 @@ func TestPlanEndedKeepsItsCodeAndLinksThePlan(t *testing.T) {
 	WriteHTTPError(w, FoundryError(planEnded()), "request-1")
 	assert.Equal(t, http.StatusPreconditionFailed, w.Code)
 	assert.JSONEq(t, `{"error":{"code":"foundry_plan_ended","message":"`+planOver+`","request_id":"request-1"}}`, w.Body.String())
+}
+
+// madeDirectory makes every project and database asked of it.
+type madeDirectory struct{ refusingDirectory }
+
+func (madeDirectory) CreateDatabase(context.Context, string, string, string) (string, error) {
+	return "tenant-1", nil
+}
+
+// endedActions refuses an ontology because workspace-1's plan has ended.
+type endedActions struct{ FoundryActionAPI }
+
+func (endedActions) CreateFoundryOntology(context.Context, *foundryv1.CreateFoundryOntologyRequest, ...grpc.CallOption) (*foundryv1.FoundryOntologyResponse, error) {
+	return nil, planEnded()
+}
+
+// A plan that ends between the database and its ontology names both what was
+// made and the Workspace whose plan page the refusal links.
+func TestPlanEndedAfterTheDatabaseStillNamesItsWorkspace(t *testing.T) {
+	s := &Service{Directory: madeDirectory{}, Actions: endedActions{}}
+	operation, err := s.ValidateFoundryOperation(context.Background(), everyTool(), FoundryOperationInput{
+		Operation: "create_ontology", Target: "workspace:workspace-1", Payload: map[string]any{
+			"name": "Ontology", "database": map[string]any{"name": "Database", "slug": "database", "project_id": "project-1"},
+		}})
+	require.NoError(t, err)
+	_, err = operation.(NewDatabaseOntologyOperation).Execute(context.Background(), s, everyTool(), "confirmation-1")
+	var refused detailedToolError
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, errCodeFoundryPlanEnded, refused.code)
+	assert.Equal(t, "workspace-1", refused.planOf)
+	assert.Equal(t, "Foundry made database tenant:tenant-1 in project project-1 but not the ontology: "+strings.TrimSuffix(planOver, ".")+
+		"; prepare create_ontology again with target tenant:tenant-1 and payload {name} rather than making another database", refused.message)
 }

@@ -3,6 +3,7 @@ package syncer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -390,5 +391,107 @@ func TestMollieUnreadableOptionalListFailsAlone(t *testing.T) {
 				t.Errorf("%s did not publish again: %v", table, got)
 			}
 		})
+	}
+}
+
+// Whatever list holds a row Mollie garbles fails alone, on a connection's
+// first sync as in a change read: every other table syncs, the sync says
+// which didn't, and a stored table keeps its rows until the list reads again.
+func TestMollieOddRowFailsItsTableAlone(t *testing.T) {
+	recent := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+	settlement := `{"id":"stl_a","status":"paidout","settledAt":"` + recent + `","amount":{"value":"1.00","currency":"EUR"}}`
+	lists := map[string]struct{ embedded, row string }{
+		"/v2/settlements":                   {"settlements", settlement},
+		"/v2/settlements/stl_a/payments":    {"payments", `{"id":"tr_a","profileId":"pfl_a"}`},
+		"/v2/settlements/stl_a/captures":    {"captures", `{"id":"cpt_a","paymentId":"tr_a","_embedded":{"payment":{"id":"tr_a","method":"klarna"}}}`},
+		"/v2/settlements/stl_a/refunds":     {"refunds", `{"id":"re_a","paymentId":"tr_a"}`},
+		"/v2/settlements/stl_a/chargebacks": {"chargebacks", `{"id":"chb_a","paymentId":"tr_a"}`},
+		"/v2/payments":                      {"payments", `{"id":"tr_a","profileId":"pfl_a","captureMode":"manual","createdAt":"` + recent + `"}`},
+		"/v2/payments/tr_a/captures":        {"captures", `{"id":"cpt_a","paymentId":"tr_a"}`},
+		"/v2/refunds":                       {"refunds", `{"id":"re_a","profileId":"pfl_a","createdAt":"` + recent + `"}`},
+		"/v2/chargebacks":                   {"chargebacks", `{"id":"chb_a","profileId":"pfl_a","createdAt":"` + recent + `"}`},
+		"/v2/balances":                      {"balances", `{"id":"bal_a"}`},
+		"/v2/balances/bal_a/transactions":   {"balance_transactions", `{"id":"baltr_a","createdAt":"` + recent + `"}`},
+		"/v2/invoices":                      {"invoices", `{"id":"inv_a"}`},
+		"/v2/disputes":                      {"disputes", `{"id":"dsp_a"}`},
+	}
+	all := []string{"settlements", "current_settlements", "settlement_payments", "settlement_captures", "settlement_refunds", "settlement_chargebacks",
+		"payments", "captures", "refunds", "chargebacks", "balances", "balance_transactions", "invoices", "disputes"}
+	for _, c := range []struct {
+		table, path, row string
+		first            bool // fails from the first sync on, too
+	}{
+		{"settlement_payments", "/v2/settlements/stl_a/payments", `{"id":"tr_a","profileId":"pfl_a","settlementId":"stl_other"}`, true},
+		{"settlement_captures", "/v2/settlements/stl_a/captures", `{"id":"cpt_a","paymentId":"../x"}`, true},
+		{"settlement_captures", "/v2/settlements/stl_a/captures", `{"id":"cpt_a","paymentId":"tr_a","_embedded":{"payment":{"id":"tr_b"}}}`, true},
+		{"settlement_refunds", "/v2/settlements/stl_a/refunds", `{"id":"re_a","amount":"1.00"}`, true},
+		{"settlement_chargebacks", "/v2/settlements/stl_a/chargebacks", `{"id":"chb_a","reason":"x"}`, true},
+		{"captures", "/v2/payments/tr_a/captures", `{"id":"cpt_a","status":{}}`, true},
+		{"refunds", "/v2/refunds", `{"id":"re_a","profileId":"pfl_other","createdAt":"` + recent + `"}`, true},
+		{"chargebacks", "/v2/chargebacks", `{"id":"../x"}`, true},
+		{"invoices", "/v2/invoices", `{"id":"inv_a","netAmount":"1.00"}`, true},
+		{"payments", "/v2/payments", `{"id":"tr_a","profileId":"pfl_a","captureMode":"manual","amount":"1.00","createdAt":"` + recent + `"}`, false},
+		{"balance_transactions", "/v2/balances/bal_a/transactions", `{"id":"baltr_a","context":"x","createdAt":"` + recent + `"}`, false},
+	} {
+		for _, first := range []bool{true, false} {
+			if first && !c.first {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s first %v", c.row, first), func(t *testing.T) {
+				var odd atomic.Bool
+				odd.Store(first)
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch list, ok := lists[r.URL.Path]; {
+					case r.URL.Path == "/v2/permissions":
+						fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"payments.read","granted":true},{"id":"profiles.read","granted":true},{"id":"settlements.read","granted":true},`+
+							`{"id":"refunds.read","granted":true},{"id":"balances.read","granted":true},{"id":"invoices.read","granted":true},{"id":"disputes.read","granted":true}]},"_links":{}}`)
+					case r.URL.Path == "/v2/profiles":
+						fmt.Fprint(w, `{"_embedded":{"profiles":[{"id":"pfl_a"}]},"_links":{}}`)
+					case r.URL.Path == "/v2/settlements/open" || r.URL.Path == "/v2/settlements/next":
+						fmt.Fprint(w, settlement)
+					case !ok:
+						t.Errorf("unexpected Mollie path %s", r.URL.Path)
+						w.WriteHeader(http.StatusNotFound)
+					case odd.Load() && r.URL.Path == c.path:
+						fmt.Fprintf(w, `{"_embedded":{%q:[%s]},"_links":{}}`, list.embedded, c.row)
+					default:
+						fmt.Fprintf(w, `{"_embedded":{%q:[%s]},"_links":{}}`, list.embedded, list.row)
+					}
+				}))
+				defer server.Close()
+				f := newFixture(t, "http://unused", "mollie", `{}`, plan{code: "pro"})
+				endpoints := connector.DefaultEndpoints()
+				endpoints.Mollie = server.URL + "/v2"
+				f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+				if !first {
+					f.run(t, "mollie-1")
+					odd.Store(true)
+				}
+				_, err := f.syncer.Run(context.Background(), newSync("mollie-odd"))
+				var failure *Failure
+				if !errors.As(err, &failure) || !failure.TablesFailed || !strings.HasPrefix(failure.Message, "table "+c.table+" can't be synced: Mollie returned ") {
+					t.Fatalf("the sync = %v", err)
+				}
+				for _, table := range all {
+					stored := f.store.tables[table]
+					switch {
+					case table == c.table && first && stored != nil:
+						t.Errorf("%s was published from a list that can't be read", table)
+					case table == c.table && first:
+					case stored == nil || stored.RowCount != 1:
+						t.Errorf("%s holds %+v", table, stored)
+					}
+				}
+				// Once the row is right again the table is in, and followed.
+				odd.Store(false)
+				f.run(t, "mollie-again")
+				if stored := f.store.tables[c.table]; stored == nil || stored.RowCount != 1 {
+					t.Errorf("%s holds %+v", c.table, stored)
+				}
+				if res := f.run(t, "mollie-after"); res.Mode != model.ConnectorSyncChanges {
+					t.Errorf("the next sync reads %s", res.Mode)
+				}
+			})
+		}
 	}
 }

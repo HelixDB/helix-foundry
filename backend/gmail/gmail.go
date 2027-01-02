@@ -1,6 +1,8 @@
-// Package gmail is Foundry's client of Google for one person's own Gmail,
-// read only: their sign-in to Foundry's OAuth client (oauth.go) and Google's
-// Gmail MCP server, which searches and reads their threads (read.go).
+// Package gmail is Foundry's client of Google for one person's own Gmail:
+// their sign-in to Foundry's OAuth client (oauth.go) and Google's Gmail MCP
+// server, which searches and reads their threads (read.go) and saves, checks
+// and sends an email they pressed Send on (draft.go, mime.go). Founder's
+// worker is given the first two alone (agent.Mail).
 //
 // Everything Google answers may hold mail or a token, so no error here
 // carries any of it: an Error is a Kind and an HTTP status, and the text of

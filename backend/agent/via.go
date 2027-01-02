@@ -8,9 +8,9 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
-// Via is how the calls of a session Founder opens reach Foundry, for the
-// audit log only: it grants nothing, and Foundry never reads it to decide
-// access. It is ViaFounder, ViaSlack or ViaRun's, so a step of an
+// Via is how the calls of a session Founder opens reach Foundry. The audit
+// log shows it, and it keeps those calls from what is the person's alone on
+// Foundry's site, such as sending their email. It is ViaFounder, ViaSlack or ViaRun's, so a step of an
 // automation's run always names its run.
 type Via struct {
 	via   ports.Via

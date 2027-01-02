@@ -10,10 +10,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/agent"
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/gmail"
+	"github.com/helixdb/helix-foundry/backend/gmail/gmaildraft"
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
 	"github.com/helixdb/helix-foundry/backend/store"
@@ -70,7 +72,8 @@ const unread = "Gmail couldn't be read just now; try again later."
 // Offered reports whether foundry.gmail lists workspaceID.
 func (m Mail) Offered(workspaceID string) bool { return m.Workspaces.Offered(workspaceID) }
 
-// Connected is userID's live sign-in in workspaceID, from the store alone
+// Connected is userID's live sign-in in workspaceID, from the store alone,
+// and, where Founder may draft their emails, their name
 // (membership is asked at each read); agent.ErrMailNotConnected without one.
 func (m Mail) Connected(ctx context.Context, workspaceID, userID string) (agent.MailAccount, error) {
 	a, err := m.DB.GetFoundryGmailAccount(ctx, workspaceID, userID)
@@ -83,7 +86,14 @@ func (m Mail) Connected(ctx context.Context, workspaceID, userID string) (agent.
 	if _, live := a.Status.(model.GmailLive); !live {
 		return agent.MailAccount{}, agent.ErrMailNotConnected
 	}
-	return agent.MailAccount{ID: a.ID, Address: a.Address}, nil
+	out := agent.MailAccount{ID: a.ID, Address: a.Address, Drafts: m.Workspaces.Sends(workspaceID)}
+	if out.Drafts && m.People != nil {
+		// One without a name is signed for by no one: an email isn't one.
+		if name, err := m.People.DisplayName(ctx, userID); err == nil && !strings.Contains(name, "@") {
+			out.Name = strings.Join(strings.Fields(gmaildraft.Clean(name)), " ")
+		}
+	}
+	return out, nil
 }
 
 // Ready reports whether userID's sign-in accountID reads mail now, as every

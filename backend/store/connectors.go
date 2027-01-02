@@ -137,6 +137,20 @@ WHERE id=? AND workspace_id=? AND deleted_at IS NULL`, args...); err != nil {
 	})
 }
 
+// RenewConnectorSecret replaces a live connector's credential, sealed as
+// was, with the one its provider renewed, and says whether it did: one a
+// person entered since stays. Its hint, schedule and updated_at stay too, and
+// it records no audit event, as no one changed the connector.
+func (s *mysqlDB) RenewConnectorSecret(ctx context.Context, workspaceID, connectorID string, was, sealed []byte, keyID string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `UPDATE connectors SET secret_ciphertext=?, secret_key_id=?, updated_at=updated_at
+WHERE id=? AND workspace_id=? AND deleted_at IS NULL AND secret_ciphertext=?`, sealed, keyID, connectorID, workspaceID, was)
+	if err != nil {
+		return false, fmt.Errorf("renew connector %s credential: %w", connectorID, err)
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
 // DeleteConnector deletes a live connector of the workspace with what its
 // syncs wrote (deleteConnector), in one transaction that locks as every
 // writer of documents does: the workspace's live ontologies, then the
