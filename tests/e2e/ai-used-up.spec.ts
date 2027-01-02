@@ -279,7 +279,7 @@ test("on Max the one thing left is the workspace's own key, which takes the bann
   await expect(banner(page)).toHaveCount(0);
 });
 
-test("Settings › Usage says what stopped and what to do once, itself", async ({
+test("Settings > Usage says what stopped and what to do once, itself", async ({
   page,
 }) => {
   await usedUp();

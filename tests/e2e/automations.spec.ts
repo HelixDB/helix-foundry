@@ -95,7 +95,7 @@ const ended = (page: Page, outcome: string) =>
       .getByText(outcome, { exact: true }),
   ).toBeVisible({ timeout: 20_000 });
 
-test("Settings › Observability counts the agents' runs of the last days, and the sidebar lists the agents on every agents page", async ({
+test("Settings > Observability counts the agents' runs of the last days, and the sidebar lists the agents on every agents page", async ({
   page,
 }) => {
   await signIn(page);
