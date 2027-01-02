@@ -228,6 +228,30 @@ func TestMerge(t *testing.T) {
 			t.Fatalf("batch = %v", batch)
 		}
 	})
+	// A change read hands over the same JSON a full read does, line breaks
+	// included: the row is one line to both, so reading it again is no change.
+	t.Run("reads a row whose JSON has line breaks as a full read wrote it", func(t *testing.T) {
+		row := []byte("{\"id\":1,\"doc\":{\n  \"x\": 1\n}}")
+		full, err := NewWriter(t.TempDir(), 10, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer full.Close()
+		if err := full.WriteJSON(row); err != nil {
+			t.Fatal(err)
+		}
+		stored := writerLines(t, full)
+		set := newSet(t)
+		_ = set.UpsertJSON(row)
+		_ = set.UpsertJSON([]byte("{\"id\":2,\"doc\":[\n]}"))
+		w, counts, batch := mergeInto(t, snapshotFile(t, stored...), set)
+		if counts != (Counts{Inserts: 1}) || len(batch) != 1 {
+			t.Fatalf("counts = %+v, batch = %q, want the second row alone", counts, batch)
+		}
+		if got, want := writerLines(t, w), []string{stored[0], `{"id":2,"doc":[ ]}`}; !slices.Equal(got, want) {
+			t.Fatalf("rows = %q, want %q", got, want)
+		}
+	})
 	// A replayed export carries rows older than the ones stored; they must not
 	// undo newer details, and an old delete must not remove a newer row.
 	t.Run("keeps a stored row newer than the change", func(t *testing.T) {
@@ -303,6 +327,20 @@ func TestMerge(t *testing.T) {
 		w, counts, _ := mergeInto(t, prev, set)
 		want := []string{`{"id":3,"group":"g2000"}`, `{"id":5,"team":"7"}`, `{"id":6}`}
 		if counts != (Counts{Deletes: 3}) || !slices.Equal(writerLines(t, w), want) {
+			t.Fatalf("counts = %+v, rows = %v", counts, writerLines(t, w))
+		}
+	})
+	// A part of the source the read got nothing about stays out of a cascade that spans it.
+	t.Run("spares the rows of a part it is told of, asked before or after", func(t *testing.T) {
+		prev := snapshotFile(t, `{"id":1,"group":"g1","of":"a"}`, `{"id":2,"group":"g1","of":"b"}`, `{"id":3,"group":"g2","of":"b"}`, `{"id":4,"group":"g1","of":"c"}`, `{"id":5,"group":"g1","of":"b"}`)
+		set := newSet(t)
+		_ = set.Spare("of", "c")
+		_ = set.DeleteWhere("group", "g1")
+		_ = set.Spare("of", "b")
+		_ = set.Delete(map[string]any{"id": 5})
+		w, counts, _ := mergeInto(t, prev, set)
+		want := []string{`{"id":2,"group":"g1","of":"b"}`, `{"id":3,"group":"g2","of":"b"}`, `{"id":4,"group":"g1","of":"c"}`}
+		if counts != (Counts{Deletes: 2}) || !slices.Equal(writerLines(t, w), want) {
 			t.Fatalf("counts = %+v, rows = %v", counts, writerLines(t, w))
 		}
 	})

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -43,11 +44,18 @@ type amazonSeller struct {
 	orders  map[string]time.Time
 	reports []string
 	queries int
+	asked   map[string]string // each query, by its id
 	// ledger is the inventory ledger: its days' stock, whatever range a
 	// report asks for.
 	ledger map[string]int
 	// cancelled is a report type Amazon cancels, refused one it won't take.
 	cancelled, refused string
+	// asins are how many ASINs a by-ASIN query finds (1 unless set), lost says
+	// Amazon ends every query without an answer, and listings is the listings
+	// report's header in another language.
+	asins    int
+	lost     bool
+	listings string
 	// invoice is the VAT invoice number of each movement the VAT report
 	// gives, by its day, whose document takes a restricted token, which
 	// Amazon gives unless it is unrestricted.
@@ -124,8 +132,14 @@ func (s *amazonSeller) serve(t *testing.T) string {
 		case strings.HasPrefix(p, "/reports/2021-06-30/documents/"):
 			answer(w, map[string]any{"url": server.URL + "/files/" + strings.TrimPrefix(p, "/reports/2021-06-30/documents/")})
 		case strings.HasPrefix(p, "/files/q"):
-			_, _ = fmt.Fprintf(w, `{"startDate":%q,"metrics":[{"groupByKey":{"marketplaceId":%q,"asin":"B0001"},"metrics":{"traffic":{"sessions":{"value":4}}}}]}`+"\n",
-				day.Format(time.DateOnly), amazonDE)
+			n := 1
+			if strings.Contains(s.asked[strings.TrimPrefix(p, "/files/")], "asin parentAsin") {
+				n = max(s.asins, 1)
+			}
+			for i := range n {
+				_, _ = fmt.Fprintf(w, `{"startDate":%q,"metrics":[{"groupByKey":{"marketplaceId":%q,"asin":"B%04d"},"metrics":{"traffic":{"sessions":{"value":4}}}}]}`+"\n",
+					day.Format(time.DateOnly), amazonDE, i+1)
+			}
 		case strings.HasPrefix(p, "/files/"):
 			n, _ := strconv.Atoi(strings.TrimPrefix(p, "/files/"))
 			_, _ = w.Write([]byte(s.report(s.reports[n-1])))
@@ -150,8 +164,15 @@ func (s *amazonSeller) serve(t *testing.T) string {
 			answer(w, map[string]any{"queries": []any{}})
 		case p == "/dataKiosk/2023-11-15/queries":
 			s.queries++
+			raw, _ := io.ReadAll(r.Body)
+			if s.asked == nil {
+				s.asked = map[string]string{}
+			}
+			s.asked["q"+strconv.Itoa(s.queries)] = string(raw)
 			w.WriteHeader(http.StatusAccepted)
 			answer(w, map[string]any{"queryId": "q" + strconv.Itoa(s.queries)})
+		case strings.HasPrefix(p, "/dataKiosk/2023-11-15/queries/") && s.lost:
+			answer(w, map[string]any{"processingStatus": "FATAL"})
 		case strings.HasPrefix(p, "/dataKiosk/2023-11-15/queries/"):
 			answer(w, map[string]any{"processingStatus": "DONE", "dataDocumentId": strings.TrimPrefix(p, "/dataKiosk/2023-11-15/queries/")})
 		case strings.HasPrefix(p, "/dataKiosk/2023-11-15/documents/"):
@@ -196,7 +217,7 @@ func (s *amazonSeller) report(asked string) string {
 		}
 		return out
 	case "GET_MERCHANT_LISTINGS_ALL_DATA":
-		return "seller-sku\tasin1\nSKU-1\tB0001\n"
+		return cmp.Or(s.listings, "seller-sku\tasin1") + "\nSKU-1\tB0001\n"
 	}
 	return "order-id\n"
 }
@@ -324,6 +345,85 @@ func TestAmazonSellerSyncs(t *testing.T) {
 		}
 		if got := f.store.connectors["conn-1"].ChangeCursor; !bytes.Equal(got, resume.Cursor) {
 			t.Fatalf("cursor = %s, want the first attempt's %s", got, resume.Cursor)
+		}
+	})
+
+	// A table Amazon won't give, or that holds too much, fails alone even on
+	// Pro's first read: the others publish and the orders are followed.
+	alone := func(t *testing.T, seller *amazonSeller, maxRows int64, tables []string, messages ...string) (fixture, *time.Time) {
+		t.Helper()
+		seller.orders = map[string]time.Time{"303-1": now.AddDate(0, 0, -3)}
+		api, at := seller.serve(t), time.Now()
+		f := amazonSellerFixture(t, "pro", api, api+"/auth/o2/token", settings, amazonSecret, amazonToken)
+		f.syncer.Now = func() time.Time { return at }
+		if maxRows > 0 {
+			f.syncer.MaxRows = maxRows
+		}
+		_, err := f.syncer.Run(t.Context(), newSync("sync-1"))
+		fl := failure(t, err)
+		if fl.Permanent || !fl.TablesFailed {
+			t.Fatalf("failure = %+v", fl)
+		}
+		for _, want := range messages {
+			if !strings.Contains(fl.Message, want) {
+				t.Fatalf("message = %q, want %q", fl.Message, want)
+			}
+		}
+		for _, name := range amazonSellerTables {
+			if stored := f.store.tables[name] != nil; stored == slices.Contains(tables, name) {
+				t.Fatalf("%s stored: %v", name, stored)
+			}
+		}
+		if f.store.connectors["conn-1"].ChangeCursor == nil {
+			t.Fatal("no change cursor")
+		}
+		seller.mu.Lock()
+		seller.queries, seller.lost, seller.listings = 0, false, ""
+		seller.orders["303-2"] = time.Now().UTC().Add(-connector.ChangeOverlap - time.Minute)
+		seller.mu.Unlock()
+		seller.took()
+		return f, &at
+	}
+	t.Run("pro follows the others while sales by ASIN hold too much", func(t *testing.T) {
+		const name = "sales_traffic_asin_daily"
+		seller := &amazonSeller{asins: 5}
+		f, at := alone(t, seller, 3, []string{name}, "table "+name+" holds more since "+now.AddDate(0, 0, -10).Format(time.DateOnly)+
+			" than one table may: choose a later history start, or leave the table out; the other tables synced")
+		// It isn't read again at every sync, nor said at each.
+		*at = at.Add(2 * time.Hour)
+		if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges || len(f.snapshotRows(t, "order_items")) != 2 || seller.queries != 0 {
+			t.Fatalf("mode = %s, orders = %v, %d queries", res.Mode, f.snapshotRows(t, "order_items"), seller.queries)
+		}
+		*at = at.Add(22 * time.Hour)
+		if _, err := f.syncer.Run(t.Context(), newSync("sync-3")); !failure(t, err).TablesFailed {
+			t.Fatalf("a day later: %v", err)
+		}
+	})
+	t.Run("pro follows the others while Amazon gives no sales", func(t *testing.T) {
+		seller := &amazonSeller{lost: true}
+		f, at := alone(t, seller, 0, []string{"sales_traffic_daily", "sales_traffic_asin_daily"},
+			"table sales_traffic_daily can't be synced: Amazon could not answer a sales and traffic query", "table sales_traffic_asin_daily can't be synced")
+		*at = at.Add(time.Hour)
+		if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges || len(f.store.tables) != len(amazonSellerTables) || len(f.snapshotRows(t, "order_items")) != 2 {
+			t.Fatalf("mode = %s, tables = %v", res.Mode, slices.Sorted(maps.Keys(f.store.tables)))
+		}
+		// Stored, they are followed: a later failure is said and drops nothing.
+		seller.mu.Lock()
+		seller.lost, seller.queries = true, 0
+		seller.mu.Unlock()
+		f.store.connectors["conn-1"].ChangeCursor = amazonReadBefore(t, f.store.connectors["conn-1"].ChangeCursor, 5*time.Hour)
+		res := f.run(t, "sync-3")
+		if seller.queries != 2 || len(res.Gaps) != 2 || !strings.HasPrefix(res.Gaps[0], "sales_traffic_asin_daily: Amazon.de: Amazon could not answer") || len(f.snapshotRows(t, "sales_traffic_daily")) != 1 {
+			t.Fatalf("%d queries, gaps = %q", seller.queries, res.Gaps)
+		}
+	})
+	t.Run("pro follows the others while the listings are in another language", func(t *testing.T) {
+		seller := &amazonSeller{listings: "Händler-SKU\tASIN 1"}
+		f, at := alone(t, seller, 0, []string{"listings", "catalog_items"},
+			"table listings can't be synced: Amazon's listings report has no seller-sku column", "table catalog_items can't be synced: Amazon's listings report has no asin1 column")
+		*at = at.Add(time.Hour)
+		if f.run(t, "sync-2"); len(f.store.tables) != len(amazonSellerTables) || len(f.snapshotRows(t, "listings")) != 1 || len(f.snapshotRows(t, "catalog_items")) != 1 {
+			t.Fatalf("tables = %v", slices.Sorted(maps.Keys(f.store.tables)))
 		}
 	})
 
@@ -494,6 +594,27 @@ func TestAmazonSellerLiveSyncs(t *testing.T) {
 	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges {
 		t.Fatalf("second sync mode = %s", res.Mode)
 	}
+}
+
+// amazonReadBefore is cursor with each table last read d earlier.
+func amazonReadBefore(t *testing.T, cursor json.RawMessage, d time.Duration) json.RawMessage {
+	t.Helper()
+	var c map[string]any
+	if err := json.Unmarshal(cursor, &c); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range c["tables"].(map[string]any) {
+		at, err := time.Parse(time.RFC3339, table.(map[string]any)["read"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		table.(map[string]any)["read"] = at.Add(-d)
+	}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 // TestAmazonSellerVATSyncs: a restricted token Amazon refuses fails the VAT

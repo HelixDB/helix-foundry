@@ -2418,6 +2418,54 @@ func TestEbayKeepsItsSeller(t *testing.T) {
 	}
 }
 
+// An Amazon connection keeps rows that don't say whose they are, so an edit
+// takes new secrets of its own app and refuses another region or app, which
+// may be another seller's, whether or not it comes with secrets of its own.
+func TestAmazonKeepsItsRegionAndApp(t *testing.T) {
+	s, store, _ := connectorService(t, "http://unused", proPlan)
+	kind, err := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{}).Kind("amazon_seller")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.deps.ConnectorCatalog = connector.NewCatalogOf(offlineKind{kind})
+	config := func(region, app, secret, token string) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
+			Region: region, ClientId: "amzn1.application-oa2-client." + app, ClientSecret: secret, RefreshToken: token}}}
+	}
+	secret, token := "amzn1.oa2-cs.v1."+"one", "Atzr|"+"one"
+	created, err := s.CreateConnector(t.Context(), &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Amazon", Config: config("eu", "app1", secret, token)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.GetConnector().GetId()
+	change := func(c *foundryv1.ConnectorConfig) error {
+		_, err := s.UpdateConnector(t.Context(), &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: c})
+		return err
+	}
+	before := string(store.rows[id].Config)
+	for name, other := range map[string]*foundryv1.ConnectorConfig{
+		"another region":              config("na", "app1", secret, token),
+		"another app":                 config("eu", "app2", secret, token),
+		"another app, no new secrets": config("eu", "app2", "", ""),
+		"another region, no secrets":  config("na", "app1", "", ""),
+	} {
+		if err := change(other); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "create a new connection to change the Amazon region or app") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if string(store.rows[id].Config) != before {
+		t.Fatal("a refused edit changed the settings")
+	}
+	for name, same := range map[string]*foundryv1.ConnectorConfig{
+		"rotated secrets":    config("eu", "app1", "amzn1.oa2-cs.v1."+"two", "Atzr|"+"two"),
+		"the stored secrets": config("eu", "app1", "", ""),
+	} {
+		if err := change(same); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
 // A SQL Server connector shares the database config: Prepare fills in port
 // 1433 and schema dbo, the password never comes back, and it refuses the
 // log capture it doesn't have and a named instance it can't dial.

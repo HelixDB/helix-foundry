@@ -18,12 +18,16 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
-	"golang.org/x/text/encoding/unicode"
+	textunicode "golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
+	"golang.org/x/text/unicode/norm"
 	"golang.org/x/time/rate"
 
 	"github.com/helixdb/helix-foundry/backend/config"
@@ -768,6 +772,9 @@ type m365List struct {
 	fields   []string // the Graph name of each list column, in the table's order after m365ListColumns
 }
 
+// m365ListField is a list column and what its table calls it.
+type m365ListField struct{ name, field, typ string }
+
 // m365ListColumns are the columns every list's table has before its own.
 var m365ListColumns = []Column{
 	{Name: "item_id", Type: "string"}, {Name: "site_id", Type: "string"}, {Name: "list_id", Type: "string"},
@@ -779,7 +786,38 @@ var m365ListColumns = []Column{
 // m365SkippedFields are list columns the fixed columns hold, or SharePoint
 // computes for its own pages.
 var m365SkippedFields = []string{"ID", "Created", "Modified", "Author", "Editor", "ContentType", "Attachments", "Edit",
-	"LinkTitle", "LinkTitleNoMenu", "DocIcon", "ItemChildCount", "FolderChildCount", "AppAuthor", "AppEditor", "ComplianceAssetId"}
+	"LinkTitle", "LinkTitleNoMenu", "DocIcon", "ItemChildCount", "FolderChildCount", "AppAuthor", "AppEditor", "ComplianceAssetId",
+	"_AssetCaption", "_CheckinComment", "_ColorHex", "_ColorTag", "_CommentCount", "_CommentFlags", "_ComplianceFlags", "_ComplianceTag",
+	"_ComplianceTagUserId", "_ComplianceTagWrittenTime", "_CopySource", "_Dirty", "_EditMenuTableEnd", "_EditMenuTableStart", "_EditMenuTableStart2",
+	"_Emoji", "_ExtendedDescription", "_HasCopyDestinations", "_HasEncryptedContent", "_IpLabelAssignmentMethod", "_IpLabelHash", "_IpLabelId",
+	"_IpLabelPromotionCtagVersion", "_IsCurrentVersion", "_IsRecord", "_Level", "_LikeCount", "_ListSchemaVersion", "_ModerationComments",
+	"_ModerationStatus", "_Parsable", "_RansomwareAnomalyMetaInfo", "_SharedFileIndex", "_ShortcutSiteId", "_ShortcutUniqueId", "_ShortcutUrl",
+	"_ShortcutWebId", "_SourceUrl", "_StubFile", "_UIVersion", "_UIVersionString", "_VirusInfo", "_VirusStatus", "_VirusVendorID"}
+
+// m365EncodedRE is a character SharePoint can't keep in a column's own name:
+// a space or symbol, a letter outside its set, a digit at its start.
+var m365EncodedRE = regexp.MustCompile(`_x([0-9a-fA-F]{4})_`)
+
+// m365Column names the table column of a list column whose name starts with
+// an underscore: the characters SharePoint encoded are put back, and letters
+// and digits of every script kept in lower case, each other run of
+// characters one underscore ("_x0032_026_x0020_Budget" is 2026_budget).
+func m365Column(name string) string {
+	units := []uint16{}
+	for at := 0; at < len(name); {
+		if m := m365EncodedRE.FindStringSubmatchIndex(name[at:]); m != nil && m[0] == 0 {
+			unit, _ := strconv.ParseUint(name[at+m[2]:at+m[3]], 16, 16) // four hex digits
+			units, at = append(units, uint16(unit)), at+m[1]
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(name[at:])
+		units, at = utf16.AppendRune(units, r), at+size
+	}
+	words := strings.FieldsFunc(norm.NFC.String(string(utf16.Decode(units))), func(r rune) bool {
+		return r == utf8.RuneError || !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.Is(unicode.M, r)
+	})
+	return strings.ToLower(strings.Join(words, "_"))
+}
 
 // sites are the sites the settings name, each read by its address or id,
 // or else every site the app may read, OneDrives left out. A named site the
@@ -892,7 +930,9 @@ func (c *m365Client) listing(ctx context.Context, withLists bool) (m365Listing, 
 
 // columns gives li's table its columns: the fixed ones, then each of the
 // list's own that isn't hidden or a fixed one's, named in snake case, a name
-// taken twice suffixed by its Graph name, typed by its kind.
+// taken twice suffixed by its Graph name, typed by its kind. Those whose
+// name starts with an underscore (m365Column) come after the others, so
+// none takes a name another had.
 func (c *m365Client) columns(ctx context.Context, li m365List) (m365List, error) {
 	li.table.PrimaryKey = []string{"item_id"}
 	li.table.Columns = slices.Clone(m365ListColumns)
@@ -901,6 +941,15 @@ func (c *m365Client) columns(ctx context.Context, li m365List) (m365List, error)
 	taken := map[string]bool{}
 	for _, col := range m365ListColumns {
 		taken[col.Name] = true
+	}
+	var underscored []m365ListField
+	add := func(name, field, typ string) {
+		if taken[name] {
+			name = notionSuffixed(taken, name, field)
+		}
+		taken[name] = true
+		li.table.Columns = append(li.table.Columns, Column{Name: name, Type: typ, Nullable: true})
+		li.fields = append(li.fields, field)
 	}
 	_, err := c.pages(ctx, "/sites/"+li.site+"/lists/"+li.id+"/columns", "the columns of list "+li.table.Name, m365SitesPermission,
 		func(raw json.RawMessage) error {
@@ -914,7 +963,7 @@ func (c *m365Client) columns(ctx context.Context, li m365List) (m365List, error)
 			if err := json.Unmarshal(raw, &col); err != nil || col.Name == "" {
 				return fmt.Errorf("microsoft365 list %s: a column has no name", li.table.Name)
 			}
-			if col.Hidden || strings.HasPrefix(col.Name, "_") || slices.Contains(m365SkippedFields, col.Name) {
+			if col.Hidden || slices.Contains(m365SkippedFields, col.Name) {
 				return nil
 			}
 			typ := ""
@@ -928,15 +977,16 @@ func (c *m365Client) columns(ctx context.Context, li m365List) (m365List, error)
 			case col.HyperlinkOrPicture != nil || col.Geolocation != nil || col.Thumbnail != nil:
 				typ = "object"
 			}
-			name := cmp.Or(notionSlug(snakeCase(col.Name)), "field")
-			if taken[name] {
-				name = notionSuffixed(taken, name, col.Name)
+			if strings.HasPrefix(col.Name, "_") {
+				underscored = append(underscored, m365ListField{name: cmp.Or(m365Column(col.Name), "field"), field: col.Name, typ: typ})
+				return nil
 			}
-			taken[name] = true
-			li.table.Columns = append(li.table.Columns, Column{Name: name, Type: typ, Nullable: true})
-			li.fields = append(li.fields, col.Name)
+			add(cmp.Or(notionSlug(snakeCase(col.Name)), "field"), col.Name, typ)
 			return nil
 		})
+	for _, col := range underscored {
+		add(col.name, col.field, col.typ)
+	}
 	switch {
 	case m365Unreadable(err), errors.Is(err, errM365Gone):
 		return li, nil // its items are refused too; a sync says so
@@ -1500,7 +1550,7 @@ func m365Text(doc m365Doc, body []byte) []byte {
 	}
 	fmt.Fprintf(&text, "Last modified: %s\n", doc.modified.UTC().Format("2006-01-02 15:04 UTC"))
 	// The decoder replaces what it can't read rather than fail.
-	body, _, _ = transform.Bytes(unicode.BOMOverride(transform.Nop), body)
+	body, _, _ = transform.Bytes(textunicode.BOMOverride(transform.Nop), body)
 	content := strings.ReplaceAll(strings.TrimPrefix(strings.ToValidUTF8(string(body), "\uFFFD"), "\uFEFF"), "\r\n", "\n")
 	if content = strings.TrimSpace(content); content != "" {
 		text.WriteString("\n" + content + "\n")
@@ -1636,7 +1686,9 @@ func (c *m365Client) groups(ctx context.Context, groups, members RowWriter) erro
 
 // listItems lists li's items with their fields into w, every column of its
 // table in each row: a field's value, else its lookup's id (SharePoint gives
-// a person or lookup column as <name>LookupId), else null.
+// a person or lookup column as <name>LookupId), else null. SharePoint's own
+// API puts OData_ before a name that starts with an underscore, and a list
+// may give its fields so here too.
 func (c *m365Client) listItems(ctx context.Context, li m365List, w RowWriter) error {
 	_, err := c.pages(ctx, "/sites/"+li.site+"/lists/"+li.id+"/items?$expand=fields", "the items of list "+li.table.Name, m365SitesPermission,
 		func(raw json.RawMessage) error {
@@ -1656,9 +1708,13 @@ func (c *m365Client) listItems(ctx context.Context, li m365List, w RowWriter) er
 				"created_at": googleTime(it.Created), "created_by_email": it.CreatedBy.email(),
 				"modified_at": googleTime(it.Modified), "modified_by_email": it.ModifiedBy.email()}
 			for i, field := range li.fields {
-				value, ok := it.Fields[field]
-				if !ok {
-					value = it.Fields[field+"LookupId"]
+				names := []string{field, field + "LookupId"}
+				if strings.HasPrefix(field, "_") {
+					names = append(names, "OData_"+field, "OData_"+field+"LookupId")
+				}
+				var value json.RawMessage
+				if i := slices.IndexFunc(names, func(name string) bool { _, ok := it.Fields[name]; return ok }); i >= 0 {
+					value = it.Fields[names[i]]
 				}
 				var v any
 				if len(value) > 0 {

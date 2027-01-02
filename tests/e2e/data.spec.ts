@@ -2829,7 +2829,9 @@ test("connects Microsoft Ads without returning its delegated credential", async 
   ] as const;
   for (const [label, value] of secrets)
     await form.getByLabel(label, { exact: true }).fill(value);
-  await expect(form).toContainText("A refresh token lasts about 90 days");
+  await expect(form).toContainText(
+    "Foundry renews the refresh token at every sync",
+  );
   const refresh = form.getByLabel("Refresh token", { exact: true });
   await refresh.fill("msads-expired");
   await form.getByRole("button", { name: "Test connection" }).click();
@@ -3008,12 +3010,30 @@ test("connects an Amazon seller with a private app's credentials, keeping the pa
     SYNCED,
   );
   // Amazon cancelled a report: the sync succeeds and says for which days.
-  await page.getByText("Some periods not read").click();
+  await page.getByText("Some data not read").click();
   const details = page.getByRole("dialog", { name: "Sync details" });
-  await expect(details).toContainText("Periods not read");
+  await expect(details).toContainText("Not read");
   await expect(details).toContainText(
     "fba_returns: Amazon cancelled the report, as it does when it has no data (2026-11-02 to 2026-12-01)",
   );
+  await page.keyboard.press("Escape");
+  await expect(details).toHaveCount(0);
+  // An edit takes new secrets of the same app, never another region or app.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", {
+    name: "Edit Amazon Seller Central (EU)",
+  });
+  await expect(edit.getByRole("combobox", { name: "Region" })).toBeDisabled();
+  await expect(
+    edit.getByLabel("LWA client identifier", { exact: true }),
+  ).toHaveAttribute("readonly");
+  await expect(edit).toContainText(
+    "For another seller, region or app, make a new connection",
+  );
+  await expect(
+    edit.getByLabel("LWA client secret", { exact: true }),
+  ).toBeEnabled();
   for (const body of bodies) {
     expect(body).not.toContain("e2eAmazonSecret");
     expect(body).not.toContain("nodataE2eAmazonToken");

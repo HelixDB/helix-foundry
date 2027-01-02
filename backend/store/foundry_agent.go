@@ -95,6 +95,10 @@ const claimFoundryAgentTurnTries = 20
 //   - what the month's people's turns and automation suggestions settled,
 //     plus t's cap, is within limits.CapMicros.
 //
+// What t.GmailDrafts brings of the thread's open drafts is kept with it
+// (saveFoundryGmailDraftEdits), and only by a message that starts at once: one
+// that would wait is FoundryAgentThreadBusy.
+//
 // t takes its thread's runtime. t.MaxUSDMicros is an 'api' turn's cap: a
 // helper's turn runs on its owner's subscription, and is stored with a cap
 // of 0, spending nothing of the month's budget.
@@ -109,6 +113,8 @@ func (s *mysqlDB) CreateFoundryAgentTurn(ctx context.Context, t *model.FoundryAg
 		return fmt.Errorf("foundry agent turn is missing an id")
 	case t.Kind != model.FoundryAgentTurnMessage && !answering || strings.TrimSpace(t.Input) == "" || t.MaxUSDMicros <= 0:
 		return fmt.Errorf("foundry agent turn %s is no message or answers with a cap", t.ID)
+	case len(t.GmailDrafts) > 0 && (answering || thread != nil):
+		return fmt.Errorf("foundry agent turn %s: only a message of an existing thread brings its drafts", t.ID)
 	case answering != (t.Answers != nil) || !answering && t.GmailChoices != nil || answering && thread != nil || t.Asked != nil:
 		return fmt.Errorf("foundry agent turn %s: answers come exactly with an answers turn, of a thread that asked", t.ID)
 	case thread != nil && (thread.ID != t.ThreadID || thread.WorkspaceID != t.WorkspaceID || thread.Principal != t.Principal):
@@ -197,6 +203,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 		// A held message goes after those already waiting, even on a free
 		// thread, which the insert then wakes.
 		hold := holds && (busy != nil || held > 0)
+		if hold && len(t.GmailDrafts) > 0 {
+			return cmp.Or(busy, error(model.FoundryAgentRefusal{Reason: model.FoundryAgentThreadBusy, Detail: "messages wait in this thread already"}))
+		}
 		if hold && held >= model.FoundryAgentMaxHeld {
 			return model.FoundryAgentRefusal{Reason: model.FoundryAgentQueueFull,
 				Detail: fmt.Sprintf("%d messages already wait in this thread; let Founder answer, or edit or remove one", held)}
@@ -262,6 +271,9 @@ SELECT ?, ?, ?, ?, ?, runtime, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM foundr
 			return ErrConflict
 		}
 		if err != nil {
+			return err
+		}
+		if err := tx.saveFoundryGmailDraftEdits(ctx, t); err != nil {
 			return err
 		}
 		if hold && busy == nil {
@@ -804,6 +816,10 @@ func (s *mysqlDB) DeleteFoundryAgentThread(ctx context.Context, workspaceID stri
 				return err
 			}
 		}
+		// A chat that read no mail may still hold an email drafted in it.
+		if _, err := tx.db.ExecContext(ctx, `DELETE FROM foundry_gmail_drafts WHERE thread_id=?`, id); err != nil {
+			return err
+		}
 		return tx.purgeFoundrySlackThreadsOf(ctx, id)
 	})
 }
@@ -812,8 +828,9 @@ func (s *mysqlDB) DeleteFoundryAgentThread(ctx context.Context, workspaceID stri
 // caller holds, and hides it: its live and held turns are cancelled
 // (cancelFoundryAgentTurns); its messages, events and actions
 // are deleted; its turns are kept for the spend sums that read them, with
-// their text blanked; what Google asked in them is deleted; its title is
-// blanked; and the mark that it read Gmail goes, so SweepFoundryGmail never takes an erased thread again.
+// their text blanked; what Google asked in them and the emails drafted in it
+// are deleted; its title is blanked; and the mark that it read Gmail goes, so
+// SweepFoundryGmail never takes an erased thread again.
 func (s *mysqlDB) purgeFoundryAgentThreadText(ctx context.Context, id string) error {
 	if err := s.cancelFoundryAgentTurns(ctx, "", `thread_id=?`, id); err != nil {
 		return err
@@ -821,6 +838,7 @@ func (s *mysqlDB) purgeFoundryAgentThreadText(ctx context.Context, id string) er
 	for _, stmt := range []string{
 		`DELETE e FROM foundry_agent_events e JOIN foundry_agent_turns t ON t.id=e.turn_id WHERE t.thread_id=?`,
 		`DELETE a FROM foundry_gmail_approvals a JOIN foundry_agent_turns t ON t.id=a.turn_id WHERE t.thread_id=?`,
+		`DELETE FROM foundry_gmail_drafts WHERE thread_id=?`,
 		`DELETE FROM foundry_agent_messages WHERE thread_id=?`,
 		`DELETE FROM foundry_agent_actions WHERE thread_id=?`,
 		// An answers turn's input is the asking turn's id, an action

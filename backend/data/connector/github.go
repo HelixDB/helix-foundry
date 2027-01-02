@@ -23,7 +23,8 @@ var (
 
 const (
 	githubAPIVersion = "2022-11-28"
-	// maxGitHubRepos bounds one connector; a token that reads more names the ones to sync.
+	// maxGitHubRepos bounds one connector: with none named, one that can read
+	// more syncs the ones pushed to last (pickRepos).
 	maxGitHubRepos          = 100
 	maxGitHubPages          = 10_000
 	defaultGitHubReviewDays = 90
@@ -70,7 +71,8 @@ var githubForeignKeys = func() map[string][]ForeignKey {
 // GitHubSettings choose what a GitHub connector reads.
 type GitHubSettings struct {
 	// Repos are owner/name; empty reads every repository the token can, or,
-	// signed in, every one of Helix Foundry's installations the user can.
+	// signed in, every one of Helix Foundry's installations the user can: of
+	// more than maxGitHubRepos, the ones pushed to last.
 	Repos []string `json:"repos,omitempty"`
 	// ReviewDays limits reviews to pull requests updated in the last this many
 	// days: reviews are listed one pull request at a time.
@@ -90,6 +92,15 @@ var _ Identifier = (*githubKind)(nil)
 type githubRepo struct {
 	ID       int64
 	FullName string
+	// pushedAt is its last push, in GitHub's RFC 3339 UTC, which sorts as
+	// text; only a listed repository has it, and one never pushed to hasn't.
+	pushedAt string
+}
+
+// listedRepo is a repository as GitHub's lists hold it.
+func listedRepo(row map[string]any) githubRepo {
+	pushed, _ := row["pushed_at"].(string)
+	return githubRepo{ID: int64Of(row["id"]), FullName: fmt.Sprint(row["full_name"]), pushedAt: pushed}
 }
 
 func (k *githubKind) Name() string        { return "github" }
@@ -147,10 +158,11 @@ func (k *githubKind) Discover(ctx context.Context, src Source) (Discovery, error
 	if err := githubStatus(status, "/user"); err != nil {
 		return Discovery{}, err
 	}
-	repos, err := k.repos(ctx, src, s.Repos)
+	found, err := k.repos(ctx, src, s.Repos)
 	if err != nil {
 		return Discovery{}, err
 	}
+	repos := pickRepos(found)
 	switch {
 	case len(repos) == 0 && src.SignIn:
 		return Discovery{}, invalid("Helix Foundry can't see any repository this GitHub sign-in reads: %s, then Sync now",
@@ -179,6 +191,10 @@ func (k *githubKind) Discover(ctx context.Context, src Source) (Discovery, error
 	for i := range d.Tables {
 		// Reviews are read for pull requests updated within review_days only.
 		d.Tables[i].Windowed = WindowedTable("github", d.Tables[i].Name)
+	}
+	if len(found) > len(repos) {
+		d.Warnings = append(d.Warnings, fmt.Sprintf("this connection can read %d repositories and syncs at most %d: it reads the %d pushed to last; "+
+			"list repositories in its settings to choose others", len(found), maxGitHubRepos, maxGitHubRepos))
 	}
 	return d, nil
 }
@@ -228,14 +244,35 @@ func (k *githubKind) Identity(ctx context.Context, src Source) (string, string, 
 	return user.Login, id, nil
 }
 
-// resolve reads the prepared settings and the repositories they name.
+// resolve reads the prepared settings and the repositories to read with them:
+// the ones a full read's Start bound src to, else the ones the settings name
+// or the credential reads (pickRepos).
 func (k *githubKind) resolve(ctx context.Context, src Source) (GitHubSettings, []githubRepo, error) {
 	var s GitHubSettings
 	if err := json.Unmarshal(src.Settings, &s); err != nil {
 		return s, nil, invalid("GitHub settings are malformed")
 	}
-	repos, err := k.repos(ctx, src, s.Repos)
-	return s, repos, err
+	if src.github != nil {
+		return s, src.github, nil
+	}
+	found, err := k.repos(ctx, src, s.Repos)
+	return s, pickRepos(found), err
+}
+
+// pickRepos is the repositories of found one connector reads, by name: of
+// more than maxGitHubRepos, the ones pushed to last.
+func pickRepos(found []githubRepo) []githubRepo {
+	repos := slices.Clone(found)
+	if len(repos) > maxGitHubRepos {
+		slices.SortFunc(repos, func(a, b githubRepo) int {
+			return cmp.Or(cmp.Compare(b.pushedAt, a.pushedAt), cmp.Compare(a.ID, b.ID))
+		})
+		repos = repos[:maxGitHubRepos]
+	}
+	slices.SortFunc(repos, func(a, b githubRepo) int {
+		return cmp.Compare(strings.ToLower(a.FullName), strings.ToLower(b.FullName))
+	})
+	return repos
 }
 
 func (k *githubKind) syncRepo(ctx context.Context, token string, s GitHubSettings, repo githubRepo, table string,
@@ -274,7 +311,19 @@ func (k *githubKind) syncRepo(ctx context.Context, token string, s GitHubSetting
 	case "pull_requests":
 		return k.pages(ctx, token, path+"/pulls", created, write)
 	case "issue_comments":
-		return k.pages(ctx, token, path+"/issues/comments", url.Values{"sort": {"created"}, "direction": {"asc"}}, write)
+		// By update time from the start, as a change read lists them: GitHub
+		// refuses this list past its page 300. A comment comes twice where
+		// two pages meet, or when it is edited during the read, which the
+		// next change read has; a snapshot holds a key once.
+		seen := map[int64]bool{}
+		return k.pagesSince(ctx, token, path+"/issues/comments", nil, time.Unix(0, 0), func(row map[string]any) error {
+			id := int64Of(row["id"])
+			if seen[id] {
+				return nil
+			}
+			seen[id] = true
+			return write(row)
+		})
 	case "pull_request_reviews":
 		return k.syncReviews(ctx, token, s, repo, write)
 	}
@@ -328,21 +377,15 @@ func (k *githubKind) reviews(ctx context.Context, token string, repo githubRepo,
 // fix.
 func (k *githubKind) repos(ctx context.Context, src Source, chosen []string) ([]githubRepo, error) {
 	token := src.Secret
-	var out []githubRepo
 	if len(chosen) == 0 && src.SignIn {
 		return k.installedRepos(ctx, token)
 	}
+	var out []githubRepo
 	if len(chosen) == 0 {
 		err := k.pages(ctx, token, "/user/repos", url.Values{"sort": {"full_name"}}, func(row map[string]any) error {
-			if len(out) == maxGitHubRepos {
-				return errTooManyRepos
-			}
-			out = append(out, githubRepo{ID: int64Of(row["id"]), FullName: fmt.Sprint(row["full_name"])})
+			out = append(out, listedRepo(row))
 			return nil
 		})
-		if errors.Is(err, errTooManyRepos) {
-			return nil, invalid("this token reads more than %d repositories; list the ones to sync", maxGitHubRepos)
-		}
 		return out, err
 	}
 	for _, name := range chosen {
@@ -372,13 +415,11 @@ func (k *githubKind) repos(ctx context.Context, src Source, chosen []string) ([]
 	return out, nil
 }
 
-var errTooManyRepos = errors.New("too many repositories")
-
 // installedRepos lists the repositories of Helix Foundry's installations the
 // signed-in user can reach (/user/installations, then each one's
-// repositories), by name, at most maxGitHubRepos: not every repository the
-// user can see, which takes in public ones they only contribute to. A
-// suspended installation reads nothing.
+// repositories): not every repository the user can see, which takes in
+// public ones they only contribute to. A suspended installation reads
+// nothing.
 func (k *githubKind) installedRepos(ctx context.Context, token string) ([]githubRepo, error) {
 	var installations []int64
 	err := k.list(ctx, token, "/user/installations", nil, "installations", func(row map[string]any) error {
@@ -395,27 +436,16 @@ func (k *githubKind) installedRepos(ctx context.Context, token string) ([]github
 	for _, installation := range installations {
 		err := k.list(ctx, token, fmt.Sprintf("/user/installations/%d/repositories", installation), nil, "repositories",
 			func(row map[string]any) error {
-				repo := githubRepo{ID: int64Of(row["id"]), FullName: fmt.Sprint(row["full_name"])}
-				switch {
-				case seen[repo.ID]:
-					return nil
-				case len(out) == maxGitHubRepos:
-					return errTooManyRepos
+				if repo := listedRepo(row); !seen[repo.ID] {
+					seen[repo.ID] = true
+					out = append(out, repo)
 				}
-				seen[repo.ID] = true
-				out = append(out, repo)
 				return nil
 			})
-		if errors.Is(err, errTooManyRepos) {
-			return nil, invalid("Helix Foundry is installed on more than %d repositories this sign-in reads; list the ones to sync", maxGitHubRepos)
-		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	slices.SortFunc(out, func(a, b githubRepo) int {
-		return cmp.Compare(strings.ToLower(a.FullName), strings.ToLower(b.FullName))
-	})
 	return out, nil
 }
 
@@ -430,24 +460,28 @@ func (k *githubKind) installWhere(where string) string {
 	return "install Helix Foundry's GitHub App on " + where + " (" + k.install + ")"
 }
 
-// pages lists a GitHub collection 100 rows at a time by page number. A 410 is
-// a feature the repository turned off, such as issues, and lists nothing.
+// pages lists a GitHub collection 100 rows at a time. A 410 is a feature the
+// repository turned off, such as issues, and lists nothing.
 func (k *githubKind) pages(ctx context.Context, token, path string, query url.Values, each func(map[string]any) error) error {
 	return k.list(ctx, token, path, query, "", each)
 }
 
 // list pages a collection as pages does: an array, or, with field, the
 // array an object holds in that field, as GitHub's installation lists do.
+// Each page is the one the last page's Link header names: a repository's
+// issues take no page number past 10,000 of them, only the cursor in that
+// link.
 func (k *githubKind) list(ctx context.Context, token, path string, query url.Values, field string, each func(map[string]any) error) error {
-	for page := 1; ; page++ {
+	q := url.Values{"per_page": {"100"}, "page": {"1"}}
+	for key, values := range query {
+		q[key] = values
+	}
+	target := path + "?" + q.Encode()
+	for page := 1; target != ""; page++ {
 		if page > maxGitHubPages {
 			return fmt.Errorf("github %s: more than %d pages", path, maxGitHubPages)
 		}
-		q := url.Values{"per_page": {"100"}, "page": {strconv.Itoa(page)}}
-		for key, values := range query {
-			q[key] = values
-		}
-		status, body, err := k.get(ctx, token, path, q)
+		status, header, body, err := k.fetch(ctx, token, target)
 		if err != nil {
 			return err
 		}
@@ -475,10 +509,28 @@ func (k *githubKind) list(ctx context.Context, token, path string, query url.Val
 				return err
 			}
 		}
-		if len(rows) < 100 {
-			return nil
+		if target, err = k.nextPage(header); err != nil {
+			return fmt.Errorf("github %s page %d: %w", path, page, err)
 		}
 	}
+	return nil
+}
+
+var githubNextRE = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
+
+// nextPage is the path and query of the page a list answer's Link header
+// names next, "" on the last one. It is read on GitHub's own host alone, so
+// the token never follows a link off it.
+func (k *githubKind) nextPage(header http.Header) (string, error) {
+	link := githubNextRE.FindStringSubmatch(strings.Join(header.Values("Link"), ", "))
+	if link == nil {
+		return "", nil
+	}
+	next, ok := strings.CutPrefix(link[1], k.base+"/")
+	if !ok {
+		return "", errors.New("its next page is on another host")
+	}
+	return "/" + next, nil
 }
 
 // githubLeastWait is the least wait GitHub asks for when a rate limit names
@@ -489,16 +541,22 @@ const githubLeastWait = time.Minute
 // may come with no Retry-After and requests still left.
 func githubSecondary(body []byte) bool { return bytes.Contains(body, []byte("secondary rate limit")) }
 
-// get sends one GitHub request. A token whose rate limit is spent is refused
-// with the time it resets, so the sync retries rather than failing for good;
-// a limit that names no time is refused as lifting in githubLeastWait.
+// get reads path with query (fetch), for a caller that needs no header.
 func (k *githubKind) get(ctx context.Context, token, path string, query url.Values) (int, []byte, error) {
-	target := k.base + path
 	if len(query) > 0 {
-		target += "?" + query.Encode()
+		path += "?" + query.Encode()
 	}
+	status, _, body, err := k.fetch(ctx, token, path)
+	return status, body, err
+}
+
+// fetch sends one GitHub request for target, a path and its query. A token
+// whose rate limit is spent is refused with the time it resets, so the sync
+// retries rather than failing for good; a limit that names no time is refused
+// as lifting in githubLeastWait.
+func (k *githubKind) fetch(ctx context.Context, token, target string) (int, http.Header, []byte, error) {
 	status, header, body, err := fetchLimited(ctx, k.http, githubLeastWait, githubSecondary, func() (*http.Request, error) {
-		req, err := http.NewRequest(http.MethodGet, target, nil)
+		req, err := http.NewRequest(http.MethodGet, k.base+target, nil)
 		if err == nil {
 			req.Header = http.Header{
 				"Authorization":        {"Bearer " + strings.TrimSpace(token)},
@@ -509,7 +567,7 @@ func (k *githubKind) get(ctx context.Context, token, path string, query url.Valu
 		return req, err
 	})
 	if err != nil {
-		return 0, nil, refused(err, "could not reach GitHub; try again")
+		return 0, nil, nil, refused(err, "could not reach GitHub; try again")
 	}
 	limited := status == http.StatusForbidden || status == http.StatusTooManyRequests
 	switch {
@@ -518,16 +576,16 @@ func (k *githubKind) get(ctx context.Context, token, path string, query url.Valu
 		if epoch, err := strconv.ParseInt(header.Get("X-Ratelimit-Reset"), 10, 64); err == nil {
 			resets = "at " + time.Unix(epoch, 0).UTC().Format("15:04 UTC")
 		}
-		return 0, nil, refused(rateLimitOf(header), "this token has used up its GitHub rate limit; it resets %s", resets)
+		return 0, nil, nil, refused(rateLimitOf(header), "this token has used up its GitHub rate limit; it resets %s", resets)
 	// A secondary limit that outlasts fetch's retries must not read as a missing permission.
 	case status == http.StatusTooManyRequests || limited && (header.Get("Retry-After") != "" || githubSecondary(body)):
 		lifts := rateLimitOf(header)
 		if lifts == nil {
 			lifts = &RateLimitError{Until: time.Now().Add(githubLeastWait)}
 		}
-		return 0, nil, refused(lifts, "GitHub is limiting how fast this token can make requests; try again in a few minutes")
+		return 0, nil, nil, refused(lifts, "GitHub is limiting how fast this token can make requests; try again in a few minutes")
 	}
-	return status, body, nil
+	return status, header, body, nil
 }
 
 // withinHost follows a redirect only on the host of the first request, such

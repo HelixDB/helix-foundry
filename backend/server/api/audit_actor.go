@@ -14,8 +14,8 @@ import (
 // credential), whose call goes on unrecorded. A step of an automation's
 // run is the automation, for its owner, once the run is verified as this
 // workspace's and that owner's; a run that doesn't verify is ignored, the
-// call recorded as its user's (via_refused_total). Via only attributes: it
-// never grants.
+// call recorded as its user's (via_refused_total). Here via only
+// attributes; what a person's own site alone may do reads it too (onSite).
 func (s *Service) auditActor(ctx context.Context, workspaceID string) (audit.Actor, bool) {
 	a := actor(ctx)
 	if a.Via == ports.ViaAutomation {

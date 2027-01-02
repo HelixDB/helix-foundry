@@ -17,6 +17,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -382,6 +383,8 @@ type ebayProbes struct {
 	why     map[ebayGroup]string
 	passing map[ebayGroup]bool
 	preview map[string][]map[string]any
+	// orders is how many the seller had in the last 30 days.
+	orders int
 }
 
 // probe asks each group's read for one page, a few at a time. Previews are
@@ -410,7 +413,8 @@ func (r *ebayRead) probe(ctx context.Context, preview bool) (*ebayProbes, error)
 		read  func() error
 	}{
 		{ebayOrders, func() error {
-			rows, _, err := r.orderList(ctx, "creationdate", since, r.now, limit, 0)
+			rows, total, err := r.orderList(ctx, "creationdate", since, r.now, limit, 0)
+			p.orders = total // read by no other probe
 			for _, row := range rows {
 				if err == nil {
 					err = ebayWriteOrder(row, sample)
@@ -603,17 +607,25 @@ func ebayID(field string) func(map[string]any) string {
 }
 
 // orders reads the orders filtered by field (creationdate or
-// lastmodifieddate) in [from, to), in windows of 90 days. With
-// fulfillments, it reads the shipping fulfillments of each order created
-// after recent.
-func (r *ebayRead) orders(ctx context.Context, field string, from, to time.Time, fulfillments bool, recent time.Time, write ebayWrite) error {
+// lastmodifieddate) in [from, to), in windows of 90 days, and gives each that
+// writeOrder wrote to shipped, if any, when it has shipping fulfillments.
+func (r *ebayRead) orders(ctx context.Context, field string, from, to time.Time, write ebayWrite, shipped func(ebayShipped) error) error {
 	list := ebayPaged{limit: 200, split: ebayListCap, id: ebayID("orderId"),
 		page: func(ctx context.Context, from, to time.Time, limit, offset int) ([]map[string]any, int, error) {
 			return r.orderList(ctx, field, from, to, limit, offset)
 		}}
 	for _, w := range ebayWindows(from, to, 90) {
 		if err := r.window(ctx, list, w[0], w[1], func(o map[string]any) error {
-			return r.writeOrder(ctx, o, fulfillments, recent, write)
+			created, _ := time.Parse(time.RFC3339, ebayString(o, "creationDate"))
+			// An order from before the history start, which only its last
+			// change lists, isn't written.
+			if created.Before(r.start) {
+				return nil
+			}
+			if err := ebayWriteOrder(o, write); err != nil || shipped == nil || len(ebayList(o, "fulfillmentHrefs")) == 0 {
+				return err
+			}
+			return shipped(ebayShipped{id: ebayString(o, "orderId"), created: ebayString(o, "creationDate"), at: created})
 		}); err != nil {
 			return err
 		}
@@ -632,38 +644,87 @@ func (r *ebayRead) orderList(ctx context.Context, field string, from, to time.Ti
 	return page.Orders, page.Total, err
 }
 
-// writeOrder writes an order's rows and, with fulfillments, its shipping
-// fulfillments when it was created after recent and has any. An order from
-// before the history start, which only its last change lists, isn't written.
-func (r *ebayRead) writeOrder(ctx context.Context, o map[string]any, fulfillments bool, recent time.Time, write ebayWrite) error {
-	created, _ := time.Parse(time.RFC3339, ebayString(o, "creationDate"))
-	if created.Before(r.start) {
-		return nil
-	}
-	if err := ebayWriteOrder(o, write); err != nil {
-		return err
-	}
-	if !fulfillments || len(ebayList(o, "fulfillmentHrefs")) == 0 || created.Before(recent) {
-		return nil
-	}
-	return r.fulfillments(ctx, o, write)
+// ebayShipped is an order with shipping fulfillments to read.
+type ebayShipped struct {
+	id, created string // as eBay writes them
+	at          time.Time
 }
 
 // fulfillments reads one order's shipping fulfillments.
-func (r *ebayRead) fulfillments(ctx context.Context, order map[string]any, write ebayWrite) error {
-	id := ebayString(order, "orderId")
+func (r *ebayRead) fulfillments(ctx context.Context, order ebayShipped) ([]map[string]any, error) {
 	var page struct {
 		Fulfillments []map[string]any `json:"fulfillments"`
 	}
-	if err := r.client.get(ctx, false, "/sell/fulfillment/v1/order/"+url.PathEscape(id)+"/shipping_fulfillment", nil, false, &page); err != nil {
-		return err
+	err := r.client.get(ctx, false, "/sell/fulfillment/v1/order/"+url.PathEscape(order.id)+"/shipping_fulfillment", nil, false, &page)
+	return page.Fulfillments, err
+}
+
+// ebayPublishTime is what a full read leaves of its attempt when it reads
+// shipping fulfillments, to publish every table in.
+const ebayPublishTime = 10 * time.Minute
+
+// shipments reads the orders' shipping fulfillments, one call an order, newest
+// first and a few at once, in the time the attempt has to spare. It returns
+// the orders it didn't read with why, in the customer's words; err is what
+// stops the sync, or a writer.
+func (r *ebayRead) shipments(ctx context.Context, orders []ebayShipped, write ebayWrite) (left []ebayShipped, why string, err error) {
+	slices.SortFunc(orders, func(a, b ebayShipped) int { return b.at.Compare(a.at) })
+	spare, cancel := ctx, func() {}
+	if end, ok := ctx.Deadline(); ok {
+		spare, cancel = context.WithDeadline(ctx, end.Add(-ebayPublishTime))
 	}
-	for _, f := range page.Fulfillments {
-		if err := ebayWriteFulfillment(id, ebayString(order, "creationDate"), f, write); err != nil {
-			return err
+	defer cancel()
+	var (
+		mu      sync.Mutex // guards read and stopped, and a table's writer takes one row at a time
+		read    = map[string]bool{}
+		stopped error
+	)
+	g, more := errgroup.WithContext(spare)
+	g.SetLimit(ebayBurst)
+	for _, o := range orders {
+		if more.Err() != nil {
+			break
 		}
+		g.Go(func() error {
+			// One that fails starts no more, and those under way finish.
+			rows, err := r.fulfillments(spare, o)
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for _, f := range rows {
+				if stopped = ebayWriteFulfillment(o.id, o.created, f, write); stopped != nil {
+					return stopped
+				}
+			}
+			read[o.id] = true
+			return nil
+		})
 	}
-	return nil
+	err = g.Wait()
+	left = slices.DeleteFunc(orders, func(o ebayShipped) bool { return read[o.id] })
+	if stopped != nil || len(left) == 0 {
+		return nil, "", stopped
+	}
+	why, alone := ebayOneLists(ctx, err)
+	var (
+		limited *RateLimitError
+		refusal *RefusedError
+		signIn  *ebaySignInError
+	)
+	switch {
+	case ctx.Err() != nil:
+		return nil, "", ctx.Err()
+	case spare.Err() != nil || errors.Is(err, errOutOfTime):
+		why = "one call an order takes longer than a sync has"
+	case errors.As(err, &limited) && errors.As(err, &refusal) && !errors.As(err, &signIn):
+		// Every other list is in by now, so a spent limit stops none of them.
+		why = refusal.Message
+	case !alone:
+		return nil, "", err
+	}
+	return left, why, nil
 }
 
 // disputes reads the payment disputes opened in [from, to), in eBay's
@@ -978,7 +1039,7 @@ func ebaySuccessType(field string) string {
 }
 
 // graphql sends one query and decodes its field's answer into out. eBay
-// answers GraphQL errors with HTTP 200, a spent limit among them: an
+// answers GraphQL errors with HTTP 200, an operation's spent limit among them: an
 // authorization error is a scope the token lacks.
 func (c *ebayClient) graphql(ctx context.Context, query string, variables map[string]any, field string, out *map[string]any) error {
 	payload, err := json.Marshal(map[string]any{"query": query, "variables": variables})
@@ -1037,7 +1098,11 @@ func (c *ebayClient) graphql(ctx context.Context, query string, variables map[st
 			e := answer.Errors[0]
 			code := strings.ToUpper(cmp.Or(e.Extensions.ErrorCode, fmt.Sprint(e.Extensions.Code)))
 			switch {
-			case code == "RATE_LIMITED" || code == "PERSONAL_DATA_TRANSFER_THRESHOLD_REACHED" || code == "2001":
+			case code == "RATE_LIMITED" || code == "2001":
+				// eBay limits each GraphQL operation's calls apart, so it is
+				// this search's alone.
+				return refused(nil, "eBay's limit of %s calls is used up; Helix will read it again later", field)
+			case code == "PERSONAL_DATA_TRANSFER_THRESHOLD_REACHED":
 				return ebayLimited(header, time.Hour, "calls")
 			case code == "1100" || strings.Contains(code, "AUTH") || strings.Contains(code, "FORBIDDEN") ||
 				strings.Contains(code, "SCOPE") || strings.Contains(code, "PERMISSION"):

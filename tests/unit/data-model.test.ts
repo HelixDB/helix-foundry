@@ -418,7 +418,7 @@ describe("syncs", () => {
           ...at,
         }),
       ),
-    ).toBe("Took 4s · Some periods not read");
+    ).toBe("Took 4s · Some data not read");
     expect(syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_QUEUED" }))).toBe(
       "—",
     );
@@ -1775,7 +1775,7 @@ describe("credential forms", () => {
         cursorColumns: { Customers: "rv" },
       },
     });
-    // The other database kinds follow tables by their log, not a cursor.
+    // PostgreSQL and MySQL follow tables by a cursor too, below log capture.
     expect(
       toConfig({
         ...emptyForm("postgres"),
@@ -1785,7 +1785,7 @@ describe("credential forms", () => {
         password: "p",
         cursorColumns: "orders updated_at",
       } as ConnectionForm),
-    ).not.toHaveProperty("postgres.cursorColumns");
+    ).toHaveProperty("postgres.cursorColumns", { orders: "updated_at" });
     const stored = {
       sqlserver: {
         host: "sql.example.com",
@@ -4731,6 +4731,12 @@ describe("S3", () => {
         endpoint: "https://minio.example.com",
       }),
     );
+    // An edit sends how the connection reads a file of one object, so its
+    // test reads what its syncs do; a new one leaves it to the WFE.
+    for (const wholeRecords of [false, true]) {
+      const s3 = { bucket: "b", wholeRecords, role: { roleArn: "arn" } };
+      expect(toConfig(formFromConfig("s3", { s3 }))).toEqual({ s3 });
+    }
     // Sparse configs, as a gateway omits empty fields.
     expect(formFromConfig("s3", { s3: { keys: {} } })).toEqual(
       form({ access: "keys" }),

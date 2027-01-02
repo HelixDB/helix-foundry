@@ -691,10 +691,12 @@ func (k *s3Kind) sampleFile(ctx context.Context, sess *s3Session, o Object) (fil
 		return filesource.Sampled{}, "", false
 	}
 	defer func() { <-k.decodes }()
+	lim := filesource.DefaultSampleLimits
+	lim.WholeRecords = sess.settings.WholeRecords
 	var sampled filesource.Sampled
 	var err error
 	if o.Format == filesource.FormatParquet {
-		sampled.Columns, _, err = filesource.ParquetFooter(ctx, rangedReader{ctx: ctx, sess: sess, o: o}, o.Size, filesource.DefaultSampleLimits)
+		sampled.Columns, _, err = filesource.ParquetFooter(ctx, rangedReader{ctx: ctx, sess: sess, o: o}, o.Size, lim)
 	} else {
 		var out *s3.GetObjectOutput
 		out, err = sess.client.GetObject(ctx, &s3.GetObjectInput{
@@ -702,7 +704,7 @@ func (k *s3Kind) sampleFile(ctx context.Context, sess *s3Session, o Object) (fil
 			Range: aws.String(fmt.Sprintf("bytes=0-%d", sampleRangeSize-1)),
 		})
 		if err == nil {
-			sampled, err = filesource.Sample(ctx, out.Body, o.Key, o.Format, o.Size > sampleRangeSize, filesource.DefaultSampleLimits)
+			sampled, err = filesource.Sample(ctx, out.Body, o.Key, o.Format, o.Size > sampleRangeSize, lim)
 			_ = out.Body.Close() // best-effort: only read
 		}
 	}

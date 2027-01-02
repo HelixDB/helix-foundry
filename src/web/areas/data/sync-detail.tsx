@@ -97,7 +97,7 @@ export function SyncDetailDialog({
               {s.status === "CONNECTOR_SYNC_STATUS_FAILED"
                 ? "Why it failed"
                 : s.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED"
-                  ? "Periods not read"
+                  ? "Not read"
                   : "Last attempt’s error"}
             </strong>
             <CopyButton
@@ -106,7 +106,7 @@ export function SyncDetailDialog({
               text={s.error}
               what={
                 s.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED"
-                  ? "the periods not read"
+                  ? "what wasn’t read"
                   : "the error"
               }
             >

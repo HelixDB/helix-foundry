@@ -214,9 +214,8 @@ func TestConvexOnFree(t *testing.T) {
 // A table past the syncer's limit in a Convex read fails alone: Start's
 // read, which holds no more than the limit, lets it go once messages and it
 // together pass it, and its read alone stops at the limit, while messages
-// is written from Start's read. A followed table with no snapshot yet can't
-// fail alone, so on the first sync it fails the sync for good, as for any
-// kind.
+// is written from Start's read. So does one with no snapshot yet, on the
+// first sync.
 func TestConvexTableOverLimit(t *testing.T) {
 	d := newConvexDeployment()
 	f := convexFixture(t, "pro", d)
@@ -247,7 +246,10 @@ func TestConvexTableOverLimit(t *testing.T) {
 
 	first := convexFixture(t, "pro", newConvexDeployment())
 	first.syncer.MaxRows = 1
-	if fl := failure(t, func() error { _, err := first.syncer.Run(t.Context(), first.sync); return err }()); !fl.Permanent {
+	if fl := failure(t, func() error { _, err := first.syncer.Run(t.Context(), first.sync); return err }()); !fl.TablesFailed {
 		t.Fatalf("first sync failure = %+v", fl)
+	}
+	if first.store.tables["users"] != nil || len(first.snapshotRows(t, "messages")) != 1 {
+		t.Fatalf("first sync tables = %v", first.store.tables)
 	}
 }

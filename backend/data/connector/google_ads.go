@@ -36,9 +36,11 @@ import (
 // The accounts read are the settings' customer IDs. A connection made with
 // none takes every enabled client account the credential reaches then (the
 // clients under the login customer, or the non-manager accounts it is a
-// user of) and stores them (Discovery.Settings), so an account it later
-// loses fails the sync by its id rather than vanishing with its rows; one
-// added to the manager later is read once someone adds it to the settings.
+// user of) and stores them (Discovery.Settings), so an account Google later
+// refuses to read (cancelled, or access to it lost) is left out by its id,
+// its stored rows kept while the others are read, and the sync says so; once
+// every account is refused, it fails. One added to the manager later is read
+// once someone adds it to the settings.
 // An account under a manager is reached only through that manager, sent as
 // login-customer-id on every call.
 //
@@ -1536,8 +1538,9 @@ func (c *googleAdsClient) clients(ctx context.Context) (map[string]googleAdsAcco
 // checked to be an enabled client account the credential reaches, or,
 // with none chosen, every such account (at most googleAdsMaxCustomers).
 // Through a login customer they are its clients; without one, the
-// accounts the credential is a user of. A sync's discovery checks less:
-// that the accounts it read before are still reached.
+// accounts the credential is a user of. A sync takes the chosen accounts as
+// they are: one it can't read any more must not stop the others, so each
+// table's read finds it (eachAccount).
 func (c *googleAdsClient) accounts(ctx context.Context, s GoogleAdsSettings, forSync bool) ([]string, error) {
 	accessible, err := c.accessible(ctx)
 	if err != nil {
@@ -1550,16 +1553,14 @@ func (c *googleAdsClient) accounts(ctx context.Context, s GoogleAdsSettings, for
 		return nil, refused(nil, "%s is not an account this credential is a user of; use the manager account it was added to",
 			googleAdsShown(s.LoginCustomerID))
 	}
+	if len(s.CustomerIDs) > 0 && forSync {
+		return s.CustomerIDs, nil
+	}
 	var known map[string]googleAdsAccount
 	switch {
 	case s.LoginCustomerID != "":
 		if known, err = c.clients(ctx); err != nil {
 			return nil, err
-		}
-	case len(s.CustomerIDs) > 0 && forSync:
-		known = map[string]googleAdsAccount{}
-		for _, id := range accessible {
-			known[id] = googleAdsAccount{id: id, enable: true}
 		}
 	case len(accessible) > googleAdsMaxAccessible && len(s.CustomerIDs) == 0:
 		return nil, invalid("the credential is a user of %d Google Ads accounts; list the ones to read, at most %d", len(accessible), googleAdsMaxCustomers)
@@ -1602,6 +1603,70 @@ func (c *googleAdsClient) accounts(ctx context.Context, s GoogleAdsSettings, for
 		return nil, invalid("the credential reaches %d Google Ads accounts; choose up to %d", len(ids), googleAdsMaxCustomers)
 	}
 	return ids, nil
+}
+
+// googleAdsLost is why Google refuses to read an account at all, in words,
+// when err says so of the account itself: cancelled, closed to the
+// credential or to the manager account it was read through, or gone. A
+// credential, a project, a quota or an outage is every account's.
+func googleAdsLost(err error) (string, bool) {
+	var e *GoogleAdsError
+	var refusal *RefusedError
+	if !errors.As(err, &e) || !errors.As(err, &refusal) ||
+		!e.has("CUSTOMER_NOT_ENABLED", "USER_PERMISSION_DENIED", "INVALID_LOGIN_CUSTOMER_ID_SERVING_CUSTOMER_ID_COMBINATION", "CUSTOMER_NOT_FOUND",
+			"TWO_STEP_VERIFICATION_NOT_ENROLLED", "ADVANCED_PROTECTION_NOT_ENROLLED") {
+		return "", false
+	}
+	return refusal.Message + " (its stored rows stay as they were last read)", true
+}
+
+// eachAccount reads a table's rows of each of customers in turn, as read
+// passes them to write. One Google refuses to read at all (googleAdsLost) is
+// left out, and left is told of it and why, so the others' rows are stored
+// and the sync says what wasn't read; whole says none was. It fails when
+// every one is refused, when left is nil (the writer can't keep an account's
+// stored rows), and on any other error, an account's refusal after some of
+// its rows included: those can't be taken back.
+func eachAccount(customers []string, write func(map[string]any) error, left func(customer, why string) error,
+	read func(customer string, write func(map[string]any) error) error) (whole bool, err error) {
+	var refusal error
+	refused := 0
+	for _, customer := range customers {
+		rows := 0
+		err := read(customer, func(row map[string]any) error {
+			rows++
+			return write(row)
+		})
+		if err == nil {
+			continue
+		}
+		why, lost := googleAdsLost(err)
+		if !lost || left == nil || rows > 0 {
+			return false, err
+		}
+		if err := left(customer, why); err != nil {
+			return false, err
+		}
+		refusal = cmp.Or(refusal, err)
+		refused++
+	}
+	if refused == len(customers) {
+		return false, refusal
+	}
+	return refused == 0, nil
+}
+
+// googleAdsLeft keeps the stored rows of an account a full read leaves out
+// and tells w of it; nil when w can't.
+func googleAdsLeft(w RowWriter) func(customer, why string) error {
+	keeper, ok := w.(UnreadKeeper)
+	if !ok {
+		return nil
+	}
+	return func(customer, why string) error {
+		keeper.Unread(ReadGap{Reason: why})
+		return keepWhere(w, "customer_id", customer)
+	}
 }
 
 // direct reads whether each account the credential is a user of is a
@@ -1724,9 +1789,10 @@ func (c *googleAdsClient) preview(ctx context.Context, t googleAdsTable, s Googl
 	return out, err
 }
 
-// Sync writes every row of the table from every account. Customers are
-// also the login customer's, the manager its accounts are read through. A
-// daily table reads from its first day Google serves (read).
+// Sync writes every row of the table from every account, leaving out one
+// Google refuses to read at all, whose stored rows stay (eachAccount).
+// Customers are also the login customer's, the manager its accounts are read
+// through. A daily table reads from its first day Google serves (read).
 func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
 	c, s, start, err := k.client(src)
 	if err != nil {
@@ -1742,12 +1808,8 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 	if t.daily {
 		return table, googleAdsQueryRefused(t.name, c.read(ctx, t, s, start, w))
 	}
-	customers := s.CustomerIDs
-	if t.name == "customers" && s.LoginCustomerID != "" && !slices.Contains(customers, s.LoginCustomerID) {
-		customers = append([]string{s.LoginCustomerID}, customers...)
-	}
-	for _, customer := range customers {
-		err := c.search(ctx, customer, t.query(time.Time{}, time.Time{}, 0), func(r map[string]any) error {
+	read := func(customer string, write func(map[string]any) error) error {
+		return c.search(ctx, customer, t.query(time.Time{}, time.Time{}, 0), func(r map[string]any) error {
 			row, err := t.row(customer, r)
 			if err != nil {
 				return err
@@ -1755,13 +1817,16 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 			if t.name == "customers" && s.LoginCustomerID != "" && customer != s.LoginCustomerID {
 				row["manager_id"] = s.LoginCustomerID
 			}
-			return w.Write(row)
+			return write(row)
 		})
-		if err != nil {
+	}
+	if t.name == "customers" && s.LoginCustomerID != "" && !slices.Contains(s.CustomerIDs, s.LoginCustomerID) {
+		if err := read(s.LoginCustomerID, w.Write); err != nil {
 			return table, googleAdsQueryRefused(t.name, err)
 		}
 	}
-	return table, nil
+	_, err = eachAccount(s.CustomerIDs, w.Write, googleAdsLeft(w), read)
+	return table, googleAdsQueryRefused(t.name, err)
 }
 
 // googleAdsQueryRefused makes a query Google refuses for its fields table's
@@ -1782,7 +1847,8 @@ func googleAdsQueryRefused(table string, err error) error {
 // The days from the history start to the floor are kept as the last
 // snapshot holds them (keepWhere): whole months by month, the rest by day.
 // Google refusing the first day as older than it serves, before any row
-// is written, moves it a day later (that day kept instead), a few times.
+// is written, moves it a day later (that day kept instead), a few times. An
+// account left out (eachAccount) leaves the days read unsaid (coversKeeping).
 func (c *googleAdsClient) read(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, start time.Time, w RowWriter) error {
 	today := googleAdsDay(googleAdsNow())
 	if t.observed {
@@ -1793,40 +1859,35 @@ func (c *googleAdsClient) read(ctx context.Context, t googleAdsTable, s GoogleAd
 	if err := googleAdsKeep(w, start, from); err != nil {
 		return err
 	}
-	written := false
-	write := func(customer string) func(map[string]any) error {
-		return func(r map[string]any) error {
-			row, err := t.row(customer, r)
-			if err != nil {
+	settled := false // the first day, by an account read from it
+	whole, err := eachAccount(s.CustomerIDs, w.Write, googleAdsLeft(w), func(customer string, write func(map[string]any) error) error {
+		for tries := 0; ; tries++ {
+			written := false
+			err := c.days(ctx, t, customer, from, today.AddDate(0, 0, 1), func(r map[string]any) error {
+				row, err := t.row(customer, r)
+				if err != nil {
+					return err
+				}
+				written = true
+				return write(row)
+			})
+			var e *GoogleAdsError
+			if settled || written || tries == googleAdsFloorTries || !errors.As(err, &e) || !e.has("INVALID_DATE", "REQUESTED_DATE_GRANULARITY_NOT_SUPPORTED") {
+				settled = settled || err == nil
 				return err
 			}
-			written = true
-			return w.Write(row)
-		}
-	}
-	for tries := 0; ; tries++ {
-		err := c.days(ctx, t, s.CustomerIDs[0], from, today.AddDate(0, 0, 1), write(s.CustomerIDs[0]))
-		var e *GoogleAdsError
-		if written || tries == googleAdsFloorTries || !errors.As(err, &e) || !e.has("INVALID_DATE", "REQUESTED_DATE_GRANULARITY_NOT_SUPPORTED") {
-			if err != nil {
-				return err
+			if !from.Before(start) {
+				if err := keepWhere(w, "date", from.Format(time.DateOnly)); err != nil {
+					return err
+				}
 			}
-			break
+			from = from.AddDate(0, 0, 1)
 		}
-		if !from.Before(start) {
-			if err := keepWhere(w, "date", from.Format(time.DateOnly)); err != nil {
-				return err
-			}
-		}
-		from = from.AddDate(0, 0, 1)
+	})
+	if whole {
+		coversKeeping(w, from, today, start)
 	}
-	coversKeeping(w, from, today, start)
-	for _, customer := range s.CustomerIDs[1:] {
-		if err := c.days(ctx, t, customer, from, today.AddDate(0, 0, 1), write(customer)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return err
 }
 
 // observe reads an observed table: the stored days from the history
@@ -1836,19 +1897,16 @@ func (c *googleAdsClient) observe(ctx context.Context, t googleAdsTable, s Googl
 	if err := googleAdsKeep(w, start, today); err != nil {
 		return err
 	}
-	for _, customer := range s.CustomerIDs {
-		err := c.search(ctx, customer, t.query(time.Time{}, time.Time{}, 0), func(r map[string]any) error {
+	_, err := eachAccount(s.CustomerIDs, w.Write, googleAdsLeft(w), func(customer string, write func(map[string]any) error) error {
+		return c.search(ctx, customer, t.query(time.Time{}, time.Time{}, 0), func(r map[string]any) error {
 			row, err := t.row(customer, r)
 			if err != nil {
 				return err
 			}
-			return w.Write(row)
+			return write(row)
 		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	})
+	return err
 }
 
 // googleAdsKeep keeps a daily table's stored days from start to before

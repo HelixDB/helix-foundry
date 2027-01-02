@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -419,6 +420,34 @@ func TestMetaAdsAccountObjects(t *testing.T) {
 		d, err := f.serve().Discover(ctx, metaSource(settings))
 		if err != nil || len(d.Unavailable) != 1 || d.Unavailable[0].Name != "ads_pixel_stats" || !slices.Contains(tableNames(d), "ads_pixels") {
 			t.Fatalf("unavailable %v, err %v", d.Unavailable, err)
+		}
+	})
+	t.Run("an edge Meta deprecated or the app lacks the capability for is unavailable", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		metaAccountObjects(f)
+		f.refuse = func(path string, _ url.Values) (int, string) {
+			switch path {
+			case "/act_1/advideos":
+				return http.StatusBadRequest, metaError(3, 0, "(#3) Application does not have the capability to make this API call.")
+			case "/act_2/promote_pages":
+				return http.StatusBadRequest, metaError(12, 0, "(#12) promote_pages is deprecated")
+			}
+			return 0, ""
+		}
+		k := f.serve()
+		for _, sync := range []bool{false, true} {
+			src := metaSource(settings)
+			src.ForSync = sync
+			d, err := k.Discover(ctx, src)
+			if err != nil || !slices.Equal(d.Unavailable, []Unavailable{
+				{Name: "ad_videos", Reason: "Meta refused reading the ad videos of ad account act_1: (#3) Application does not have the capability to make this API call."},
+				{Name: "promoted_pages", Reason: "Meta refused reading the promoted pages of ad account act_2: (#12) promote_pages is deprecated"}}) {
+				t.Fatalf("unavailable %q, err %v", d.Unavailable, err)
+			}
+			if names := tableNames(d); !slices.Contains(names, "ad_images") || !slices.Contains(names, "ads_pixels") {
+				t.Fatalf("tables = %v", names)
+			}
 		}
 	})
 	t.Run("an edge refused otherwise fails the test", func(t *testing.T) {

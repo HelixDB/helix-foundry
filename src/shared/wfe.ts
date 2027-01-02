@@ -948,7 +948,8 @@ export type FoundryAuditAction =
   | "FOUNDRY_AUDIT_ACTION_LOAD_RETRIED"
   | "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED"
   | "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED"
-  | "FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED";
+  | "FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED"
+  | "FOUNDRY_AUDIT_ACTION_GMAIL_SEND_PRESSED";
 
 /**
  * A system actor's id: its worker's key (foundry.proto's FoundryAuditWorker,
@@ -1267,7 +1268,8 @@ export type PostHogConnectorConfig = {
 /** v1GitHubConnectorConfig: a fine-grained (github_pat_) or classic (ghp_) token. */
 export type GitHubConnectorConfig = {
   token?: string;
-  // owner/name; empty syncs every repository the token reads, up to 100.
+  // owner/name, at most 100; empty syncs every repository the token reads,
+  // of more than 100 the ones pushed to last.
   repos?: string[];
   // Reviews of pull requests updated in this many days; 1 to 365, 0 means 90.
   reviewDays?: number;
@@ -1521,8 +1523,7 @@ export type DatabaseConnectorConfig = {
   // PEM bundle trusted besides the system roots.
   ca?: string;
   // Table to the column its application updates on every write; a change
-  // sync reads only rows past the column's last value. The site sets it for
-  // SQL Server only.
+  // sync reads only rows past the column's last value.
   cursorColumns?: Record<string, string>;
   // Change data capture (PostgreSQL and MySQL): syncs read the database's
   // log, or a PlanetScale database's VStream, on plans with log capture (Max).
@@ -1920,6 +1921,10 @@ export type S3ConnectorConfig = {
   region?: string;
   // Tables to sync; empty means every table.
   tables?: string[];
+  // Whether a JSON file that is one object is one record (unless it is an
+  // API's answer), or the list in it alone, as connections from before the
+  // choice read it. Unset is true in a new connection, and keeps an update's.
+  wholeRecords?: boolean;
 } & ({ role: S3RoleAuth } | { keys: S3KeyAuth });
 /** v1RedshiftPasswordAuth: a database user; the password is write-only. */
 export type RedshiftPasswordAuth = { user?: string; password?: string };
@@ -6212,8 +6217,19 @@ export type SendAgentMessageRequest = {
       // At most 4,000 characters.
       text: string;
       answers?: never;
+      // The thread's open emails Founder drafted, as their person left them
+      // on the page: at most 3, to an existing thread. A thread that can't
+      // take the message now refuses it (FOUNDRY_AGENT_THREAD_BUSY) rather
+      // than hold it, and one Founder changed since is
+      // FOUNDRY_GMAIL_DRAFT_CHANGED.
+      gmailDrafts?: FoundryGmailDraftEdit[];
     }
-  | { threadId: string; answers: FoundryAgentAnswers; text?: never }
+  | {
+      threadId: string;
+      answers: FoundryAgentAnswers;
+      text?: never;
+      gmailDrafts?: never;
+    }
 );
 /**
  * POST .../agent/turns/{turnId}:edit: a held turn's new text (at most
@@ -6322,6 +6338,8 @@ export const AGENT_REFUSALS = [
   "FOUNDRY_AGENT_QUESTIONS_CLOSED",
   // 5 messages already wait (held) in the thread.
   "FOUNDRY_AGENT_QUEUE_FULL",
+  // A message bringing an email Founder has changed since: read it again.
+  "FOUNDRY_GMAIL_DRAFT_CHANGED",
   // An edit of a turn that is no longer held.
   "FOUNDRY_AGENT_TURN_NOT_HELD",
 ] as const;
@@ -6329,12 +6347,14 @@ export type AgentRefusalReason = (typeof AGENT_REFUSALS)[number];
 
 /**
  * Why a turn ended (backend/agent StopReason): the model finished, it asked
- * its person (their answers come as the next turn), a cap (steps, wall
- * time, budget, its answer's length, its window), it declined, or it failed.
+ * its person (their answers come as the next turn), it drafted an email,
+ * which its card shows them, a cap (steps, wall time, budget, its answer's
+ * length, its window), it declined, or it failed.
  */
 export type AgentStopReason =
   | "answered"
   | "asked"
+  | "drafted"
   | "max_steps"
   | "wall_time"
   | "budget"
@@ -6349,8 +6369,8 @@ export type AgentStopReason =
  * time ran out, one the reply was writing at its length limit, one whose
  * input isn't JSON, one after the turn asked its person, a turn's Slack
  * searches past its 5, or a prepare or Analyst question after the turn
- * searched Slack; `mail_read`, any call but the two that read Gmail in a
- * thread that read its person's mail; `mail_calls`, a turn's searches of Gmail
+ * searched Slack; `mail_read`, any call but those that read Gmail, draft an
+ * email or ask its person in a thread that read their mail; `mail_calls`, a turn's searches of Gmail
  * past its 5 or thread reads past its 10; `approval`, a read of Gmail that
  * Google asks the person about first (and a question of the turn's own beside
  * one); `unapproved`, one Google wanted their approval for and didn't have,
@@ -9472,6 +9492,11 @@ export type FoundryGmail = {
   // The address Founder reads; empty when not connected.
   address?: string;
   connectedAt?: string | null;
+  // Google lets Foundry manage drafts and send email as them, which it does
+  // only when they press Send.
+  sends?: boolean;
+  // Founder drafts emails in this workspace, and its people may send them.
+  sendOffered?: boolean;
 };
 
 /**
@@ -9483,7 +9508,13 @@ export type FoundryGmail = {
 export type FoundryGmailResponse = { gmail?: FoundryGmail };
 
 /**
- * v1StartFoundryGmailResponse: POST .../foundry/gmail:start (body {}): Google's
+ * FoundryServiceStartFoundryGmailBody: `send` asks Google to let Foundry
+ * manage drafts and send email as them too.
+ */
+export type StartFoundryGmailRequest = { send?: boolean };
+
+/**
+ * v1StartFoundryGmailResponse: POST .../foundry/gmail:start: Google's
  * page asking to read their mail, returning to the site's /gmail/connected with
  * a code and the state, which is bound to the caller and the workspace for ten
  * minutes, once. FAILED_PRECONDITION: FOUNDRY_GMAIL_DISABLED,
@@ -9497,13 +9528,205 @@ export type StartFoundryGmailResponse = { authorizeUrl?: string };
  * error (spends the state: FOUNDRY_GMAIL_CANCELLED, or
  * FOUNDRY_GMAIL_BLOCKED_BY_ADMIN when their Google administrator refuses the
  * app). FAILED_PRECONDITION, besides Start's: FOUNDRY_GMAIL_CONNECT_EXPIRED,
- * FOUNDRY_GMAIL_REFUSED, FOUNDRY_GMAIL_SCOPES (reading mail wasn't ticked).
- * Signing in to another Google account deletes the threads that read the old
- * one's mail.
+ * FOUNDRY_GMAIL_REFUSED, FOUNDRY_GMAIL_SCOPES (reading mail wasn't ticked),
+ * FOUNDRY_GMAIL_OTHER_ACCOUNT (another Google account than the one signed in
+ * to: they disconnect that one first). Once Google ended a sign-in, another
+ * account's deletes the threads that read the old one's mail.
  */
 export type FinishFoundryGmailRequest =
   | { code: string; state: string }
   | { error: string; state: string };
+
+/**
+ * v1FoundryGmailEmail: what a person sends: plain addresses (25 at most, To
+ * and Cc together) and plain text (a subject of 200 characters, a body of
+ * 10,000).
+ */
+export type FoundryGmailEmail = {
+  to?: string[];
+  cc?: string[];
+  subject?: string;
+  body?: string;
+};
+
+/**
+ * v1FoundryGmailDraftStatus. OPEN: it may be changed, sent or closed.
+ * SENDING: a Send holds it. ASKING: Google asks its person first; it may still
+ * be changed, sent or closed. SENT (Google took it: a bounce arrives in their
+ * inbox) and DONE (closed, unsent) are final.
+ */
+export type FoundryGmailDraftStatus =
+  | "FOUNDRY_GMAIL_DRAFT_STATUS_UNSPECIFIED"
+  | "FOUNDRY_GMAIL_DRAFT_STATUS_OPEN"
+  | "FOUNDRY_GMAIL_DRAFT_STATUS_SENDING"
+  | "FOUNDRY_GMAIL_DRAFT_STATUS_ASKING"
+  | "FOUNDRY_GMAIL_DRAFT_STATUS_SENT"
+  | "FOUNDRY_GMAIL_DRAFT_STATUS_DONE";
+
+/**
+ * v1FoundryGmailDraftRefusal: why the last Send sent nothing. GONE alone may
+ * have been sent: its copy in their Gmail drafts is gone. CLEANED comes in
+ * the answer to that Send alone, with the email Foundry took hidden
+ * characters out of, unsaved.
+ */
+export type FoundryGmailDraftRefusal =
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_UNSPECIFIED"
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_DENIED"
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_BLOCKED"
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_LIMIT"
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_REFUSED"
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_AWAY"
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_BELOW"
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_LARGE"
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_DIFFERS"
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_SENDER"
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_GONE"
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_SIGNED_OUT"
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_APPROVAL"
+  | "FOUNDRY_GMAIL_DRAFT_REFUSAL_CLEANED";
+
+/**
+ * v1FoundryGmailDraftLineKind: what a line points out: an address another in
+ * the thread shares its name with, one that isn't in the thread, one Founder
+ * found for a new email, one the person never wrote to in a thread they wrote
+ * in, or in one they never did; what else Founder read; a link Founder added;
+ * an earlier version, of this draft or another of the chat, may have been sent.
+ */
+export type FoundryGmailDraftLineKind =
+  | "FOUNDRY_GMAIL_DRAFT_LINE_KIND_UNSPECIFIED"
+  | "FOUNDRY_GMAIL_DRAFT_LINE_KIND_SAME_NAME"
+  | "FOUNDRY_GMAIL_DRAFT_LINE_KIND_OUTSIDER"
+  | "FOUNDRY_GMAIL_DRAFT_LINE_KIND_FOUND"
+  | "FOUNDRY_GMAIL_DRAFT_LINE_KIND_NEW_IN_THREAD"
+  | "FOUNDRY_GMAIL_DRAFT_LINE_KIND_FIRST_TIME"
+  | "FOUNDRY_GMAIL_DRAFT_LINE_KIND_OTHER_READS"
+  | "FOUNDRY_GMAIL_DRAFT_LINE_KIND_LINK"
+  | "FOUNDRY_GMAIL_DRAFT_LINE_KIND_MAYBE_SENT";
+
+/**
+ * v1FoundryGmailDraftLine: one thing its person should check, in Foundry's
+ * words. One with an address shows while that is in To or Cc, and one with a
+ * host while the body holds it.
+ */
+export type FoundryGmailDraftLine = {
+  kind?: FoundryGmailDraftLineKind;
+  text?: string;
+  // Else a quiet note.
+  warning?: boolean;
+  address?: string;
+  host?: string;
+};
+
+/**
+ * v1FoundryGmailSending: whether Google lets Foundry send a person's email
+ * now. NEEDS_PERMISSION and NEEDS_SIGN_IN: gmail:start with send. OFF: Foundry
+ * doesn't send in this workspace.
+ */
+export type FoundryGmailSending =
+  | "FOUNDRY_GMAIL_SENDING_UNSPECIFIED"
+  | "FOUNDRY_GMAIL_SENDING_READY"
+  | "FOUNDRY_GMAIL_SENDING_NEEDS_PERMISSION"
+  | "FOUNDRY_GMAIL_SENDING_NEEDS_SIGN_IN"
+  | "FOUNDRY_GMAIL_SENDING_OFF";
+
+/**
+ * v1FoundryGmailDraftQuestion: what Google asks before it lets a Send go on:
+ * of create_draft or send_message (`tool`). `message` (Markdown) and `title`
+ * are Google's words, holding what the email says: untrusted.
+ */
+export type FoundryGmailDraftQuestion = {
+  id?: string;
+  tool?: string;
+  message?: string;
+  title?: string;
+  // Google's, in its order; DENY_ONCE refuses.
+  choices?: { value?: string; label?: string }[];
+};
+
+/**
+ * v1FoundryGmailDraft: an email Founder drafted for a person, whom alone it is
+ * answered to. Every text of it is untrusted: Founder's, or from an email.
+ */
+export type FoundryGmailDraft = {
+  id?: string;
+  // Founder's thread, and the turn that last drafted it, which shows its card.
+  threadId?: string;
+  turnId?: string;
+  status?: FoundryGmailDraftStatus;
+  // Up by one at every change of the email, and once a Send found something
+  // to read before another (BELOW, GONE).
+  revision?: number;
+  // Without a body once sent.
+  email?: FoundryGmailEmail;
+  // It answers a message, whose thread gives its subject.
+  reply?: boolean;
+  // Text Gmail puts under the body, which goes too: of a reply, the email it
+  // answers, until a Send finds something else there (BELOW), then all of that.
+  below?: string;
+  // Founder's word on it.
+  why?: string;
+  // The person's last version, while Founder has changed it since.
+  before?: FoundryGmailEmail | null;
+  // Who is in the thread a reply answers, named as the thread names them,
+  // which anyone may forge. Only while OPEN or ASKING, as the lines.
+  people?: { address?: string; name?: string }[];
+  lines?: FoundryGmailDraftLine[];
+  // Set exactly while ASKING.
+  question?: FoundryGmailDraftQuestion | null;
+  refusal?: FoundryGmailDraftRefusal;
+  // An earlier draft of it stayed, or may have, in their Gmail.
+  copies?: boolean;
+  // The address it is sent from.
+  address?: string;
+  sending?: FoundryGmailSending;
+  // Their Gmail's drafts and sent mail, and the thread it was sent in when
+  // Google said.
+  draftsUrl?: string;
+  sentUrl?: string;
+  threadUrl?: string;
+  // Its email's last change; while SENDING, when that Send began.
+  updatedAt?: string | null;
+};
+
+/** v1FoundryGmailDraftResponse: GET .../agent/gmail-drafts/{id}, and its :send and :close. */
+export type FoundryGmailDraftResponse = { draft?: FoundryGmailDraft };
+
+/**
+ * FoundryServiceSendFoundryGmailDraftBody: the revision shown, with the whole
+ * email exactly as the page shows it, or the person's answer to Google's
+ * question. FAILED_PRECONDITION: FOUNDRY_GMAIL_DRAFT_CHANGED (read it again),
+ * FOUNDRY_GMAIL_QUESTION_CLOSED, FOUNDRY_GMAIL_NEEDS_SENDING,
+ * FOUNDRY_GMAIL_NEEDS_SIGN_IN, FOUNDRY_GMAIL_SEND_DISABLED.
+ */
+export type SendFoundryGmailDraftRequest = { revision: number } & (
+  | { email: Required<FoundryGmailEmail> }
+  | { answer: { questionId: string; value: string } }
+);
+
+/**
+ * FoundryServiceCloseFoundryGmailDraftBody: the revision shown and the email
+ * as the page shows it, which the closed draft keeps.
+ * FOUNDRY_GMAIL_DRAFT_CHANGED on another revision.
+ */
+export type CloseFoundryGmailDraftRequest = {
+  revision: number;
+  email: Required<FoundryGmailEmail>;
+};
+
+/** v1FoundryGmailDraftEdit: an open draft as its person left it, which a message brings. */
+export type FoundryGmailDraftEdit = {
+  id: string;
+  revision: number;
+  email: Required<FoundryGmailEmail>;
+  // The message is about this draft.
+  steer?: boolean;
+};
+
+/**
+ * helix_foundry_gmail_draft's call and output as the events keep them: ids
+ * alone, never a word of the email.
+ */
+export type AgentMailDraftOutput = { draft_id: string; revision: number };
 
 /**
  * helix_foundry_gmail_search's output as the ToolReturned event keeps it

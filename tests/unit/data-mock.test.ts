@@ -2914,6 +2914,11 @@ describe("testing and creating", () => {
       }),
     );
     expect(chosen.config.metaAds.breakdowns).toEqual(["region", "hourly"]);
+    // Meta serves hours for 13 months, less than the default two years.
+    expect(plain.discovery.warnings).toEqual([]);
+    expect(chosen.discovery.warnings).toEqual([
+      "Meta serves insights by hour of day only from 2025-10-01 on, so ad_insights_hourly never reads the days before it; each day Foundry reads stays once Meta no longer serves it",
+    ]);
     expect(keys(chosen)).toMatchObject({
       ad_insights_region_daily: "ad_id+date+region",
       ad_insights_hourly:
@@ -3448,8 +3453,8 @@ describe("testing and creating", () => {
     expect(c.secretHint).toBe("Atzr|…9f2a");
     const patch = (config: unknown) =>
       call("PATCH", `${base()}/connectors/${c.id}`, { name: c.name, config });
-    // Both blank keep the pair; one alone is refused; another app's or
-    // region's settings take the pair again.
+    // Both blank keep the pair; one alone is refused; another region or app
+    // takes a new connection, its own pair entered or not.
     expect(
       ok<{ connector: Connector }>(
         patch(
@@ -3469,18 +3474,24 @@ describe("testing and creating", () => {
     expect(refusal(patch(seller({ refreshToken: "" }))).message).toBe(
       "enter the client secret and the refresh token together: a change to either needs both",
     );
-    expect(
-      refusal(
-        patch(
-          seller({
-            region: "na",
-            clientSecret: "",
-            refreshToken: "",
-          }),
-        ),
-      ).message,
-    ).toBe(
-      "these settings connect to a different server; enter the credential again",
+    for (const other of [
+      { region: "na", clientSecret: "", refreshToken: "" },
+      { region: "na" },
+      { clientId: clientId + "ef" },
+    ])
+      expect(refusal(patch(seller(other)))).toEqual({
+        status: 400,
+        message: "create a new connection to change the Amazon region or app",
+      });
+    vi.advanceTimersByTime(3000);
+    // A rotated secret of the same app goes through.
+    ok(
+      patch(
+        seller({
+          marketplaceIds: ["A13V1IB3VIYZZH", "A1PA6795UKMFR9"],
+          clientSecret: secret("rotated"),
+        }),
+      ),
     );
     vi.advanceTimersByTime(3000);
     const read = ok<{ connector: Connector }>(
@@ -4934,7 +4945,7 @@ describe("testing and creating", () => {
     );
   });
 
-  it("discovers typed tables with keys, sorted, and none in another schema", () => {
+  it("discovers typed tables with keys, sorted, and refuses a schema without one", () => {
     const tables = (config: unknown) =>
       ok<any>(call("POST", `${base()}/connectors:test`, { config })).discovery
         .tables;
@@ -4970,7 +4981,15 @@ describe("testing and creating", () => {
     expect(tables({ mysql: pg().postgres })[0].columns[0].type).toBe(
       "char(36)",
     );
-    expect(tables(pg({ schema: "analytics" }))).toEqual([]);
+    expect(
+      refusal(
+        call("POST", `${base()}/connectors:test`, {
+          config: pg({ schema: "analytics" }),
+        }),
+      ).message,
+    ).toBe(
+      "schema analytics has no tables; check the schema's name, then test again",
+    );
   });
 
   // SQL Server shares the database form: port 1433 and schema dbo by
@@ -6263,13 +6282,9 @@ describe("testing and creating", () => {
       "orders: the user may not SELECT from it",
     ]);
     expect(partial.tables.map((t: any) => t.name)).not.toContain("orders");
-    expect(
-      ok<any>(
-        call("POST", `${base()}/connectors:test`, {
-          config: ms({ schema: "sales" }),
-        }),
-      ).discovery.tables,
-    ).toEqual([]);
+    expect(test(ms({ schema: "sales" })).message).toBe(
+      "schema sales has no table the user may SELECT from; check its name and grant the user SELECT on it (GRANT SELECT ON SCHEMA::[sales] TO [ro]), then test again",
+    );
     const created = ok<any>(
       call("POST", `${base()}/connectors`, { name: "Sales", config: ms() }),
     ).connector;
@@ -6646,8 +6661,12 @@ describe("syncs", () => {
     expect(stripe.discovery.tables[0]).not.toHaveProperty("estimatedRows");
   });
 
-  it("fails a table over the row limit alone, syncing the rest", () => {
-    const c = create(pg({ database: "bigshop" }), "Big shop");
+  // So does a new one a cursor column follows.
+  it.each([
+    ["read in full", {}],
+    ["a cursor column follows", { cursorColumns: { orders: "updated_at" } }],
+  ])("fails a table over the row limit alone: %s", (_, follow) => {
+    const c = create(pg({ database: "bigshop", ...follow }), "Big shop");
     syncOf(c.id);
     vi.advanceTimersByTime(3000);
     const failed = ok<{ connector: Connector }>(
@@ -6666,25 +6685,6 @@ describe("syncs", () => {
       "products",
       "users",
     ]);
-  });
-
-  it("pauses on a new table over the row limit that a cursor column follows", () => {
-    const c = create(
-      pg({ database: "bigshop", cursorColumns: { orders: "updated_at" } }),
-      "Big shop",
-    );
-    syncOf(c.id);
-    vi.advanceTimersByTime(3000);
-    const failed = ok<{ connector: Connector }>(
-      call("GET", `${base()}/connectors/${c.id}`),
-    ).connector;
-    const why =
-      "table orders has more than 2,000,000 rows, the most one table may hold";
-    expect(failed.lastSync).toMatchObject({
-      status: "CONNECTOR_SYNC_STATUS_FAILED",
-      error: why,
-    });
-    expect(failed.schedule?.pausedReason).toBe(why);
   });
 
   it("counts a failed table's kept rows in a partial sync's rows", () => {
@@ -7141,6 +7141,32 @@ describe("S3", () => {
     call("POST", `${base(ws)}/connectors:test`, { config });
   const message = (config: unknown) => refusal(test(config)).message;
 
+  it("reads a file of one object whole in a new connection, and as before in an old one", () => {
+    const whole = (r: unknown) =>
+      (r as { connector: { id: string; config: { s3: unknown } } }).connector;
+    const made = whole(
+      ok(
+        call("POST", `${base()}/connectors`, {
+          name: "Exports",
+          config: viaRole(),
+        }),
+      ),
+    );
+    expect(made.config.s3).toMatchObject({ wholeRecords: true });
+    const edit = (extra: object) =>
+      whole(
+        ok(
+          call("PATCH", `${base()}/connectors/${made.id}`, {
+            config: viaRole(extra),
+          }),
+        ),
+      ).config.s3;
+    expect(edit({ wholeRecords: false })).toMatchObject({
+      wholeRecords: false,
+    });
+    expect(edit({})).toMatchObject({ wholeRecords: false });
+  });
+
   it("checks the settings as Prepare does (M1-M10, M19)", () => {
     const M1 = "enter the bucket name, like acme-exports";
     for (const bucket of [
@@ -7324,6 +7350,7 @@ describe("S3", () => {
         prefix: "e2e/",
         region: "eu-west-2",
         tables: [],
+        wholeRecords: true,
         role: { roleArn: role },
       },
     });
@@ -7388,6 +7415,7 @@ describe("S3", () => {
         prefix: "e2e/",
         region: "eu-west-2",
         tables: ["orders", "customers"],
+        wholeRecords: true,
         keys: {
           accessKeyId: "AKIAEXAMPLE",
           secretAccessKey: "",
@@ -7480,6 +7508,7 @@ describe("S3", () => {
       prefix: "e2e/",
       region: "eu-west-2",
       tables: [],
+      wholeRecords: true,
       role: { roleArn: role },
     });
     // Back to keys: the old key is gone, so the secret is needed again.

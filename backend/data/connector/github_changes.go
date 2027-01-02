@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -19,7 +20,7 @@ var githubFollowed = map[string]bool{
 }
 
 // githubCursor is when each followed table's next change read begins, per
-// repository id: a repository resolves anew on every read and may be renamed.
+// repository id: a repository resolves anew on every sync and may be renamed.
 type githubCursor struct {
 	Repositories map[string]map[string]time.Time `json:"repositories"`
 }
@@ -49,21 +50,30 @@ func (k *githubKind) Capture(_ Source, table string) Capture {
 	return CaptureFull
 }
 
+// Start resolves the repositories once for the whole full read, so every
+// table reads the ones the cursor holds, whatever is pushed meanwhile.
 func (k *githubKind) Start(ctx context.Context, src Source, tables []Table) (Start, error) {
 	since := timeCursor(time.Now())
 	_, repos, err := k.resolve(ctx, src)
 	if err != nil {
 		return Start{}, err
 	}
+	src.github = repos
 	cursor, err := json.Marshal(githubCursorAt(repos, tables, since))
-	return Start{Cursor: cursor}, err
+	return Start{Cursor: cursor, Source: &src}, err
 }
 
+// maxGitHubBackfill is the rows a change read takes of one table from
+// repositories new to the connector: past them the table is read in full,
+// which holds no row in memory.
+const maxGitHubBackfill = 20_000
+
 // Changes reads each repository's followed tables from the cursor. A
-// repository the cursor has no time for, such as one just added to the
-// settings, has nowhere to read from, so each followed table missing it is
-// reset and read in full for every repository. Deletes are invisible here;
-// reconcile finds them.
+// repository the cursor has no time for, one just added to the settings or,
+// of too many to read, just pushed to (pickRepos), is read from its
+// beginning, the others from where they were; a table with no time for any
+// is reset. Deletes, and the rows of a repository no longer read, are
+// invisible here; reconcile finds them.
 func (k *githubKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
 	next := timeCursor(time.Now())
 	var prev githubCursor
@@ -74,36 +84,55 @@ func (k *githubKind) Changes(ctx context.Context, src Source, tables []Table, cu
 	if err != nil {
 		return nil, err
 	}
-	reset := map[string]bool{}
+	reset, backfilled := map[string]bool{}, map[string]int{}
 	for _, t := range tables {
-		for _, repo := range repos {
-			if _, ok := prev.Repositories[strconv.FormatInt(repo.ID, 10)][t.Name]; !ok && !reset[t.Name] {
-				reset[t.Name] = true
-				w.Reset(t.Name, "repository "+repo.FullName+" has no change cursor yet")
-			}
+		if !slices.ContainsFunc(repos, func(r githubRepo) bool {
+			_, ok := prev.Repositories[strconv.FormatInt(r.ID, 10)][t.Name]
+			return ok
+		}) {
+			reset[t.Name] = true
+			w.Reset(t.Name, "no repository has a change cursor yet")
 		}
 	}
 	for _, repo := range repos {
-		since := map[string]time.Time{}
+		since, fresh := map[string]time.Time{}, map[string]bool{}
 		for _, t := range tables {
-			if !reset[t.Name] {
-				since[t.Name] = prev.Repositories[strconv.FormatInt(repo.ID, 10)][t.Name]
+			if reset[t.Name] {
+				continue
 			}
+			at, ok := prev.Repositories[strconv.FormatInt(repo.ID, 10)][t.Name]
+			if !ok {
+				at, fresh[t.Name] = time.Unix(0, 0), true
+			}
+			since[t.Name] = at
 		}
-		if err := k.repoChanges(ctx, src.Secret, s, repo, since, w); err != nil {
+		err := k.repoChanges(ctx, src.Secret, s, repo, since, func(table string, row map[string]any) error {
+			if fresh[table] {
+				backfilled[table]++
+			}
+			if !reset[table] && backfilled[table] > maxGitHubBackfill {
+				reset[table] = true
+				w.Reset(table, "repositories new to it hold too many rows for a change read")
+			}
+			if reset[table] {
+				return nil
+			}
+			return w.Upsert(table, normalizeGitHub(table, repo, row))
+		})
+		if err != nil {
 			return nil, err
 		}
 	}
 	return json.Marshal(githubCursorAt(repos, tables, next))
 }
 
-// repoChanges upserts one repository's rows changed after the time since
-// holds for each table, normalized as a full read writes them.
+// repoChanges hands write one repository's rows changed after the time since
+// holds for each table.
 func (k *githubKind) repoChanges(ctx context.Context, token string, s GitHubSettings, repo githubRepo,
-	since map[string]time.Time, w ChangeWriter) error {
+	since map[string]time.Time, write func(table string, row map[string]any) error) error {
 	path := "/repos/" + repo.FullName
 	upsert := func(table string) func(map[string]any) error {
-		return func(row map[string]any) error { return w.Upsert(table, normalizeGitHub(table, repo, row)) }
+		return func(row map[string]any) error { return write(table, row) }
 	}
 	if t, ok := since["issues"]; ok {
 		if err := k.pagesSince(ctx, token, path+"/issues", url.Values{"state": {"all"}}, t, upsert("issues")); err != nil {

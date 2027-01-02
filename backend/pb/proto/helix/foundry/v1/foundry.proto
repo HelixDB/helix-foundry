@@ -1626,9 +1626,10 @@ service FoundryService {
   }
 
   // A person's own Gmail for Founder (foundry.gmail, hosted only, in the
-  // workspaces it lists): each member signs in to Google themselves, read
-  // only, and Founder then reads their mail live as them, in their own
-  // threads, keeping none of it. Every member calls these for themselves, and
+  // workspaces it lists): each member signs in to Google themselves, and
+  // Founder then reads their mail live as them, in their own threads, keeping
+  // none of it; and, where foundry.gmail.send is on, drafts emails that only
+  // they can send (GetFoundryGmailDraft). Every member calls these for themselves, and
   // no one's sign-in is answered to anyone else, owners and admins included.
   // Get and Delete answer wherever foundry.gmail is off too, so a sign-in kept
   // from before can be seen and removed.
@@ -1638,12 +1639,14 @@ service FoundryService {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/gmail"};
   }
   // Starts the caller's sign-in: Google's page asking to read their Gmail,
-  // whose state is bound to the caller and the workspace for ten minutes,
+  // and, with send or for someone who let Foundry send before, to manage
+  // drafts and send as them, whose state is bound to the caller and the workspace for ten minutes,
   // once, and which returns to the site's /gmail/connected.
   // FAILED_PRECONDITION: FOUNDRY_GMAIL_DISABLED (foundry.gmail doesn't list
   // the workspace, or a standalone install), FOUNDRY_AGENT_DISABLED (Founder is
   // off), FOUNDRY_GMAIL_OWN_AI_PROVIDER (the workspace runs Founder on its own
-  // AI provider, which mail is never sent to).
+  // AI provider, which mail is never sent to), and with send
+  // FOUNDRY_GMAIL_SEND_DISABLED (foundry.gmail.send is off).
   rpc StartFoundryGmail(StartFoundryGmailRequest) returns (StartFoundryGmailResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/gmail:start"
@@ -1656,9 +1659,11 @@ service FoundryService {
   // the state and is FOUNDRY_GMAIL_CANCELLED, or FOUNDRY_GMAIL_BLOCKED_BY_ADMIN
   // when their Google administrator refuses the app. Signing in again to the
   // same Google account keeps the threads that read its mail; to another one
-  // deletes them. FAILED_PRECONDITION, besides Start's: FOUNDRY_GMAIL_REFUSED
-  // (Google refused the code, or gave nothing that can be kept),
-  // FOUNDRY_GMAIL_SCOPES (reading Gmail wasn't allowed).
+  // it is refused while theirs is live (FOUNDRY_GMAIL_OTHER_ACCOUNT), and
+  // deletes them once Google has ended it. FAILED_PRECONDITION, besides
+  // Start's: FOUNDRY_GMAIL_REFUSED (Google refused the code, or gave nothing
+  // that can be kept), FOUNDRY_GMAIL_SCOPES (reading Gmail wasn't allowed).
+  // Sending that wasn't allowed is no refusal: FoundryGmail.sends says so.
   rpc FinishFoundryGmail(FinishFoundryGmailRequest) returns (FoundryGmailResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/gmail:finish"
@@ -1671,6 +1676,45 @@ service FoundryService {
   // NOT_FOUND without one.
   rpc DeleteFoundryGmail(DeleteFoundryGmailRequest) returns (FoundryGmailResponse) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/gmail"};
+  }
+  // An email Founder drafted for the caller in a thread of theirs, which its
+  // step's draft_id names (helix_foundry_gmail_draft). These three are for the
+  // person themselves, calling from Foundry's site: PERMISSION_DENIED for a
+  // key, an agent or anything else that acts as them, Founder included, and
+  // NOT_FOUND for anyone else's draft.
+  //
+  // Reading it also settles a Send whose answer was lost, once 2 minutes
+  // passed since: read a SENDING one again until it is something else.
+  rpc GetFoundryGmailDraft(GetFoundryGmailDraftRequest) returns (FoundryGmailDraftResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/agent/gmail-drafts/{id}"};
+  }
+  // Sends the email as the caller, by a draft in their own Gmail, or answers
+  // the question Google asked about it. The answer is the draft as it then
+  // stands, whatever came of it: SENT, ASKING with Google's question, OPEN
+  // with why nothing was sent, or SENDING while that isn't known. A draft
+  // already sending or over is answered as it stands, and nothing is sent
+  // again: never repeat this call. INVALID_ARGUMENT: a recipient that isn't a
+  // plain address, or past an email's limits. FAILED_PRECONDITION:
+  // FOUNDRY_GMAIL_DRAFT_CHANGED (another revision than the draft's now),
+  // FOUNDRY_GMAIL_QUESTION_CLOSED (Google asks something else now, or
+  // nothing), FOUNDRY_GMAIL_DISABLED, FOUNDRY_AGENT_DISABLED,
+  // FOUNDRY_GMAIL_SEND_DISABLED, FOUNDRY_GMAIL_NEEDS_SIGN_IN (Google ended
+  // their sign-in), FOUNDRY_GMAIL_NEEDS_SENDING (Google hasn't let Foundry
+  // send as them: StartFoundryGmail with send).
+  rpc SendFoundryGmailDraft(SendFoundryGmailDraftRequest) returns (FoundryGmailDraftResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/agent/gmail-drafts/{id}:send"
+      body: "*"
+    };
+  }
+  // Ends the draft for good, unsent. One being sent, or over, is answered as
+  // it stands. With the email, FAILED_PRECONDITION FOUNDRY_GMAIL_DRAFT_CHANGED
+  // for another revision than the draft's now.
+  rpc CloseFoundryGmailDraft(CloseFoundryGmailDraftRequest) returns (FoundryGmailDraftResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/agent/gmail-drafts/{id}:close"
+      body: "*"
+    };
   }
 
   // ========================================================================
@@ -2037,6 +2081,7 @@ enum FoundryAuditAction {
   FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED = 130;
   FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED = 131;
   FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED = 132;
+  FOUNDRY_AUDIT_ACTION_GMAIL_SEND_PRESSED = 133;
 }
 
 // FoundryAuditArea is the part of Foundry an action belongs to; each action
@@ -4120,6 +4165,60 @@ message SendFoundryAgentMessageRequest {
   // The effort, one the model offers (FoundryAgentModel.efforts);
   // INVALID_ARGUMENT otherwise. UNSPECIFIED is the model's default.
   FoundryAgentEffort effort = 12;
+  // The thread's open emails as the caller left them on the page, which are
+  // kept with the message, so Founder sees and changes those. With text and
+  // thread_id only, from their person on Foundry's site, at most 3, each draft
+  // once. The message then can't wait for a live turn: it is refused
+  // (FOUNDRY_AGENT_THREAD_BUSY). FAILED_PRECONDITION
+  // FOUNDRY_GMAIL_DRAFT_CHANGED for another revision than a draft's now, and
+  // nothing is queued. One Google asks about is open again when its email
+  // changed; one that is being sent, or over, keeps what it says.
+  repeated FoundryGmailDraftEdit gmail_drafts = 13;
+}
+// FoundryGmailDraftEdit is an open draft as its person left it on the page.
+message FoundryGmailDraftEdit {
+  string id = 1;
+  int32 revision = 2;
+  FoundryGmailEmail email = 3;
+  // The message is about this draft.
+  bool steer = 4;
+}
+message GetFoundryGmailDraftRequest {
+  string workspace_id = 1;
+  string id = 2;
+}
+message SendFoundryGmailDraftRequest {
+  string workspace_id = 1;
+  string id = 2;
+  // The revision the page shows.
+  int32 revision = 3;
+  oneof press {
+    // The whole email, exactly as the page shows it: what is sent. A reply's
+    // subject is the draft's. When cleaning it would change a character,
+    // nothing is sent or kept: refusal is CLEANED and the draft's email the
+    // cleaned one.
+    FoundryGmailEmail email = 4;
+    // An answer to Google's question.
+    FoundryGmailDraftAnswer answer = 5;
+  }
+}
+// FoundryGmailDraftAnswer is the person's answer to FoundryGmailDraft.question.
+message FoundryGmailDraftAnswer {
+  string question_id = 1;
+  // One of its choices' values.
+  string value = 2;
+}
+message CloseFoundryGmailDraftRequest {
+  string workspace_id = 1;
+  string id = 2;
+  // The revision the page shows, with email.
+  int32 revision = 3;
+  // The email as the page shows it, which the draft keeps; without it, the
+  // draft keeps what it says.
+  FoundryGmailEmail email = 4;
+}
+message FoundryGmailDraftResponse {
+  FoundryGmailDraft draft = 1;
 }
 message FoundryAgentTurnResponse {
   FoundryAgentTurn turn = 1;
@@ -4770,6 +4869,8 @@ message FoundryGmailResponse {
 }
 message StartFoundryGmailRequest {
   string workspace_id = 1;
+  // Ask Google to let Foundry manage drafts and send email as them too.
+  bool send = 2;
 }
 message StartFoundryGmailResponse {
   // Google's page that asks the caller to sign in; it returns to the site's

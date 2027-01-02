@@ -109,7 +109,7 @@ func (k *logKind) Start(_ context.Context, _ connector.Source, tables []connecto
 
 func (k *logKind) Changes(_ context.Context, _ connector.Source, tables []connector.Table, cursor json.RawMessage, w connector.ChangeWriter) (json.RawMessage, error) {
 	var prev map[string]int
-	if err := json.Unmarshal(cursor, &prev); err != nil {
+	if err := json.Unmarshal(connector.KeepFullReadTries(cursor, nil), &prev); err != nil {
 		return nil, err
 	}
 	next := map[string]int{}
@@ -151,7 +151,7 @@ type skippingKind struct{ *logKind }
 
 func (k skippingKind) Changes(_ context.Context, _ connector.Source, tables []connector.Table, cursor json.RawMessage, w connector.ChangeWriter) (json.RawMessage, error) {
 	var prev map[string]int
-	if err := json.Unmarshal(cursor, &prev); err != nil {
+	if err := json.Unmarshal(connector.KeepFullReadTries(cursor, nil), &prev); err != nil {
 		return nil, err
 	}
 	next := map[string]int{}
@@ -369,4 +369,81 @@ func TestSyncerSkipsChangesOfATableReadInFull(t *testing.T) {
 		}
 		f.holds(t, log, "orders", "items")
 	})
+}
+
+// On a first sync a followed table over the row limit is left out, and the
+// rest sync and follow their changes: each sync names it, none reads it
+// until a reconcile interval has passed, unless a person asks for a sync in
+// full, and it joins the others once it fits.
+func TestSyncerFirstSyncLeavesOutATableOverTheLimit(t *testing.T) {
+	for name, of := range map[string]func(*logKind) connector.Kind{
+		"a kind that reads every table in full for a new one": func(k *logKind) connector.Kind { return k },
+		"a kind that takes a new table into its cursor":       func(k *logKind) connector.Kind { return newTablesKind{k} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			kind := newLogKind("items", "orders")
+			kind.write("items", 3)
+			f := newChangeFixture(t, of(kind), "pro")
+			f.syncer.MaxRows = 2
+			now := time.Now().UTC()
+			f.syncer.Now = func() time.Time { return now }
+			run := func(sync *model.ConnectorSync, mode model.ConnectorSyncMode, synced []string, want string) {
+				t.Helper()
+				kind.took()
+				res, err := f.syncer.Run(context.Background(), sync)
+				if want == "" && err != nil {
+					t.Fatalf("%s: %v", sync.ID, err)
+				}
+				if want != "" {
+					if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || fl.Message != want+"; the other tables synced" {
+						t.Fatalf("%s: failure = %+v, want %q", sync.ID, fl, want)
+					}
+				}
+				if _, got := kind.took(); res.Mode != mode || !slices.Equal(got, synced) {
+					t.Fatalf("%s: mode = %s, read in full %v, want %s and %v", sync.ID, res.Mode, got, mode, synced)
+				}
+				if got := f.snapshotRows(t, "orders"); !slices.Equal(got, kind.lines("orders")) {
+					t.Fatalf("%s: orders = %v, want %v", sync.ID, got, kind.lines("orders"))
+				}
+			}
+			over := "table items has more than 2 rows, the most one table may hold"
+			left := over + " (left out until it is read again, from " + now.Add(24*time.Hour).Format(time.DateOnly) + ")"
+			both := []string{"items", "orders"}
+
+			run(newSync("sync-1"), model.ConnectorSyncFull, both, over)
+			kind.write("orders", 1)
+			run(newSync("sync-2"), model.ConnectorSyncChanges, nil, left)
+			kind.write("orders", 2)
+			run(newSync("sync-3"), model.ConnectorSyncChanges, nil, left)
+			full := newSync("sync-4")
+			full.Mode = model.ConnectorSyncFull
+			run(full, model.ConnectorSyncFull, both, over)
+
+			// An interval later it is read again, and still doesn't fit.
+			mode := model.ConnectorSyncFull
+			if _, ok := of(kind).(connector.NewTableFollower); ok {
+				mode = model.ConnectorSyncChanges
+			}
+			now = now.Add(25 * time.Hour)
+			kind.write("orders", 1)
+			run(newSync("sync-5"), mode, both, over)
+			if f.store.tables["items"] != nil {
+				t.Fatalf("items = %+v", f.store.tables["items"])
+			}
+
+			// Once it fits, it syncs and is followed as the others are.
+			delete(kind.rows["items"], 3)
+			now = now.Add(25 * time.Hour)
+			kind.write("orders", 2)
+			run(newSync("sync-6"), mode, both, "")
+			kind.write("items", 1)
+			run(newSync("sync-7"), model.ConnectorSyncChanges, nil, "")
+			if got := f.snapshotRows(t, "items"); !slices.Equal(got, kind.lines("items")) {
+				t.Fatalf("items = %v, want %v", got, kind.lines("items"))
+			}
+			if cursor := f.store.connectors["conn-1"].ChangeCursor; len(connector.FullReadTries(cursor)) != 0 {
+				t.Fatalf("cursor = %s", cursor)
+			}
+		})
+	}
 }

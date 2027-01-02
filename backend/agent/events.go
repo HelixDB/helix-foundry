@@ -36,7 +36,8 @@ type TextDelta struct {
 	Text string `json:"text"`
 }
 
-// ToolCalled is a tool the model called, with its input as the model wrote it.
+// ToolCalled is a tool the model called, with its input as the model wrote it,
+// but an email it drafts, which keeps its ids alone (keptDraftInput).
 type ToolCalled struct {
 	ToolUseID string          `json:"tool_use_id"`
 	Name      string          `json:"name"`
@@ -112,10 +113,10 @@ const (
 	NotRunAsked NotRunReason = "asked"
 	// NotRunSearches is a Slack search past a turn's maxSlackSearchesPerTurn.
 	NotRunSearches NotRunReason = "searches"
-	// NotRunSearched is a prepare or an Analyst question after the turn
-	// searched Slack, whose results nothing may keep where others read
-	// them, as an action keeps its payload and the workspace reads its
-	// questions.
+	// NotRunSearched is a prepare, an Analyst question or an email draft
+	// after the turn searched Slack, whose results nothing may keep, as an
+	// action keeps its payload, a draft its words, and the workspace reads
+	// its questions.
 	NotRunSearched NotRunReason = "searched"
 	// NotRunMailRead is a call of anything but mailThreadTools in a thread
 	// that read its person's Gmail.
@@ -234,6 +235,9 @@ const (
 	// StopAsked: the turn asked its person questions (Asked) and waits for
 	// their answers, which come as the thread's next turn.
 	StopAsked StopReason = "asked"
+	// StopDrafted: the turn drafted an email (toolMailDraft), whose card its
+	// person answers in the page: no words follow it.
+	StopDrafted StopReason = "drafted"
 )
 
 func (Started) eventType() string      { return "started" }

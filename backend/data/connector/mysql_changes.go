@@ -65,16 +65,28 @@ func (k *mysqlKind) Changes(ctx context.Context, src Source, tables []Table, cur
 }
 
 // mysqlCursorVersion says how the rows a cursor follows hold their values: 1
-// is a BIT column as true or false, or a number.
-const mysqlCursorVersion = 1
+// is a BIT column as true or false, or a number, and 2 is also a TIMESTAMP
+// in UTC.
+const mysqlCursorVersion = 2
 
-// mysqlOldRows reports a table whose rows a cursor of this version follows as
-// an earlier release read them: base64 text for a BIT column. A change merged
-// into those would leave the others so and, with a BIT column in the key, store
-// its row twice, so the table is read in full once. An earlier release ignores
-// the version and stores a cursor without one, so its rows are replaced as well.
-func mysqlOldRows(version int, columns []mysqlColumn) bool {
-	return version < 1 && slices.ContainsFunc(columns, func(c mysqlColumn) bool { return c.DataType == "bit" })
+// mysqlOldRows is why a table is read in full once, "" for one that isn't,
+// and what its connector's log status says of it: a cursor of this version
+// follows its rows as an earlier release read them, a BIT column as base64
+// text or a TIMESTAMP in the server's own zone. A change merged into those
+// would leave the others so and, with such a column in the key, store its
+// row twice. An earlier release stores a cursor of its own version, or none,
+// so the rows it read are replaced as well.
+func mysqlOldRows(version int, columns []mysqlColumn) (reason, status string) {
+	holds := func(typ string) bool {
+		return slices.ContainsFunc(columns, func(c mysqlColumn) bool { return c.DataType == typ })
+	}
+	switch {
+	case version < 1 && holds("bit"):
+		return "bit values", "its BIT columns are now read as true or false, or as numbers"
+	case version < 2 && holds("timestamp"):
+		return "timestamps in UTC", "its TIMESTAMP columns are now read in UTC"
+	}
+	return "", ""
 }
 
 // mysqlCursors is a cursor-column connector's change cursor.
@@ -150,20 +162,24 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 	if err != nil {
 		return nil, connectFailure(err)
 	}
-	// A DATETIME holds whatever zone the application wrote, local or UTC, so
-	// the cutoff is the earlier of the two; a row read twice changes nothing.
-	var cutoff string
-	if err := conn.QueryRowContext(ctx, fmt.Sprintf("SELECT LEAST(NOW(6), UTC_TIMESTAMP(6)) - INTERVAL %d MICROSECOND",
-		ChangeOverlap.Microseconds())).Scan(&cutoff); err != nil {
+	// A TIMESTAMP is read in UTC. A DATETIME holds whatever zone the
+	// application wrote, the server's or UTC, so its cutoff is the earlier of
+	// the two; a row read twice changes nothing. The session's own zone is
+	// UTC (open), so the server's is asked for; CONVERT_TZ is NULL for one
+	// its zone tables lack.
+	var utc, cutoff string
+	overlap := fmt.Sprintf(" - INTERVAL %d MICROSECOND", ChangeOverlap.Microseconds())
+	if err := conn.QueryRowContext(ctx, "SELECT UTC_TIMESTAMP(6)"+overlap+", LEAST(NOW(6), UTC_TIMESTAMP(6), "+
+		"COALESCE(CONVERT_TZ(UTC_TIMESTAMP(6), '+00:00', @@global.time_zone), UTC_TIMESTAMP(6)))"+overlap).Scan(&utc, &cutoff); err != nil {
 		return nil, connectFailure(err)
 	}
 	if _, err := conn.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
 		return nil, connectFailure(err)
 	}
+	// Closing the connection ends the read-only snapshot.
 	if _, err := conn.ExecContext(ctx, "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"); err != nil {
 		return nil, connectFailure(err)
 	}
-	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }() // ends the read-only snapshot
 	next := mysqlCursors{Version: mysqlCursorVersion, Tables: map[string]mysqlColumnCursor{}}
 	for _, t := range tables {
 		column := s.CursorColumns[t.Name]
@@ -181,7 +197,11 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 			return nil, invalid("cursor column %s of table %s is missing or holds neither a time nor an integer", column, t.Name)
 		}
 		cursor := mysqlColumnCursor{Column: column, After: cutoff}
+		if col.DataType == "timestamp" {
+			cursor.After = utc
+		}
 		old, seen := prev.Tables[t.Name]
+		oldRows, _ := mysqlOldRows(prev.Version, columns[t.Name])
 		if kind == mysqlCursorInt {
 			var highest sql.NullString
 			if err := conn.QueryRowContext(ctx, "SELECT MAX("+mysqlIdentifier(column)+") FROM "+mysqlIdentifier(t.Name)).Scan(&highest); err != nil {
@@ -205,8 +225,8 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 			w.Reset(t.Name, "no primary key")
 		case !seen || old.Column != column:
 			w.Reset(t.Name, "cursor column changed")
-		case mysqlOldRows(prev.Version, columns[t.Name]):
-			w.Reset(t.Name, "bit values")
+		case oldRows != "":
+			w.Reset(t.Name, oldRows)
 		default:
 			if err := mysqlReadPastCursor(ctx, conn, s.Database, t.Name, columns[t.Name], col, kind, old.After, w); err != nil {
 				return nil, err

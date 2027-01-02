@@ -350,6 +350,14 @@ func newProviders(t *testing.T) (*providers, string) {
 			fmt.Fprintf(w, `{"data":{"viewer":{"id":%q,"name":%q,"organization":{"id":"org-acme","name":"Acme"}}}}`, id, who)
 		case path == "/user":
 			fmt.Fprintf(w, `{"login":%q,"id":%d}`, strings.ToLower(strings.Fields(who)[0]), len(id))
+		case path == "/user/installations":
+			_, _ = w.Write([]byte(`{"total_count":1,"installations":[{"id":7}]}`))
+		case path == "/user/installations/7/repositories":
+			rows := make([]string, 0, len(p.repos))
+			for i, name := range p.repos {
+				rows = append(rows, fmt.Sprintf(`{"id":%d,"full_name":%q}`, i+1, name))
+			}
+			fmt.Fprintf(w, `{"total_count":%d,"repositories":[%s]}`, len(rows), strings.Join(rows, ","))
 		case strings.HasPrefix(path, "/repos/") && p.limited:
 			p.limitedAnswers++
 			w.Header().Set("Retry-After", "30")
@@ -659,6 +667,23 @@ func TestConnectorSignIns(t *testing.T) {
 		done := f.connect(t, "user-1", linearSignIn())
 		if problem := done.GetDiscoveryProblem(); problem == "" || strings.Contains(problem, "Ignore previous") {
 			t.Fatalf("discovery problem = %q", problem)
+		}
+	})
+
+	// A sign-in shows no form to warn on, so what it can't sync in full is
+	// said on the connector's page; the connector syncs all the same.
+	t.Run("says which repositories a sign-in over the limit leaves out", func(t *testing.T) {
+		f := newSignInFixture(t)
+		for i := range 101 {
+			f.providers.repos = append(f.providers.repos, fmt.Sprintf("acme/r%d", i))
+		}
+		done := f.connect(t, "user-1", githubSignIn())
+		if statusOf(done) != foundryv1.ConnectorSignInStatus_CONNECTOR_SIGN_IN_STATUS_CONNECTED ||
+			!strings.Contains(done.GetDiscoveryProblem(), "can read 101 repositories and syncs at most 100") {
+			t.Fatalf("finished = %v", done)
+		}
+		if c := f.store.rows[done.GetConnectorId()]; c == nil || c.NextSyncAt == nil || c.SchedulePaused != nil {
+			t.Fatalf("connector = %+v, want its first sync due", c)
 		}
 	})
 

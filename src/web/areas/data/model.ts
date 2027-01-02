@@ -910,13 +910,13 @@ export const cancelledNote = (
  * A sync's Recent syncs details: a cancelled one says what it kept (an
  * earlier attempt's error is in its details; one that never ran only
  * that), a failed or waiting one why its last attempt failed, any other
- * how long it took, its attempts and whether its source left periods unread
+ * how long it took, its attempts and whether its source left data unread
  * (its details list them); "—" for none.
  *
  * @example
  * syncSummary({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED", startedAt: "2026-12-01T10:00:00Z" }); // "Tables it finished keep their new data"
  * syncSummary({ id: "s", error: "bad key" }); // "bad key"
- * syncSummary({ id: "s", status: "CONNECTOR_SYNC_STATUS_SUCCEEDED", error: "orders: …" }); // "Some periods not read"
+ * syncSummary({ id: "s", status: "CONNECTOR_SYNC_STATUS_SUCCEEDED", error: "orders: …" }); // "Some data not read"
  */
 export function syncSummary(s: ConnectorSync) {
   const cancelled = cancelledNote(s),
@@ -928,7 +928,7 @@ export function syncSummary(s: ConnectorSync) {
       cancelled,
       s.finishedAt && `Took ${syncDuration(s)}`,
       (s.attempts || 0) > 1 && `${s.attempts} attempts`,
-      succeeded && s.error && "Some periods not read",
+      succeeded && s.error && "Some data not read",
     ]
       .filter(Boolean)
       .join(" · ") || "—"
@@ -2525,7 +2525,7 @@ export type ConnectionForm =
       schema: string;
       tls: "verify" | "disable";
       ca: string;
-      // "TABLE COLUMN", one per line; SQL Server only.
+      // "TABLE COLUMN", one per line.
       cursorColumns: string;
       // Change data capture; PostgreSQL and MySQL only (cdcMethod).
       cdc: boolean;
@@ -2573,6 +2573,9 @@ export type ConnectionForm =
       secretAccessKey: string;
       // Blank for AWS; an S3-compatible store's HTTPS origin otherwise.
       endpoint: string;
+      // How the stored connection reads a JSON file that is one object, so
+      // an edit's test reads it as its syncs do; absent in a new one.
+      wholeRecords?: boolean;
     }
   | {
       kind: "snowflake";
@@ -3552,6 +3555,9 @@ export function formFromConfig(
         roleArn: ("role" in s && s.role?.roleArn) || "",
         accessKeyId: keys?.accessKeyId || "",
         endpoint: keys?.endpoint || "",
+        ...(s.wholeRecords === undefined
+          ? {}
+          : { wholeRecords: s.wholeRecords }),
       };
     }
     case "paypal":
@@ -3721,11 +3727,11 @@ export function databuddyWebsites(text: string): string[] {
 }
 
 /**
- * The cursor columns a Snowflake, Oracle, Databricks, SAP HANA, SQL Server or
- * ClickHouse form names, or a MongoDB form's cursor fields: a line per table
+ * The cursor columns a Snowflake, Oracle, Databricks, SAP HANA, PostgreSQL,
+ * MySQL, SQL Server or ClickHouse form names, or a MongoDB form's cursor fields: a line per table
  * (Snowflake's, Oracle's and SAP HANA's SCHEMA.TABLE, Databricks'
- * CATALOG.SCHEMA.TABLE, SQL Server's table in the schema, ClickHouse's
- * DATABASE.TABLE, MongoDB's DATABASE.COLLECTION, BigQuery's DATASET.TABLE or
+ * CATALOG.SCHEMA.TABLE, PostgreSQL's, MySQL's and SQL Server's table alone,
+ * ClickHouse's DATABASE.TABLE, MongoDB's DATABASE.COLLECTION, BigQuery's DATASET.TABLE or
  * PROJECT:DATASET.TABLE) and then the column, apart by spaces, a colon or an
  * equals sign; the table's name may hold spaces and colons, the column's
  * none. A line without both is left out; the WFE checks the rest.
@@ -4364,8 +4370,7 @@ export function toConfig(
     case "postgres":
     case "mysql":
     case "sqlserver": {
-      const cursorColumns =
-        form.kind === "sqlserver" ? parseCursorColumns(form.cursorColumns) : {};
+      const cursorColumns = parseCursorColumns(form.cursorColumns);
       const db: DatabaseConnectorConfig = {
         host: form.host.trim(),
         port: Number(form.port) || 0,
@@ -4623,6 +4628,9 @@ export function toConfig(
         ...(prefix ? { prefix } : {}),
         ...(region ? { region } : {}),
         ...(tables.length ? { tables } : {}),
+        ...(form.wholeRecords === undefined
+          ? {}
+          : { wholeRecords: form.wholeRecords }),
         ...(form.access === "role"
           ? { role: { roleArn: form.roleArn.trim() } }
           : {

@@ -69,6 +69,25 @@ func TestEbayCapture(t *testing.T) {
 	}
 }
 
+// The lists that take many calls wait between two syncs that read changes;
+// what a change read follows, and what takes a few calls, never does.
+func TestEbayFullReadEvery(t *testing.T) {
+	k := ebayTestKind(t, "http://ebay.invalid")
+	spaced := []string{"returns", "return_line_items", "cancellations", "cancellation_line_items", "inquiries", "inquiry_line_items", "feedback"}
+	for _, et := range ebayTables {
+		want := time.Duration(0)
+		switch {
+		case slices.Contains(spaced, et.name):
+			want = 6 * time.Hour
+		case slices.Contains(ebayFollowedLate, et.name):
+			want = time.Nanosecond
+		}
+		if got := k.FullReadEvery(et.name); got != want {
+			t.Errorf("%s is read in full every %s, want %s", et.name, got, want)
+		}
+	}
+}
+
 func TestEbayChanges(t *testing.T) {
 	f := newEbayFake(t)
 	ebayEverything(f)
@@ -82,7 +101,7 @@ func TestEbayChanges(t *testing.T) {
 	}
 	var c ebayCursor
 	if err := json.Unmarshal(start.Cursor, &c); err != nil || c.User != "u-77" || time.Since(c.Tables["orders"]) < ebayOverlap ||
-		!slices.Equal(slices.Sorted(maps.Keys(c.Tables)), []string{"orders", "payouts", "transaction_fees", "transactions"}) {
+		!slices.Equal(slices.Sorted(maps.Keys(c.Tables)), []string{"orders", "payouts", "shipping_fulfillment_line_items", "shipping_fulfillments", "transaction_fees", "transactions"}) {
 		t.Fatalf("Start = %s, %v", start.Cursor, err)
 	}
 

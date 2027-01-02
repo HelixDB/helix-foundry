@@ -252,11 +252,13 @@ func m365Tenant(f *m365Fake) {
 			`{"id":"l4","name":"Style","displayName":"Style Library","list":{"template":"genericList"},"system":{}}]}`),
 		"/sites/" + m365TestSite + "/lists/l1/columns": m365OK(`{"value":[` +
 			`{"name":"Title","text":{}},{"name":"Region","choice":{"choices":["EMEA","US"]}},{"name":"AnnualRevenue","currency":{}},` +
+			`{"name":"_x0032_026_x0020_Budget","number":{}},{"name":"_x65e5__x4ed8_","dateTime":{}},{"name":"_Contact","personOrGroup":{}},` +
 			`{"name":"Active","boolean":{}},{"name":"AccountOwner","personOrGroup":{}},{"name":"Secret","hidden":true,"text":{}},` +
 			`{"name":"_ModerationStatus","text":{}},{"name":"ID","number":{}},{"name":"Created","dateTime":{}},{"name":"web_url","text":{}}]}`),
 		"/sites/" + m365TestSite + "/lists/l1/items": m365OK(`{"value":[{"id":"1","webUrl":"https://contoso.sharepoint.com/sites/sales/Lists/Customers/1_.000",` +
 			`"createdDateTime":"2026-10-01T00:00:00Z","lastModifiedDateTime":"2026-10-02T00:00:00Z","createdBy":{"user":{"email":"Ada@contoso.com"}},` +
-			`"fields":{"Title":"Acme","Region":"EMEA","AnnualRevenue":1200000,"Active":true,"AccountOwnerLookupId":"7","Secret":"x","web_url":"mine"}}]}`),
+			`"fields":{"Title":"Acme","Region":"EMEA","AnnualRevenue":1200000,"Active":true,"AccountOwnerLookupId":"7","Secret":"x","web_url":"mine",` +
+			`"_x0032_026_x0020_Budget":7,"OData__x65e5__x4ed8_":"2026-11-03T00:00:00Z","OData__ContactLookupId":"8","_ModerationStatus":"0"}}]}`),
 		"/users/u1/drive": m365OK(`{"id":"b!ada","name":"OneDrive","driveType":"business","owner":{"user":{"id":"u1","email":"ada@contoso.com"}}}`),
 		"/users/u2/drive": m365Fail(http.StatusNotFound, "ResourceNotFound"),
 		"/drives/b!ada/root/delta": func(r *http.Request) m365Reply {
@@ -287,6 +289,26 @@ func m365TestFile(id, name, parent string, size int, modified string) string {
 		`"parentReference":{"id":%q,"driveId":"b!x"},"createdDateTime":"2026-10-01T00:00:00Z","lastModifiedDateTime":%q,`+
 		`"createdBy":{"user":{"email":"ada@contoso.com","displayName":"Ada Lovelace"}},"lastModifiedBy":{"user":{"email":"Grace@contoso.com","displayName":"Grace Hopper"}}}`,
 		id, name, size, id, id, parent, modified)
+}
+
+// A list column SharePoint had to encode at its start is named as people
+// wrote it; one cut off at SharePoint's 32 characters loses the cut one.
+func TestMicrosoft365Column(t *testing.T) {
+	for name, want := range map[string]string{
+		"_x0031_st":                        "1st",
+		"_x0025__x0020_complete":           "complete",
+		"_x00c4_nderung":                   "änderung",
+		"_x0421__x0443__x043c__x043c__x04": "сумм_x04",
+		"_xd83d__xde00_Mood":               "mood",
+		"_xd83d_Mood":                      "mood",
+		"_Contact":                         "contact",
+		"_x_":                              "x",
+		"_x0024_":                          "",
+	} {
+		if got := m365Column(name); got != want {
+			t.Errorf("m365Column(%q) = %q, want %q", name, got, want)
+		}
+	}
 }
 
 func m365Refusal(err error) string {
@@ -402,7 +424,9 @@ func TestMicrosoft365Discover(t *testing.T) {
 		want := []string{"item_id:string", "site_id:string", "list_id:string", "web_url:string", "created_at:string", "created_by_email:string",
 			"modified_at:string", "modified_by_email:string", "title:string", "region:", "annual_revenue:number", "active:boolean",
 			"account_owner:"}
-		if !slices.Equal(columns[:len(want)], want) || len(columns) != len(want)+1 || !strings.HasPrefix(columns[len(want)], "web_url__") ||
+		// Those whose names start with an underscore come last, readable.
+		underscored := []string{"2026_budget:number", "日付:string", "contact:"}
+		if !slices.Equal(columns[:len(want)], want) || !strings.HasPrefix(columns[len(want)], "web_url__") || !slices.Equal(columns[len(want)+1:], underscored) ||
 			!byName[list].Dense || !slices.Equal(byName[list].PrimaryKey, []string{"item_id"}) {
 			t.Fatalf("list columns = %v", columns)
 		}
@@ -740,7 +764,8 @@ func TestMicrosoft365Sync(t *testing.T) {
 			}
 		}
 		if list["title"] != "Acme" || list["account_owner"] != "7" || list["annual_revenue"] != float64(1200000) ||
-			list["created_by_email"] != "ada@contoso.com" || list["modified_by_email"] != nil || list["secret"] != nil || len(list) != 14 {
+			list["created_by_email"] != "ada@contoso.com" || list["modified_by_email"] != nil || list["secret"] != nil || len(list) != 17 ||
+			list["2026_budget"] != float64(7) || list["日付"] != "2026-11-03T00:00:00Z" || list["contact"] != "8" {
 			t.Fatalf("list row = %v", list)
 		}
 		if u := sinks["users"].rows[0]; u["email"] != "ada@contoso.com" || sinks["users"].rows[1]["email"] != "grace@contoso.com" {

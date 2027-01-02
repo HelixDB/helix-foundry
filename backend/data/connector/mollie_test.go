@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -85,10 +87,19 @@ func TestMollieReadsEachPaymentProfile(t *testing.T) {
 		settled.rows[1]["id"] != "tr_b" || settled.rows[1]["profile_id"] != "pfl_b" {
 		t.Fatalf("settlement payments: %#v", settled.rows)
 	}
-	// A row of a profile the token doesn't list has no pass of its own.
+	// A row of a profile the token doesn't list has no pass of its own: it is
+	// kept once, with its own profile.
 	foreign = true
-	if _, err := k.Sync(ctx, src, tables["settlement_payments"], new(mollieTestRows)); err == nil {
-		t.Fatal("settlement payment of an unlisted profile was dropped")
+	settled = new(mollieTestRows)
+	if _, err := k.Sync(ctx, src, tables["settlement_payments"], settled); err != nil {
+		t.Fatal(err)
+	}
+	var pairs []any
+	for _, row := range settled.rows {
+		pairs = append(pairs, row["id"], row["profile_id"])
+	}
+	if want := []any{"tr_a", "pfl_a", "tr_c", "pfl_c", "tr_b", "pfl_b"}; !reflect.DeepEqual(pairs, want) {
+		t.Fatalf("settlement payments with an unlisted profile's: %v", pairs)
 	}
 	foreign = false
 	captures := new(mollieTestRows)
@@ -147,7 +158,7 @@ func TestMollieSettlementRead(t *testing.T) {
 			if got := r.URL.Query().Get("embed"); got != "payment" {
 				t.Errorf("embed = %q", got)
 			}
-			page("captures", `{"id":"cpt_1","paymentId":"tr_k","amount":{"value":"6.01","currency":"EUR"}},{"id":"cpt_2","paymentId":"tr_k","amount":null},{"id":"cpt_3","paymentId":"tr_c","amount":{"value":"7.97","currency":"EUR"},"_embedded":{"payment":{"id":"tr_c","method":"creditcard","amount":{"value":"50.00","currency":"EUR"}}}}`, "null")
+			page("captures", `{"id":"cpt_1","paymentId":"tr_k","amount":{"value":"6.01","currency":"EUR"}},{"id":"cpt_2","paymentId":"tr_k","amount":null},{"id":"cpt_3","paymentId":"tr_c","amount":{"value":"7.97","currency":"EUR"},"_embedded":{"payment":{"id":"tr_c","method":"creditcard","amount":{"value":"50.00","currency":"EUR"}}}},{"id":"cpt_4","paymentId":"tr_n","amount":null,"_embedded":{"payment":{"id":"tr_n","method":null}}}`, "null")
 		case "/v2/settlements/stl_last/captures":
 			page("captures", "", "null")
 		case "/v2/payments/tr_k":
@@ -200,7 +211,7 @@ func TestMollieSettlementRead(t *testing.T) {
 		for _, row := range captures {
 			pairs = append(pairs, row["method"], row["amount_value"])
 		}
-		if want := []any{"klarna", json.Number("6.01"), "klarna", nil, "creditcard", json.Number("7.97")}; !reflect.DeepEqual(pairs, want) {
+		if want := []any{"klarna", json.Number("6.01"), "klarna", nil, "creditcard", json.Number("7.97"), nil, nil}; !reflect.DeepEqual(pairs, want) {
 			t.Fatalf("captures: %#v", captures)
 		}
 		var payments []string
@@ -360,6 +371,51 @@ func TestMollieProjectsNestedFields(t *testing.T) {
 		if row := read(name); !reflect.DeepEqual(row, expected) {
 			t.Errorf("%s: %#v", name, row)
 		}
+	}
+}
+
+// What reached the account is read from a settlement's own lists alone, which
+// keep it past 1 February 2027: on the others it would turn empty, history
+// included, so they don't have it even while Mollie still sends it.
+func TestMollieSettledAmounts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/permissions" {
+			fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"settlements.read","granted":true},{"id":"payments.read","granted":true},{"id":"refunds.read","granted":true},{"id":"profiles.read","granted":true}]},"_links":{}}`)
+			return
+		}
+		row := `{"id":"x_1"}`
+		key := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+		if slices.Contains([]string{"payments", "captures", "refunds", "chargebacks"}, key) {
+			row = `{"id":"x_1","profileId":"x_1","paymentId":"x_1","captureMode":"manual","authorizedAt":"2026-01-02T03:04:05+00:00","method":"ideal","amount":{"value":"12.00","currency":"USD"},"settlementAmount":{"value":"11.00","currency":"EUR"},"_embedded":{"payment":{"id":"x_1","method":"ideal"}}}`
+		}
+		fmt.Fprintf(w, `{"_embedded":{%q:[%s]},"_links":{}}`, key, row)
+	}))
+	defer server.Close()
+	k := kindOf(t, NewCatalog(Endpoints{Mollie: server.URL + "/v2"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie")
+	src := Source{Settings: json.RawMessage("{}"), Secret: "synthetic"}
+	d, err := k.Discover(t.Context(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]any{}
+	for _, table := range d.Tables {
+		if strings.HasSuffix(table.Name, "settlements") {
+			continue
+		}
+		w := new(mollieTestRows)
+		if _, err := k.Sync(t.Context(), src, table, w); err != nil || len(w.rows) != 1 || w.rows[0]["amount_value"] != json.Number("12.00") {
+			t.Fatalf("%s: %v, %v", table.Name, w.rows, err)
+		}
+		_, sent := w.rows[0]["settlement_amount_value"]
+		if listed := mollieHasColumn(table, "settlement_amount_value") && mollieHasColumn(table, "settlement_amount_currency"); listed != sent {
+			t.Errorf("%s lists the amount: %t, sends it: %t", table.Name, listed, sent)
+		}
+		got[table.Name] = w.rows[0]["settlement_amount_value"]
+	}
+	settled := json.Number("11.00")
+	if want := map[string]any{"payments": nil, "captures": nil, "refunds": nil, "chargebacks": nil,
+		"settlement_payments": settled, "settlement_captures": settled, "settlement_refunds": settled, "settlement_chargebacks": settled}; !reflect.DeepEqual(got, want) {
+		t.Errorf("settled amounts = %v, want %v", got, want)
 	}
 }
 

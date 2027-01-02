@@ -2,6 +2,7 @@ package connector
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -33,17 +34,25 @@ func TestMollieChangesReplaysFromCursor(t *testing.T) {
 	}))
 	defer server.Close()
 	k := kindOf(t, NewCatalog(Endpoints{Mollie: server.URL + "/v2"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie").(*mollieKind)
-	w := &mollieTestChanges{}
 	prior := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
-	next, err := k.Changes(t.Context(), Source{Secret: "synthetic"}, []Table{{Name: "payments"}}, encodeJSON(prior), w)
-	if err != nil {
-		t.Fatal(err)
+	// A cursor is an object; those stored before it was are the time alone.
+	for _, cursor := range []json.RawMessage{encodeJSON(mollieCursor{At: prior}), encodeJSON(prior)} {
+		w := &mollieTestChanges{}
+		next, err := k.Changes(t.Context(), Source{Secret: "synthetic"}, []Table{{Name: "payments"}}, cursor, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []any{"new_pfl_a", "new_pfl_b"}; !reflect.DeepEqual(w.ids, want) {
+			t.Fatalf("rows = %v", w.ids)
+		}
+		var c mollieCursor
+		if err := json.Unmarshal(next, &c); err != nil || !c.At.After(prior) {
+			t.Fatalf("cursor = %s, %v", next, err)
+		}
 	}
-	if want := []any{"new_pfl_a", "new_pfl_b"}; !reflect.DeepEqual(w.ids, want) {
-		t.Fatalf("rows = %v", w.ids)
-	}
-	var cursor time.Time
-	if err := json.Unmarshal(next, &cursor); err != nil || !cursor.After(prior) {
-		t.Fatalf("cursor = %s, %v", next, err)
+	for _, cursor := range []string{`{}`, `"c0"`, `7`} {
+		if _, err := k.Changes(t.Context(), Source{Secret: "synthetic"}, nil, json.RawMessage(cursor), &mollieTestChanges{}); !errors.Is(err, ErrCursorExpired) {
+			t.Fatalf("cursor %s: err = %v", cursor, err)
+		}
 	}
 }

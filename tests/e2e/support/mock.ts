@@ -27,6 +27,14 @@ export type MockStats = {
   requests: string[];
 };
 
+export type MockEmail = {
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  body: string;
+  below: string;
+};
 export const mock = {
   reset: () => fetch(`${MOCK}/__mock/reset`, { method: "POST" }),
   stats: async (): Promise<MockStats> =>
@@ -57,6 +65,9 @@ export const mock = {
       workspaceId: string | null;
     }[]
   > => (await (await fetch(`${MOCK}/__mock/feedback`)).json()).feedback,
+  /** What the mock Google sent, oldest first, and the drafts it holds (mock/routes/gmail-drafts.ts). */
+  gmail: async (): Promise<Record<"sent" | "drafts", MockEmail[]>> =>
+    (await fetch(`${MOCK}/__mock/gmail`)).json(),
   /** The pending invitations' emailed links (mock/invited.ts). */
   invitationLinks: async (): Promise<
     { email: string; workspaceId: string; link: string }[]
@@ -399,7 +410,10 @@ export const mock = {
     // provider, Google ending the sign-in at the next read, Google asking the
     // person before each read of outside mail, how long its questions stay
     // open, Founder writing which choice to make, and how many days ahead a
-    // chat's 30 are read (mock/routes/gmail.ts).
+    // chat's 30 are read (mock/routes/gmail.ts). Then Founder drafting
+    // emails: offered, what Google does with a Send, text Gmail puts after the
+    // email a reply answers, and how long a lost Send takes to settle
+    // (mock/routes/gmail-drafts.ts).
     gmail?: boolean;
     gmailOwnProvider?: boolean;
     gmailRevoked?: boolean;
@@ -407,6 +421,20 @@ export const mock = {
     gmailApprovalMs?: number;
     gmailUrges?: boolean;
     gmailClockDays?: number;
+    gmailSend?: boolean;
+    gmailSendOutcome?:
+      | "sent"
+      | "lost"
+      | "lost_late"
+      | "lost_unsent"
+      | "gone"
+      | "away"
+      | "blocked"
+      | "limit"
+      | "asks"
+      | "asks_draft";
+    gmailAdds?: string;
+    gmailCheckMs?: number;
     slackBackfillMs?: number;
     slackLossyDays?: number;
   }) =>

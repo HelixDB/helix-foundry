@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,6 +37,7 @@ type shopifyFakeOp struct {
 	id, name, query string
 	group, filtered bool
 	states          []string
+	created         time.Time // now when zero
 }
 
 // shopifyStore is a fake Shopify store's Admin API: its GraphQL endpoint,
@@ -394,7 +396,7 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 	case strings.HasPrefix(q, "query Running"):
 		var nodes []string
 		for _, op := range s.running {
-			nodes = append(nodes, fmt.Sprintf(`{"id":%q,"query":%q}`, op.id, op.query))
+			nodes = append(nodes, fmt.Sprintf(`{"id":%q,"query":%q,"createdAt":%q}`, op.id, op.query, cmp.Or(op.created, time.Now()).UTC().Format(time.RFC3339)))
 		}
 		return `{"bulkOperations":{"nodes":[` + strings.Join(nodes, ",") + `]}}`, ""
 	case strings.HasPrefix(q, "mutation") && s.bulkOff:

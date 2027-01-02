@@ -283,7 +283,7 @@ const append = (workspaceId: string, c: Change, ms = Date.now()) =>
   insert(workspaceId, { ...c, id: ulid(ms), area: AREA_OF.get(c.action)! });
 
 /** Records a change made through the API as the signed-in user, from the app. */
-const recordChange = (
+export const recordChange = (
   workspaceId: string,
   userId: string,
   c: Omit<Change, "actor">,

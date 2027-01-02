@@ -3,7 +3,9 @@ package connector
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -64,8 +66,19 @@ func (k *mysqlKind) open(s DatabaseSettings, password string) *sql.DB {
 		// copy does too: a lagging replica would miss rows the stream reported.
 		cfg.DBName = vitessKeyspace(s.Database) + "@primary"
 	}
+	if k.gate(s) == nil {
+		// The server writes a TIMESTAMP, and reads one it compares with, in the
+		// session's zone and without saying which. PlanetScale's is UTC, and
+		// its vtgate holds a connection apart for each session that sets one.
+		cfg.Params = map[string]string{"time_zone": "'+00:00'"}
+	}
 	cfg.TLS = s.tlsConfig()
-	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = 10*time.Second, 30*time.Second, 30*time.Second
+	// No ReadTimeout: it bounds the silence before a statement's next byte,
+	// and a scan or a wait for a lock says nothing for as long as it takes.
+	// The context ends a read instead, closing its connection, and the
+	// dialer's TCP keepalives (Go's own: a probe every 15 seconds, nine
+	// unanswered) end one whose server is gone.
+	cfg.Timeout, cfg.WriteTimeout = 10*time.Second, 30*time.Second
 	// Arguments go into the query text: Vitess (PlanetScale) reads a bound
 	// BIGINT UNSIGNED over 2^63 as negative, which finds no row by that key.
 	cfg.InterpolateParams = true
@@ -74,9 +87,26 @@ func (k *mysqlKind) open(s DatabaseSettings, password string) *sql.DB {
 		// NewConnector only fails on an invalid config, which Prepare rules out.
 		panic(err)
 	}
-	db := sql.OpenDB(connector)
+	db := sql.OpenDB(mysqlConnector{Connector: connector, within: mysqlConnectWithin})
 	db.SetMaxOpenConns(1)
 	return db
+}
+
+// mysqlConnectWithin bounds a connection's dial, TLS and sign-in together.
+const mysqlConnectWithin = 30 * time.Second
+
+// mysqlConnector bounds how long a connection takes to sign in, which no
+// statement's own slowness explains: a host that accepts the connection and
+// says nothing is refused, not waited for as long as a read may take.
+type mysqlConnector struct {
+	driver.Connector
+	within time.Duration
+}
+
+func (c mysqlConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.within)
+	defer cancel()
+	return c.Connector.Connect(ctx)
 }
 
 func (k *mysqlKind) Discover(ctx context.Context, src Source) (Discovery, error) {
@@ -111,6 +141,18 @@ WHERE TABLE_SCHEMA=? AND TABLE_TYPE='BASE TABLE'`, []any{s.Database}, func(r *sq
 		return nil
 	}); err != nil {
 		return Discovery{}, connectFailure(err)
+	}
+	// Never an empty source: a revoked grant would read as every table gone.
+	if len(tables.byName) == 0 {
+		return Discovery{}, refused(nil, "database %s has no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON %s.* TO …), then test again",
+			s.Database, mysqlIdentifier(s.Database))
+	}
+	var unavailable []Unavailable
+	if len(s.Tables) == 0 { // a chosen table that isn't listed is refused below
+		var err error
+		if unavailable, err = mysqlDenied(ctx, db, slices.DeleteFunc(slices.Clone(src.Stored), func(name string) bool { return tables.byName[name] != nil })); err != nil {
+			return Discovery{}, err
+		}
 	}
 	if err := sqlRows(ctx, db, `SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE FROM information_schema.COLUMNS
 WHERE TABLE_SCHEMA=? ORDER BY TABLE_NAME, ORDINAL_POSITION`, []any{s.Database}, func(r *sql.Rows) error {
@@ -188,6 +230,7 @@ ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`, []any{s.Database}, func(r *sql.R
 		}
 	}
 	d, err := tables.discovery(s.Tables)
+	d.Unavailable = unavailable
 	if err != nil || len(s.CursorColumns) == 0 || src.ForSync {
 		return d, err
 	}
@@ -205,6 +248,32 @@ WHERE TABLE_SCHEMA=? AND SEQ_IN_INDEX=1`, []any{s.Database}, func(r *sql.Rows) e
 		return fmt.Sprintf("CREATE INDEX helix_cursor_%s ON `%s` (`%s`)", column, table, column)
 	})
 	return d, nil
+}
+
+// mysqlDenied is those of tables, which information_schema doesn't list, that
+// the user may no longer SELECT from: it lists a user only what the user
+// holds a privilege on, a dropped table or a revoked one alike. Reading one
+// tells them apart. MySQL checks the grant before it looks for the table,
+// and dropping a table leaves its grants, so only a missing grant is denied
+// (1142 on the table, 1143 on its columns, 1044 on the database), and a
+// table that is gone is one it doesn't know (1146; Vitess says 1109 too). A
+// name that reads, or is a view that fails to (1356), is a table no longer.
+func mysqlDenied(ctx context.Context, q queryer, tables []string) ([]Unavailable, error) {
+	var out []Unavailable
+	for _, name := range tables {
+		err := sqlRows(ctx, q, "SELECT 1 FROM "+mysqlIdentifier(name)+" LIMIT 0", nil, func(*sql.Rows) error { return nil })
+		var server *mysql.MySQLError
+		switch {
+		case err == nil:
+		case !errors.As(err, &server):
+			return nil, connectFailure(err)
+		case slices.Contains([]uint16{1142, 1143, 1044}, server.Number):
+			out = append(out, Unavailable{Name: name, Reason: "the user may no longer SELECT from it"})
+		case !slices.Contains([]uint16{1146, 1109, 1356}, server.Number):
+			return nil, connectFailure(err)
+		}
+	}
+	return out, nil
 }
 
 // queryer is a *sql.DB or a *sql.Conn holding a transaction.
@@ -281,10 +350,10 @@ func (k *mysqlKind) copyRows(ctx context.Context, src Source, table string, w Ro
 	if _, err := conn.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
 		return connectFailure(err)
 	}
+	// Closing the connection ends the read-only snapshot.
 	if _, err := conn.ExecContext(ctx, "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"); err != nil {
 		return connectFailure(err)
 	}
-	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }() // ends the read-only snapshot
 	if key == nil {
 		// No unique key to page by: one read, which a server's result cap may refuse.
 		return readAll()

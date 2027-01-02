@@ -47,6 +47,7 @@ import type {
   RelayLinkFailure,
   RelayLinkRefusal,
 } from "./areas/workspace/relay-api";
+import type { MailNotSent } from "./areas/agent/gmail-drafts";
 import type { GmailFailure } from "./areas/data/gmail-api";
 import type { FeedbackKind } from "./feedback";
 import type { SignInError } from "./sign-in";
@@ -635,6 +636,13 @@ export type AnalyticsEvents = {
   gmail_connected: undefined;
   gmail_connect_failed: { reason: GmailFailure };
   gmail_disconnected: undefined;
+  // An email Founder drafted (areas/agent/gmail-draft.tsx): its card shown,
+  // once a page load, a Send Google took, one that sent nothing and why, and
+  // one its person finished with. Never who it is to, or a word of it.
+  gmail_draft_shown: undefined;
+  gmail_draft_sent: { kind: "reply" | "new" };
+  gmail_draft_not_sent: { reason: MailNotSent };
+  gmail_draft_closed: undefined;
   // Connectors › Slack's mode: each linked person as themselves, or the
   // shared bot (turned on or off by an owner or admin).
   slack_mode_changed: { mode: "per_person" | "bot" };

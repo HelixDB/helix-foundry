@@ -28,9 +28,11 @@ message Actor {
   // cover, and list them: a partner app's install whose token holds
   // foundry.write. Set only for SOURCE_GRANTEE with service_credential_id.
   bool sends_to_sources = 8;
-  // How the caller reached Foundry, for the workspace's audit log only: it
-  // grants nothing, and Foundry never reads it to decide access. Any source
-  // but SOURCE_EVENT_SOURCE may carry it.
+  // How the caller reached Foundry, which the workspace's audit log shows.
+  // It gives a caller nothing, and takes away what is a person's alone on
+  // Foundry's site: their answers to Google and the emails they send. A front
+  // end passes on every one it is given. One Foundry doesn't know refuses the
+  // call. Any source but SOURCE_EVENT_SOURCE may carry it.
   Via via = 9;
   // The automation run this call is a step of; set exactly when via is
   // VIA_AUTOMATION.

@@ -589,9 +589,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         and placement, and every action by type), archived and deleted ads
         included, as Ads Manager shows them under each ad set’s attribution
         setting. Every sync reads the last 30 days again, since Meta revises
-        them for 28 days. Meta serves only the last 37 months; Foundry keeps the
-        days it has read after that. Remove the system user, or its token, to
-        revoke Foundry’s access.
+        them for 28 days. Meta serves only the last 37 months, 13 by hour of
+        day; Foundry keeps the days it has read after that. Remove the system
+        user, or its token, to revoke Foundry’s access.
       </li>
       <li>
         For catalog ads (Advantage+ catalog ads), tick{" "}
@@ -1712,11 +1712,10 @@ db.createUser({
         refresh token.
       </li>
       <li>
-        Plan to enter a new refresh token about every 90 days: Microsoft ends
-        one 90 days after it was issued, however often it is used, and Foundry
-        can’t renew it. Obtain it the same way and enter it in Edit connection
-        with the client secret and developer token. Once it runs out, syncs stop
-        until you do, and what was read stays.
+        Foundry renews the refresh token at every sync. Microsoft ends it if it
+        is revoked, or if no sync runs for about 90 days; syncs then stop, and
+        what was read stays, until you obtain a new one the same way and enter
+        it in Edit connection with the client secret and developer token.
       </li>
       <li>
         Copy the{" "}
@@ -3379,8 +3378,15 @@ const providerGuides: Record<
         <External href="https://supabase.com/dashboard/project/_/sql/new">
           SQL Editor
         </External>
-        , make a read-only role:
-        <Code>{readOnlyUser(form)}</Code>
+        , make a read-only role. Supabase turns on row-level security, whose
+        policies hide rows from a role without a word, so the last line lets
+        this one read past them (
+        <External href="https://supabase.com/docs/guides/database/postgres/row-level-security#bypassing-row-level-security">
+          Supabase’s guide
+        </External>
+        ); Helix doesn’t sync a table whose rows may be hidden from it:
+        <Code>{`${readOnlyUser(form)}
+ALTER ROLE foundry_readonly WITH BYPASSRLS;`}</Code>
       </li>
       {form.cdc ? (
         <>

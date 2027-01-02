@@ -197,6 +197,32 @@ func TestSnapshot(t *testing.T) {
 			t.Fatalf("Delete = %v, objects = %v", err, fake.objects)
 		}
 	})
+	// A source's own JSON may hold line breaks between its tokens; the file is
+	// read a line at a time, so the row must come back whole, as one row. One
+	// without keeps its bytes: what is stored under its hash must not move.
+	t.Run("keeps a row whose JSON has line breaks on one line", func(t *testing.T) {
+		store, fake := newS3Store(t)
+		w, err := NewWriter(t.TempDir(), 10, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.Close()
+		for _, row := range []string{"{\"id\":1,\"doc\":{\r\n\t\"note\": \"a\\nb\"\n}}", "{\"id\": 2,\t\"doc\":\r{} }"} {
+			if err := w.WriteJSON([]byte(row)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := w.Hash([]string{"id"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Upload(context.Background(), store, "k"); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"{\"id\":1,\"doc\":{\r \t\"note\": \"a\\nb\" }}", "{\"id\": 2,\t\"doc\":\r{} }"}
+		if lines := readLines(t, bytes.NewReader(fake.objects["/foundry-data/k"])); !slices.Equal(lines, want) || w.Rows() != 2 {
+			t.Fatalf("lines = %q, rows = %d, want %q", lines, w.Rows(), want)
+		}
+	})
 	// Columns of an API source are only known from its rows.
 	t.Run("collects columns in the order first seen", func(t *testing.T) {
 		w, err := NewWriter(t.TempDir(), 10, 1<<20)

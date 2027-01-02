@@ -146,7 +146,7 @@ func TestS3ConnectorConfigs(t *testing.T) {
 		}
 		stored := store.rows[c.GetId()]
 		if strings.Contains(string(stored.Config), "wJalr") ||
-			string(stored.Config) != `{"bucket":"acme-exports","prefix":"","keys":{"access_key_id":"AKIAEXAMPLE","endpoint":"https://store.example.com"}}` {
+			string(stored.Config) != `{"bucket":"acme-exports","prefix":"","keys":{"access_key_id":"AKIAEXAMPLE","endpoint":"https://store.example.com"},"whole_records":true}` || !c.GetConfig().GetS3().GetWholeRecords() {
 			t.Fatalf("stored settings = %s", stored.Config)
 		}
 	})
@@ -178,6 +178,40 @@ func TestS3ConnectorConfigs(t *testing.T) {
 		secret, err := s.deps.ConnectorKeys.Open(row.SecretCiphertext, row.SecretKeyID, connector.SecretContext(id))
 		if err != nil || len(secret) != 0 || resp.GetConnector().GetSecretHint() != "IAM role" {
 			t.Fatalf("secret = (%q, %v), hint = %q", secret, err, resp.GetConnector().GetSecretHint())
+		}
+	})
+	// A connection from before the choice has no whole_records stored: no
+	// edit that leaves the choice out changes what its tables hold, and one
+	// that makes it reads them again.
+	t.Run("keeps how a file of one object is read", func(t *testing.T) {
+		s, store := s3Service(t, "")
+		config := func(whole *bool) *foundryv1.ConnectorConfig {
+			c := s3KeyConfig("secret-abcd")
+			c.GetS3().WholeRecords = whole
+			return c
+		}
+		created, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Exports", Config: config(proto.Bool(false))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := created.GetConnector().GetId()
+		if strings.Contains(string(store.rows[id].Config), "whole_records") {
+			t.Fatalf("stored settings = %s", store.rows[id].Config)
+		}
+		for _, tc := range []struct {
+			whole *bool
+			want  bool
+			syncs int
+		}{{nil, false, 0}, {proto.Bool(true), true, 1}, {nil, true, 0}} {
+			store.syncs = nil
+			resp, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: config(tc.whole)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := resp.GetConnector().GetConfig().GetS3()
+			if got.WholeRecords == nil || got.GetWholeRecords() != tc.want || len(store.syncs) != tc.syncs {
+				t.Fatalf("whole_records %v = %v, %d syncs", tc.whole, got.WholeRecords, len(store.syncs))
+			}
 		}
 	})
 	t.Run("keeps the stored key when an edit leaves it blank", func(t *testing.T) {

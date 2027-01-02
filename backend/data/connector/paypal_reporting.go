@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -160,32 +161,7 @@ func (k *paypalKind) Sync(ctx context.Context, src Source, table Table, w RowWri
 	case paypalTransactions:
 		err = k.transactions(ctx, start, end, auth, w)
 	case paypalBalances:
-		// Stable UTC observations: one sample at the first midnight in range
-		// and each midnight after it. Use the end only for sub-day windows.
-		at := start.Truncate(24 * time.Hour)
-		if at.Before(start) {
-			at = at.AddDate(0, 0, 1)
-		}
-		if at.After(end) {
-			at = end
-		}
-		written := map[any]bool{}
-		for ; !at.After(end); at = at.AddDate(0, 0, 1) {
-			rows, e := k.balanceRows(ctx, auth, at)
-			if e != nil {
-				return table, e
-			}
-			// Lagging days answer with one and the same observation.
-			if len(rows) > 0 && written[rows[0]["as_of_time"]] {
-				continue
-			}
-			for _, row := range rows {
-				written[row["as_of_time"]] = true
-				if e = w.Write(row); e != nil {
-					return table, e
-				}
-			}
-		}
+		err = k.balances(ctx, auth, start, end, w)
 	case paypalDisputes:
 		err = k.disputes(ctx, auth, start, end, w)
 	case paypalBalanceSummary, paypalDailySummary:
@@ -201,7 +177,7 @@ func (k *paypalKind) Sync(ctx context.Context, src Source, table Table, w RowWri
 			}
 			row, e := k.report(ctx, auth, table.Name, from.Format(time.DateOnly), to.Format(time.DateOnly))
 			if e != nil {
-				return table, e
+				return table, paypalFailure(ctx, table.Name, e)
 			}
 			if e = w.Write(row); e != nil {
 				return table, e
@@ -228,6 +204,86 @@ func paypalOptional(s string) any {
 	return s
 }
 
+// paypalBalancesPart is how far a read of the balances is, noted with the
+// rows it wrote (PartKeeper) so a retry of the sync asks only for the rest: a
+// long history is over a thousand requests, which PayPal may limit part way.
+type paypalBalancesPart struct {
+	// ClientID and From say which read it is: only the same one goes on.
+	ClientID string    `json:"client_id"`
+	From     time.Time `json:"from"`
+	Next     time.Time `json:"next"`
+	Rows     int       `json:"rows"`
+}
+
+// balances writes stable UTC observations: one sample at the first midnight
+// in range and each midnight after it, or at the end of a sub-day window. It
+// goes on from the day an earlier attempt of the sync stopped at.
+func (k *paypalKind) balances(ctx context.Context, auth *paypalAuth, start, end time.Time, w RowWriter) error {
+	at := start.Truncate(24 * time.Hour)
+	if at.Before(start) {
+		at = at.AddDate(0, 0, 1)
+	}
+	if at.After(end) {
+		at = end
+	}
+	part := paypalBalancesPart{ClientID: auth.settings.ClientID, From: at, Next: at}
+	written := map[any]bool{}
+	keeper, keeps := w.(PartKeeper)
+	var left paypalBalancesPart
+	if keeps && json.Unmarshal(keeper.Part(), &left) == nil && left.ClientID == part.ClientID && left.From.Equal(part.From) {
+		// Rows past those noted are of a day half written.
+		var rows [][]byte
+		err := keeper.EachPartRow(func(row []byte) error {
+			if len(rows) < left.Rows {
+				rows = append(rows, bytes.Clone(row))
+			}
+			return nil
+		})
+		if err == nil && len(rows) == left.Rows {
+			if err := stagingOf(ctx).Replay(func() error {
+				for _, row := range rows {
+					var stored struct {
+						AsOf string `json:"as_of_time"`
+					}
+					if err := json.Unmarshal(row, &stored); err != nil {
+						return fmt.Errorf("decode a balance an earlier attempt read: %w", err)
+					}
+					written[stored.AsOf] = true
+					if err := w.WriteJSON(row); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+			part = left
+			keeper.NotePart(encodeJSON(part))
+		}
+	}
+	for at := part.Next; !at.After(end); at = part.Next {
+		rows, err := k.balanceRows(ctx, auth, at)
+		if err != nil {
+			return paypalFailure(ctx, paypalBalances, err)
+		}
+		// Lagging days answer with one and the same observation.
+		if len(rows) > 0 && !written[rows[0]["as_of_time"]] {
+			for _, row := range rows {
+				if err := w.Write(row); err != nil {
+					return err
+				}
+			}
+			written[rows[0]["as_of_time"]] = true
+			part.Rows += len(rows)
+		}
+		part.Next = at.AddDate(0, 0, 1)
+		if keeps {
+			keeper.NotePart(encodeJSON(part))
+		}
+	}
+	return nil
+}
+
 func (k *paypalKind) balanceRows(ctx context.Context, auth *paypalAuth, at time.Time) ([]map[string]any, error) {
 	var out struct {
 		AsOf     string `json:"as_of_time"`
@@ -247,7 +303,7 @@ func (k *paypalKind) balanceRows(ctx context.Context, auth *paypalAuth, at time.
 	// Reporting that lags answers with the latest time it has, not the one asked.
 	observed, err := time.Parse(time.RFC3339Nano, asOf)
 	if err != nil || observed.After(at) || out.Balances == nil || (out.Refresh != "" && refresh == "") {
-		return nil, fmt.Errorf("PayPal did not provide balances for the requested observation time")
+		return nil, fmt.Errorf("PayPal did not provide balances for %s", at.Format(time.RFC3339))
 	}
 	var rows []map[string]any
 	seen := map[string]bool{}
@@ -342,7 +398,7 @@ func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end 
 		}
 		for _, item := range out.Items {
 			if !paypalDisputeID.MatchString(item.ID) || seen[item.ID] {
-				return fmt.Errorf("PayPal returned a missing, invalid or repeated dispute id")
+				return paypalFailure(ctx, paypalDisputes, fmt.Errorf("PayPal returned a missing, invalid or repeated dispute id"))
 			}
 			seen[item.ID] = true
 			row, err := k.dispute(ctx, auth, item.ID)
@@ -359,7 +415,7 @@ func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end 
 				continue
 			}
 			if next != "" || link.Href == "" || (link.Method != "" && link.Method != http.MethodGet) {
-				return fmt.Errorf("PayPal returned an invalid next dispute page")
+				return paypalFailure(ctx, paypalDisputes, fmt.Errorf("PayPal returned an invalid next dispute page"))
 			}
 			next = link.Href
 		}
@@ -374,7 +430,7 @@ func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end 
 		base, _ := url.Parse(k.base)
 		if err != nil || len(out.Items) == 0 || u.Path != paypalDisputePath || u.User != nil ||
 			(u.IsAbs() && (u.Host != base.Host || u.Scheme != base.Scheme)) || (!u.IsAbs() && u.Host != "") || pages[next] {
-			return fmt.Errorf("PayPal returned an invalid next dispute page")
+			return paypalFailure(ctx, paypalDisputes, fmt.Errorf("PayPal returned an invalid next dispute page"))
 		}
 		pages[next] = true
 		// Only pagination is taken from the link. Never send the bearer or the
@@ -387,7 +443,7 @@ func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end 
 			q.Set("next_page_token", cursor)
 			q.Del("page")
 		} else {
-			return fmt.Errorf("PayPal returned an invalid next dispute page")
+			return paypalFailure(ctx, paypalDisputes, fmt.Errorf("PayPal returned an invalid next dispute page"))
 		}
 	}
 }

@@ -40,6 +40,9 @@ type gmailStore struct {
 	ownAI                                               *model.FoundryAIConfig
 	aiErr, createErr, spendErr, readErr, countErr, keep error
 	removeErr                                           error
+	// keepDraftErr, endErr and wordsErr fail a Send's writes and what a card
+	// reads of its chat.
+	keepDraftErr, endErr, wordsErr error
 	// onCount runs before an account's other sign-ins are counted.
 	onCount func()
 }
@@ -98,6 +101,27 @@ func (s *gmailStore) RemoveFoundryGmailAccount(ctx context.Context, ws, user str
 		return nil, s.removeErr
 	}
 	return s.Store.RemoveFoundryGmailAccount(ctx, ws, user)
+}
+
+func (s *gmailStore) KeepFoundryGmailDraftID(ctx context.Context, id string, started time.Time, googleID string) error {
+	if s.keepDraftErr != nil {
+		return s.keepDraftErr
+	}
+	return s.Store.KeepFoundryGmailDraftID(ctx, id, started, googleID)
+}
+
+func (s *gmailStore) EndFoundryGmailSend(ctx context.Context, id string, started time.Time, end model.GmailSendEnd) error {
+	if s.endErr != nil {
+		return s.endErr
+	}
+	return s.Store.EndFoundryGmailSend(ctx, id, started, end)
+}
+
+func (s *gmailStore) ListFoundryAgentPersonWords(ctx context.Context, threadID string) ([]string, error) {
+	if s.wordsErr != nil {
+		return nil, s.wordsErr
+	}
+	return s.Store.ListFoundryAgentPersonWords(ctx, threadID)
 }
 
 // gmailMembers are the members of the fixture's workspaces, by workspace and
@@ -603,23 +627,29 @@ func TestFinishFoundryGmail(t *testing.T) {
 		}
 	})
 
-	t.Run("the same account again keeps its row; another replaces it, its grant revoked", func(t *testing.T) {
+	t.Run("the same account again keeps its row; another is refused while it is live, its grant revoked", func(t *testing.T) {
 		f := newGmailFixture(t)
 		first := f.connect(f.ws, "user-2", f.ada)
 		assert.Equal(t, first, f.connect(f.ws, "user-2", f.ada))
 		assert.Empty(t, f.google.Revoked())
-		old := f.google.RefreshToken(f.ada.Subject)
-		second := f.connect(f.ws, "user-2", gmailtest.Account{Subject: "sub-" + id.New(), Address: "grace@mail.example"})
-		assert.NotEqual(t, first, second)
-		assert.Equal(t, []string{old}, f.google.Revoked())
-		assert.Equal(t, "grace@mail.example", f.get(f.ws, "user-2").GetAddress())
+		grace := gmailtest.Account{Subject: "sub-" + id.New(), Address: "grace@mail.example"}
+		state, code := f.approved(f.ws, "user-2", grace)
+		_, err := f.finish(f.ws, "user-2", state, code)
+		f.refused(err, codes.FailedPrecondition, "FOUNDRY_GMAIL_OTHER_ACCOUNT")
+		assert.Len(t, f.google.Revoked(), 1, "the new grant")
+		assert.Empty(t, f.google.RefreshToken(grace.Subject))
+		assert.Equal(t, first, f.account(f.ws, "user-2").ID)
+		assert.Equal(t, f.ada.Address, f.get(f.ws, "user-2").GetAddress())
 	})
 
-	t.Run("an account replaced here but connected in another workspace isn't revoked", func(t *testing.T) {
+	t.Run("another account replaces one Google ended", func(t *testing.T) {
 		f := newGmailFixture(t)
-		f.connect(f.ws, "user-2", f.ada)
+		first := f.connect(f.ws, "user-2", f.ada)
 		f.connect(f.other, "user-2", f.ada)
-		f.connect(f.ws, "user-2", gmailtest.Account{Subject: "sub-" + id.New(), Address: "grace@mail.example"})
+		require.NoError(t, f.db.EndFoundryGmailAccount(context.Background(), f.account(f.ws, "user-2")))
+		second := f.connect(f.ws, "user-2", gmailtest.Account{Subject: "sub-" + id.New(), Address: "grace@mail.example"})
+		assert.NotEqual(t, first, second)
+		assert.Equal(t, "grace@mail.example", f.get(f.ws, "user-2").GetAddress())
 		assert.Empty(t, f.google.Revoked())
 		assert.Equal(t, foundryv1.FoundryGmailState_FOUNDRY_GMAIL_STATE_CONNECTED, f.get(f.other, "user-2").GetState())
 	})

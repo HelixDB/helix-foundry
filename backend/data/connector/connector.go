@@ -30,6 +30,11 @@ type Source struct {
 	// ForSync is set by the syncer only: Discover lists what a sync reads and
 	// skips the previews a test shows.
 	ForSync bool
+	// Stored are the tables the connector's syncs hold, set by the syncer
+	// only. A database whose catalog hides a table the user may no longer
+	// read is asked about each one it doesn't list, so that a lost grant is
+	// told from a dropped table, whose rows go.
+	Stored []string
 	// ConnectorID is the stored connector's id; empty for a test of new settings.
 	ConnectorID string
 	// Captures are the capture methods the workspace's plan allows. A kind
@@ -51,6 +56,12 @@ type Source struct {
 	// token. Nil for a key a person entered, and wherever nothing vends
 	// tokens.
 	Renew *Renewal
+	// KeepSecret stores the secret in place of the connector's stored one,
+	// for a provider that answers a sign-in with the refresh token to use
+	// next. Only the syncer sets it, for a key a person entered: a test of
+	// settings stores nothing. It never fails a read, as the stored secret
+	// still works, and never replaces one a person entered meanwhile.
+	KeepSecret func(ctx context.Context, secret string)
 	// SlackApp is the workspace's install of Helix's Slack app a Slack
 	// connector reads through (SlackCredentialApp), set by the host for its
 	// sync and Test; nil for every other source.
@@ -66,6 +77,9 @@ type Source struct {
 	// convex is the read a Convex Start made, which the full read after it
 	// writes (convexKind.Sync); nil for every other source.
 	convex *convexRead
+	// github is the repositories a GitHub Start resolved, which every table
+	// of the full read after it reads; nil for every other source.
+	github []githubRepo
 }
 
 // Limits are what a sync stores of one table (MaxRows rows, MaxBytes bytes

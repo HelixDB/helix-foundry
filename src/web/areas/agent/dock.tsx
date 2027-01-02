@@ -116,11 +116,13 @@ import {
   pickKey,
   turnPick,
   EFFORT_NAMES,
+  GMAIL_DRAFT,
   GMAIL_READ,
   GMAIL_SEARCH,
   gmailChatEnds,
   gmailNamed,
   gmailSummary,
+  mailDraftBlocks,
   pageContext,
   pretty,
   questionOf,
@@ -164,6 +166,14 @@ import {
   type AskedState,
   type SentAnswer,
 } from "./gmail-asks";
+import {
+  mailBrought,
+  mailTaken,
+  rereadMail,
+  useAskingMailTurns,
+  useSteer,
+} from "./gmail-draft-api";
+import { forgetEdits, keptIn, steer } from "./gmail-draft-edits";
 import { TurnTraceContext, type TurnTrace } from "./turn-trace";
 import { PromptInput } from "./prompt-input";
 import { MessageQueue } from "./queue";
@@ -171,6 +181,8 @@ import { MessageQueue } from "./queue";
 // The Analyst's answer under the step that asked it: its card and the
 // explore reads it needs load only once a thread holds one.
 const InlineQuestion = lazy(() => import("../ontology/ask-inline"));
+// An email Founder drafted, once a thread holds one.
+const GmailDraftCard = lazy(() => import("./gmail-draft"));
 // Google's question before a read of mail, and the Markdown it is in.
 const GmailApproval = lazy(() => import("./gmail-approval"));
 
@@ -522,7 +534,8 @@ export function Transcript({
   onNavigate?: () => void;
   compact?: boolean;
 }) {
-  const { grantee } = useWorkspace();
+  const { id: ws, grantee } = useWorkspace();
+  const askingMail = useAskingMailTurns(ws, data?.thread.id);
   const log = useRef<HTMLDivElement>(null),
     body = useRef<HTMLDivElement>(null),
     stick = useRef(true),
@@ -542,8 +555,12 @@ export function Transcript({
       () => conversationTurns(data?.turns || []),
       [data?.turns],
     ),
-    // Whose words of Founder's wait while Google asks about its mail.
-    concealed = useMemo(() => concealedTurns(said), [said]),
+    // Whose words of Founder's wait while Google asks about its mail, or
+    // about an email it drafted.
+    concealed = useMemo(
+      () => concealedTurns(said, askingMail),
+      [said, askingMail],
+    ),
     threadId = data?.thread.id,
     turns = said.length;
   useLayoutEffect(() => {
@@ -824,6 +841,8 @@ function TurnView({
       : undefined;
   // An Analyst question shows once, under the last step that returned it.
   const answers = useMemo(() => answerBlocks(stream.blocks), [stream.blocks]);
+  // So does each email, under the last step that drafted it.
+  const drafts = useMemo(() => mailDraftBlocks(stream.blocks), [stream.blocks]);
   // The steps, on the turn's rail; asking its person shows as its
   // questions, so only a refusal to ask shows as a step, and each Analyst
   // question's own steps show in place of the step that asked it.
@@ -980,7 +999,9 @@ function TurnView({
               <Block
                 key={i}
                 block={b}
+                turn={turn}
                 answer={answers.has(i)}
+                draft={drafts.get(i)}
                 compact={compact}
                 actions={actions}
                 busy={busy}
@@ -1225,6 +1246,20 @@ function StepRail({
         const label = stepLabel(s),
           time = stepTime(s),
           unread = unapproved(s);
+        // An email is on its card: its step has nothing more to open.
+        if (
+          s.name === GMAIL_DRAFT &&
+          s.result?.kind !== "failed" &&
+          s.result?.kind !== "not_run"
+        )
+          return (
+            <li key={s.id} className={cx("ag-rail-step", `is-${state}`)}>
+              <span className="ag-rail-plain">
+                <span className="ag-rail-text">{label}</span>
+                {time && <span className="ag-step-time">{time}</span>}
+              </span>
+            </li>
+          );
         return (
           <li key={s.id} className={cx("ag-rail-step", `is-${state}`)}>
             <details className="ag-step">
@@ -1245,8 +1280,12 @@ function StepRail({
                 {time && <span className="ag-step-time">{time}</span>}
               </summary>
               <div className="ag-step-body">
-                <span className="ag-label">Input</span>
-                <pre className="ag-code">{pretty(s.input ?? {})}</pre>
+                {s.name !== GMAIL_DRAFT && (
+                  <>
+                    <span className="ag-label">Input</span>
+                    <pre className="ag-code">{pretty(s.input ?? {})}</pre>
+                  </>
+                )}
                 {s.result?.kind === "failed" && (
                   <p className="ag-card-error">{sentence(s.result.error)}</p>
                 )}
@@ -1291,7 +1330,9 @@ function StepRail({
 
 function Block({
   block,
+  turn,
   answer,
+  draft,
   compact,
   actions,
   busy,
@@ -1301,6 +1342,9 @@ function Block({
   // A step's: the Analyst question it returned shows under it (the last
   // step of the turn naming it).
   answer: boolean;
+  // A step's: the email it drafted, whose card shows under it.
+  draft?: { id: string; revision: number };
+  turn: FoundryAgentTurn;
   compact: boolean;
   actions: ReadonlyMap<string, FoundryAgentAction>;
   busy: boolean;
@@ -1311,7 +1355,7 @@ function Block({
       return <PlainText text={block.text} onNavigate={onNavigate} />;
     case "step": {
       // The step itself is on the turn's rail; here, what it brought: the
-      // Analyst's answer, or the link to connect data.
+      // Analyst's answer, the email it drafted, or the link to connect data.
       const s = block.step,
         question = answer ? questionOf(s) : undefined,
         connect = connectLink(s);
@@ -1324,6 +1368,18 @@ function Block({
                 questionId={question.questionId}
                 onNavigate={onNavigate}
                 compact={compact}
+              />
+            </Suspense>
+          )}
+          {draft && (
+            <Suspense fallback={<SkeletonText lines={4} />}>
+              <GmailDraftCard
+                id={draft.id}
+                threadId={turn.threadId ?? ""}
+                turnId={turn.id}
+                revision={draft.revision}
+                busy={busy}
+                onNavigate={onNavigate}
               />
             </Suspense>
           )}
@@ -1934,8 +1990,7 @@ function MailFound({ step }: { step: AgentStep }) {
         </p>
       )}
       <p className="ag-note">
-        Foundry keeps no email text here, only how many it found and their
-        links.
+        This step keeps no email text, only how many it found and their links.
       </p>
     </>
   );
@@ -2032,7 +2087,7 @@ function FounderComposer({
   about?: string;
   minRows?: number;
 }) {
-  const { id: ws, role, grantee, notify } = useWorkspace(),
+  const { id: ws, role, grantee, notify, user } = useWorkspace(),
     location = useLocation(),
     qc = useQueryClient();
   const page = pageContext(location.pathname, location.search, about),
@@ -2119,6 +2174,11 @@ function FounderComposer({
     const frame = requestAnimationFrame(end);
     return () => cancelAnimationFrame(frame);
   }, []);
+  // An email whose Steer was pressed: the message is about it.
+  const steered = useSteer(threadId);
+  useEffect(() => {
+    if (steered) input.current?.focus();
+  }, [steered]);
   const live = thread?.turns?.find(isLiveTurn);
   const queue = messageQueue(
     thread?.turns,
@@ -2157,12 +2217,20 @@ function FounderComposer({
       setText("");
     } else setPending(true);
     setError(null);
+    let brought: Awaited<ReturnType<typeof mailBrought>> = [];
     try {
+      // The emails Founder drafted here, as their cards hold them now. A
+      // queued message brings none: they wait on the page until Founder is
+      // done.
+      if (threadId && !queued)
+        brought = await mailBrought(qc, ws, threadId, user.id, steered);
+      const held = new Map(keptIn(user.id, threadId));
       const r = await sendAgentMessage(
         ws,
         {
           ...(threadId ? { threadId } : {}),
           text: words,
+          ...(brought.length ? { gmailDrafts: brought } : {}),
           ...(context ? { pageContext: context } : {}),
           clientToken,
           ...sentPick,
@@ -2178,6 +2246,15 @@ function FounderComposer({
       else {
         setText("");
         setToken(undefined);
+        steer(undefined);
+        // They went with it; one changed since stays.
+        const now = new Map(keptIn(user.id, threadId));
+        mailTaken(qc, ws, threadId, brought);
+        forgetEdits({
+          ids: brought.flatMap((b) =>
+            now.get(b.id) === held.get(b.id) ? [b.id] : [],
+          ),
+        });
       }
       void recordQuestionAsked();
       if (choices) writeStorage(pickKey(ws), JSON.stringify(sentPick));
@@ -2192,6 +2269,13 @@ function FounderComposer({
         setText((t) => (t.trim() ? `${words}\n${t}` : words));
       }
       setError(e);
+      // Founder changed an email since, or took another message first.
+      if (brought.length) {
+        void rereadMail(qc, ws, threadId);
+        void qc.invalidateQueries({
+          queryKey: [ws, "agent", "thread", threadId],
+        });
+      }
       // Nothing was queued: read whether its helper runs again.
       if (agentRefusal(e) === "FOUNDRY_AGENT_HOST_OFFLINE")
         void qc.invalidateQueries({
@@ -2261,12 +2345,17 @@ function FounderComposer({
             placeholder={
               queues
                 ? "Queue a message…"
-                : (placeholder ??
+                : (steered?.placeholder ??
+                  placeholder ??
                   (grantee
                     ? "Ask about the data shared with you…"
                     : "Ask about your workspace, or ask it to do something…"))
             }
             onChange={(e) => setText(e.target.value)}
+            onBlur={() => {
+              // Left empty, it steers nothing.
+              if (steered && !text.trim()) steer(undefined);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
                 e.preventDefault();

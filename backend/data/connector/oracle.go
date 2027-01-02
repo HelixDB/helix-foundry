@@ -845,6 +845,32 @@ func oracleScope(owner string, schemas []string, first int) (string, []any) {
 	return owner + " IN (" + strings.Join(binds, ", ") + ")", args
 }
 
+// oracleUnsure is those of tables, as SCHEMA.TABLE, that Discover doesn't
+// list and Oracle won't say were dropped: ALL_TABLES lists a user only what
+// the user holds a privilege on, and reading one that is gone or one the
+// user may not read is the same ORA-00942. A table is surely no longer one
+// Helix reads when ALL_TABLES still shows it (as a temporary table, say),
+// when the user sees every table of its schema, as the schema's owner or by
+// anyTable, the SQL of a privilege on any table of t.owner, or when its
+// schema is gone: ALL_USERS lists every one.
+func oracleUnsure(ctx context.Context, q queryer, anyTable string, tables []string) ([]Unavailable, error) {
+	var out []Unavailable
+	for _, name := range tables {
+		schema, table, _ := strings.Cut(name, ".")
+		if err := sqlRows(ctx, q, `SELECT 1 FROM (SELECT :1 AS owner, :2 AS table_name FROM dual) t
+WHERE t.owner <> USER AND EXISTS (SELECT 1 FROM all_users u WHERE u.username = t.owner)
+  AND NOT EXISTS (SELECT 1 FROM all_tables a WHERE a.owner = t.owner AND a.table_name = t.table_name)
+  AND NOT (`+anyTable+`)`, []any{schema, table}, func(*sql.Rows) error {
+			out = append(out, Unavailable{Name: name, Reason: "Oracle no longer lists it for the user, and doesn't say whether it was dropped or " +
+				"the user's SELECT on it revoked; grant SELECT on it again, or choose the tables to sync without it"})
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func (k *oracleKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	s, err := oracleSettings(src)
 	if err != nil {
@@ -866,9 +892,9 @@ func (k *oracleKind) Discover(ctx context.Context, src Source) (Discovery, error
 	if err := conn.QueryRowContext(ctx, `SELECT TO_NUMBER(REGEXP_SUBSTR(version, '^[0-9]+')) FROM product_component_version WHERE ROWNUM = 1`).Scan(&major); err != nil {
 		return Discovery{}, oracleConnectFailure(err, s)
 	}
-	schemaGrant := ""
+	anyTable := `EXISTS (SELECT 1 FROM session_privs WHERE privilege IN ('SELECT ANY TABLE', 'READ ANY TABLE'))`
 	if major >= 23 {
-		schemaGrant = `
+		anyTable += `
     OR EXISTS (SELECT 1 FROM session_schema_privs g WHERE g.schema = t.owner AND g.privilege IN ('SELECT ANY TABLE', 'READ ANY TABLE'))`
 	}
 	// ALL_TABLES lists the tables the user holds any privilege on: one it
@@ -882,7 +908,7 @@ func (k *oracleKind) Discover(ctx context.Context, src Source) (Discovery, error
 	if err := sqlRows(ctx, conn, `SELECT t.owner, t.table_name, t.num_rows,
   CASE WHEN t.owner = USER
     OR EXISTS (SELECT 1 FROM all_tab_privs p WHERE p.table_schema = t.owner AND p.table_name = t.table_name AND p.privilege IN ('SELECT', 'READ'))
-    OR EXISTS (SELECT 1 FROM session_privs WHERE privilege IN ('SELECT ANY TABLE', 'READ ANY TABLE'))`+schemaGrant+`
+    OR `+anyTable+`
   THEN 1 ELSE 0 END
 FROM all_tables t
 WHERE `+scope+` AND t.dropped = 'NO' AND t.temporary = 'N' AND t.secondary = 'N' AND t.nested = 'NO'
@@ -976,6 +1002,11 @@ ORDER BY c.owner, c.table_name, c.constraint_name, cc.position`, args, func(r *s
 			unavailable = append(unavailable, Unavailable{Name: name, Reason: "no column of a type Helix reads"})
 		}
 	}
+	// Never an empty source: a revoked grant or a renamed schema would read
+	// as every table gone.
+	if len(tables.byName) == 0 {
+		return Discovery{}, refused(nil, "%s can read no table Helix syncs; check the schemas' names, and grant the user SELECT on their tables, then test again", s.User)
+	}
 	for _, table := range slices.Sorted(maps.Keys(s.CursorColumns)) {
 		if err := checkOracleCursorColumn(tables.byName[table], table, s.CursorColumns[table], !src.ForSync); err != nil {
 			return Discovery{}, err
@@ -984,6 +1015,18 @@ ORDER BY c.owner, c.table_name, c.constraint_name, cc.position`, args, func(r *s
 	d, err := tables.discovery(s.Tables)
 	if err != nil {
 		return Discovery{}, err
+	}
+	if len(s.Tables) == 0 { // a chosen table that isn't listed was refused above
+		unlisted := slices.DeleteFunc(slices.Clone(src.Stored), func(name string) bool {
+			schema, _, _ := strings.Cut(name, ".")
+			return tables.byName[name] != nil || slices.ContainsFunc(unavailable, func(u Unavailable) bool { return u.Name == name }) ||
+				len(s.Schemas) > 0 && !slices.Contains(s.Schemas, schema)
+		})
+		unsure, err := oracleUnsure(ctx, conn, anyTable, unlisted)
+		if err != nil {
+			return Discovery{}, oracleConnectFailure(err, s)
+		}
+		unavailable = append(unavailable, unsure...)
 	}
 	for _, schema := range s.Schemas {
 		if !seen[schema] {

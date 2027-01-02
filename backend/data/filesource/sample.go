@@ -28,6 +28,8 @@ type SampleLimits struct {
 	MaxRecords int
 	// MaxRows caps the preview rows kept, and MaxRowBytes each one's size.
 	MaxRows, MaxRowBytes int
+	// WholeRecords is [Limits.WholeRecords].
+	WholeRecords bool
 }
 
 // DefaultSampleLimits are the preview's limits.
@@ -109,7 +111,7 @@ func sampleJSON(ctx context.Context, data []byte, cut, lines bool, lim SampleLim
 	if err != nil {
 		return Sampled{}, recordError(jsonError(err, br), det.elements+1)
 	}
-	layout, err := det.layout()
+	layout, err := det.layout(lim.WholeRecords)
 	if err != nil {
 		return Sampled{}, err
 	}

@@ -195,6 +195,17 @@ func TestOracleLive(t *testing.T) {
 		!slices.Contains(d.Unavailable, Unavailable{Name: q("KINDS.ADDR"), Reason: "a " + owner + ".ADDRESS_T column, which Helix doesn't read"}) {
 		t.Errorf("unavailable %+v", d.Unavailable)
 	}
+	// A stored table the reader no longer sees may be dropped or revoked; one
+	// whose schema is gone is gone.
+	stored := own
+	stored.ForSync, stored.Stored = true, []string{q("BIG"), q("GONE"), "HELIX_NO_SUCH_SCHEMA.T"}
+	if sd, err := kind.Discover(ctx, stored); err != nil ||
+		!slices.ContainsFunc(sd.Unavailable, func(u Unavailable) bool { return u.Name == q("GONE") }) ||
+		slices.ContainsFunc(sd.Unavailable, func(u Unavailable) bool {
+			return u.Name == q("BIG") || strings.HasPrefix(u.Name, "HELIX_NO_SUCH_SCHEMA")
+		}) {
+		t.Errorf("stored tables: unavailable %+v, %v", sd.Unavailable, err)
+	}
 	kinds := byName[q("KINDS")]
 	types := map[string]string{}
 	for _, c := range kinds.Columns {

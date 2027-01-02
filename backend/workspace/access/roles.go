@@ -289,6 +289,9 @@ var uses = map[string]Use{
 	foundryv1.FoundryService_ExecuteFoundryAgentAction_FullMethodName:     EditOf(AreaFounder),
 	foundryv1.FoundryService_RefreshFoundryAgentAction_FullMethodName:     EditOf(AreaFounder),
 	foundryv1.FoundryService_DismissFoundryAgentAction_FullMethodName:     EditOf(AreaFounder),
+	foundryv1.FoundryService_GetFoundryGmailDraft_FullMethodName:          ViewOf(AreaFounder),
+	foundryv1.FoundryService_SendFoundryGmailDraft_FullMethodName:         EditOf(AreaFounder),
+	foundryv1.FoundryService_CloseFoundryGmailDraft_FullMethodName:        EditOf(AreaFounder),
 	// Where Founder runs: Settings', read by Founder's page too.
 	foundryv1.FoundryService_GetFoundryAgentRuntime_FullMethodName:        ViewOf(AreaSettings, AreaFounder),
 	foundryv1.FoundryService_UpdateFoundryAgentRuntime_FullMethodName:     EditOf(AreaSettings),
