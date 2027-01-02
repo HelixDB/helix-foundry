@@ -541,7 +541,7 @@ func TestGoogleOfficeCustomDateFormats(t *testing.T) {
 // An Excel or Word file read before a fix to its text is offered at a new
 // version, so the next full read replaces it; other files keep theirs.
 func TestGoogleOfficeRevision(t *testing.T) {
-	for mimeType, want := range map[string]string{googleExcelType: "3|", googleSheetType: "2|", googleWordType: "2|", googlePDFType: "1|"} {
+	for mimeType, want := range map[string]string{googleExcelType: "3|", googleSheetType: "2|", googleWordType: "3|", googlePDFType: "1|"} {
 		_, doc, err := googleFile("f", map[string]any{"mimeType": mimeType, "size": "9", "modifiedTime": "2026-11-01T08:00:00Z", "version": "1"}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -578,6 +578,19 @@ func TestGoogleOfficeNonBreakingHyphen(t *testing.T) {
 	got, err := officeRead(t, map[string]string{"word/document.xml": `<d><p><r><t>555</t></r><r><noBreakHyphen/><t>0142</t></r></p></d>`}, wordText)
 	if err != nil || got != "555-0142" {
 		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+// Word saves a character of a symbol font, as Insert Symbol puts one, as an
+// element that names the font and its code.
+func TestGoogleOfficeSymbol(t *testing.T) {
+	sym := func(font, char string) string { return `<r><sym font="` + font + `" char="` + char + `"/></r>` }
+	got, err := officeRead(t, map[string]string{"word/document.xml": "<d><p>" +
+		sym("Symbol", "F0A3") + "<r><t> 5 </t></r>" + sym("symbol", "006D") + "<r><t>g</t></r>" +
+		sym("Wingdings", "F0E0") + sym("Wingdings 2", "F050") + sym("Symbol", "F0D4") + sym("Symbol", "F0E2") +
+		sym("Symbol", "F094") + sym("Webdings", "F061") + sym("Symbol", "") + "</p></d>"}, wordText)
+	if want := "≤ 5 µg→✓™®"; err != nil || got != want {
+		t.Errorf("got %q, %v, want %q", got, err, want)
 	}
 }
 

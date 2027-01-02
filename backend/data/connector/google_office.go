@@ -392,6 +392,8 @@ func wordText(ctx context.Context, z *zip.Reader, out *officeOutput) error {
 				line.WriteByte(' ')
 			case "noBreakHyphen": // Word keeps it as an element, not as text
 				line.WriteByte('-')
+			case "sym": // and a character of a symbol font
+				line.WriteString(wordSymbol(officeAttr(t, "font"), officeAttr(t, "char")))
 			case "tr":
 				if len(rows) > len(outer) {
 					return errors.New("google: a table row inside a row")
@@ -462,6 +464,46 @@ func wordText(ctx context.Context, z *zip.Reader, out *officeOutput) error {
 		}
 		return nil
 	})
+}
+
+// symbolFont is what Adobe's Symbol encoding holds from 0x20 on, as
+// unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt maps it, but ®, © and ™
+// for its private ones, and U+FFFD where it has no character.
+var symbolFont = []rune(" !∀#∃%&∋()∗+,−./0123456789:;<=>?" +
+	"≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_" +
+	"\ufffdαβχδεφγηιϕκλµνοπθρστυϖωξψζ{|}∼\ufffd" +
+	"\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd" +
+	"€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…\ufffd\ufffd↵" +
+	"ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓" +
+	"◊〈®©™∑\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd〉∫⌠\ufffd⌡\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd")
+
+// wingdings are the marks, boxes and arrows of the Wingdings fonts, which
+// have no encoding of their own in Unicode: the nearest plain character.
+var wingdings = map[string]map[rune]string{
+	"wingdings": {0x6F: "□", 0xA8: "□", 0xDF: "←", 0xE0: "→", 0xE1: "↑", 0xE2: "↓", 0xE7: "⇐", 0xE8: "⇒",
+		0xF3: "⇔", 0xFB: "✗", 0xFC: "✓", 0xFD: "☒", 0xFE: "☑"},
+	"wingdings 2": {0x4F: "✗", 0x50: "✓", 0x51: "☒", 0x52: "☑", 0x53: "☒", 0x54: "☒", 0xA3: "□"},
+}
+
+// wordSymbol is the text of a w:sym, whose char is the font's code in hex,
+// often moved up to U+F000 (ISO/IEC 29500-1, 17.3.3.30). It is empty for a
+// font or code not mapped.
+func wordSymbol(font, char string) string {
+	n, err := strconv.ParseUint(char, 16, 16)
+	if err != nil {
+		return ""
+	}
+	code := rune(n)
+	if code&0xFF00 == 0xF000 {
+		code &= 0xFF
+	}
+	if font = strings.ToLower(font); font != "symbol" {
+		return wingdings[font][code]
+	}
+	if i := int(code) - 0x20; i >= 0 && i < len(symbolFont) && symbolFont[i] != '\uFFFD' {
+		return string(symbolFont[i])
+	}
+	return ""
 }
 
 // officeElement reads the rest of a cell or shared string: its value, and the

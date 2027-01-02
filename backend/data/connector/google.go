@@ -1071,7 +1071,7 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 	case googleSheetType: // read as the Excel file Drive exports
 		revision = "2" // as Excel's 3
 	case googleWordType:
-		revision = "2" // 1 dropped non-breaking hyphens and kept moved text twice
+		revision = "3" // 2 dropped characters of the Symbol and Wingdings fonts
 	}
 	doc.version = revision + "|" + raw + "|" + version + "|" + hex.EncodeToString(shown[:8])
 	listed, _ := f["size"].(string)
