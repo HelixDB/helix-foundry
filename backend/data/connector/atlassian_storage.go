@@ -50,14 +50,16 @@ var (
 	// confluenceTaskMarks are a task's box while the converter runs, as
 	// characters it doesn't escape, and as Markdown once it is done: the
 	// converter escapes a "[" that leads text, which unmakes a task item.
-	confluenceTaskMarks = strings.NewReplacer(confluenceTaskOpen, "[ ]", confluenceTaskDone, "[x]")
+	// A pipe in code is kept the same way: a backslash before it would show.
+	confluenceTaskMarks = strings.NewReplacer(confluenceTaskOpen, "[ ]", confluenceTaskDone, "[x]", confluenceCodePipe, "|")
 )
 
-// A task's box while the converter runs: private-use characters, which no
-// page's text has a reason to hold.
+// A task's box, and a pipe in a cell's code, while the converter runs:
+// private-use characters, which no page's text has a reason to hold.
 const (
 	confluenceTaskOpen = "\ue000"
 	confluenceTaskDone = "\ue001"
+	confluenceCodePipe = "\ue002"
 )
 
 // confluenceQuoteMacros are the macros that become quotes.
@@ -93,15 +95,20 @@ func confluenceRow(ctx converter.Context, w converter.Writer, n *xhtml.Node) con
 		if c.Data != "td" && c.Data != "th" {
 			continue
 		}
+		// A code block or a table inside the cell needs its own lines.
+		own := confluenceOwnLines(c)
+		if !own {
+			confluenceFlatten(c)
+		}
 		var b bytes.Buffer
 		ctx.RenderNodes(ctx, &b, c)
 		cell := strings.TrimSpace(b.String())
-		// A code block or a table inside the cell needs its own lines.
-		if confluenceOwnLines(c) {
+		if own {
 			cell = "\n\n" + cell + "\n\n"
 		} else {
 			// A pipe is marked so it is no cell's end. Text still carries the
 			// converter's escape byte before one; a list's no longer does.
+			cell = strings.ReplaceAll(cell, "<!--THE END-->", "") // the converter's, between two lists
 			cell = strings.ReplaceAll(strings.Join(strings.Fields(cell), " "), string(marker.MarkerEscaping)+"|", "|")
 			cell = strings.ReplaceAll(cell, "|", `\|`)
 		}
@@ -121,6 +128,24 @@ func confluenceOwnLines(n *xhtml.Node) bool {
 		}
 	}
 	return false
+}
+
+// confluenceFlatten readies a cell for one line: a heading or a quote in it is
+// plain text, as its mark would take the whole row, and a pipe in code is
+// told from one in text.
+func confluenceFlatten(cell *xhtml.Node) {
+	for n := range cell.Descendants() {
+		switch n.Data {
+		case "h1", "h2", "h3", "h4", "h5", "h6", "blockquote":
+			n.Data = "div"
+		case "code", "var", "samp", "kbd", "tt":
+			for t := range n.Descendants() {
+				if t.Type == xhtml.TextNode {
+					t.Data = strings.ReplaceAll(t.Data, "|", confluenceCodePipe)
+				}
+			}
+		}
+	}
 }
 
 // confluenceRewrite replaces every ac:, ri: and time element under n with the
