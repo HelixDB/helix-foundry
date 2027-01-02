@@ -106,6 +106,12 @@ type Store interface {
 	// Gmail through their sign-in accountID, before it does; ErrNotFound when
 	// the thread is gone or read through another, or the sign-in ended.
 	MarkFoundryAgentThreadMailRead(ctx context.Context, workspaceID, id, accountID string) error
+	// CreateFoundryGmailDraft and RedraftFoundryGmailDraft write an email the
+	// turn drafts for its person (toolMailDraft), under its lease, and
+	// ListFoundryGmailDrafts reads its chat's.
+	CreateFoundryGmailDraft(ctx context.Context, workerID string, w model.GmailDraftWrite) (*model.GmailDraft, error)
+	RedraftFoundryGmailDraft(ctx context.Context, workerID string, w model.GmailDraftWrite) (*model.GmailDraft, error)
+	ListFoundryGmailDrafts(ctx context.Context, threadID string) ([]*model.GmailDraft, error)
 	FoundryTeamsOf(ctx context.Context, workspaceID, userID string) ([]string, error)
 	// sourceaccess.TargetStore reads a restricted member's effective
 	// targets, and sourceaccess.LimitStore its ontology limit (threadReach).
@@ -160,7 +166,8 @@ type Runner struct {
 	// MaxWorkflows is how many use cases an ontology holds, those of the
 	// automations whose steps this runs among them.
 	MaxWorkflows model.Cap
-	// Mail reads a person's own Gmail as them (toolMailSearch, toolMailRead);
+	// Mail reads a person's own Gmail as them (toolMailSearch, toolMailRead),
+	// and says whether Founder drafts their emails (toolMailDraft);
 	// nil while foundry.gmail lists no workspace.
 	Mail     Mail
 	Cfg      config.AssistantConfig
@@ -232,6 +239,9 @@ type Attempt struct {
 	// before: an error of the attempt may quote the prompt, so only its
 	// Failure's Message and its class may be logged (LogError).
 	MailRead bool
+	// MailDrafts is that the turn was offered toolMailDraft: its prompt may
+	// hold an email, and its errors are logged alike.
+	MailDrafts bool
 }
 
 // Reach is how much of its workspace a turn acts on, read each attempt
@@ -530,6 +540,9 @@ type turnRun struct {
 	// marked is that the thread read its person's Gmail, in this turn or one
 	// before, or is about to: nothing but mailThreadTools runs.
 	marked atomic.Bool
+	// drafting is that the model wrote an email in this attempt, kept or
+	// refused: it has the words before it from then on.
+	drafting bool
 	// taken is that this attempt took its person's answers to Google, and
 	// ending that it began the write that ends the turn (onceTaken).
 	taken, ending bool
@@ -656,7 +669,9 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 		started: r.Now(), out: out, asked: turn.Asked != nil, mailRead: out.MailRead}
 	t.marked.Store(out.MailRead)
 	defer func() { out.MailRead = t.marked.Load() }()
-	t.mail = offeredMail(ctx, r.Mail, r.DB, turn, thread, resolved.Source, &t.marked)
+	t.mail = r.offeredMail(ctx, turn, thread, resolved.Source, &t.marked)
+	reader, readsMail := t.mail.(*mailReader)
+	out.MailDrafts = readsMail && reader.drafts != nil
 	tools := reach.tools()
 	if out.MailRead {
 		tools = mailThreadTools
@@ -666,17 +681,18 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	if step != nil {
 		t.uses = NewAutomationUses(r.DB, step.run, step.name, step.spec, r.MaxWorkflows)
 	}
+	var unregistered error
 	client, offered, err := serve(session, tools, func(server *mcp.Server) {
 		t.reportTool(server)
 		asker{db: r.DB, session: session, turn: turn, workerID: r.WorkerID, reach: reach, marked: &t.marked}.register(server)
 		if t.slackSearch != nil {
 			t.slackSearch.register(server)
 		}
-		if reader, ok := t.mail.(*mailReader); ok {
-			reader.register(server)
+		if readsMail {
+			unregistered = reader.register(server)
 		}
 	})
-	if err != nil {
+	if err = cmp.Or(err, unregistered); err != nil {
 		return out, &Failure{Message: "Founder's tools couldn't start; Helix will retry", Err: err}
 	}
 	defer func() { _ = client.Close() }()
@@ -696,7 +712,7 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 		return out, err
 	}
 	t.goOnFrom(answered)
-	if reader, ok := t.mail.(*mailReader); ok {
+	if readsMail {
 		reader.rounds = len(answered)
 	}
 	if t.tools, err = modelTools(offered); err != nil {
@@ -757,6 +773,9 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 		if err := t.open(ctx); err != nil {
 			return out, t.onceTaken(err)
 		}
+	}
+	if err := t.showDrafts(ctx); err != nil {
+		return out, t.onceTaken(err)
 	}
 	return out, t.onceTaken(t.loop(ctx))
 }
@@ -971,6 +990,10 @@ func (t *turnRun) loop(ctx context.Context) error {
 			// The person answers next: no call until then.
 			return t.finish(ctx, StopAsked)
 		}
+		if t.drafted() {
+			// The person's card is the answer: the model says nothing over it.
+			return t.finish(ctx, StopDrafted)
+		}
 		messages := prompt(t.all, t.turn.ID, t.budget)
 		in := t.fixedTokens
 		for _, m := range messages {
@@ -1008,15 +1031,13 @@ func (t *turnRun) loop(ctx context.Context) error {
 		if stop == StopRefused {
 			return t.refused(ctx, streamed)
 		}
+		drafts := func(u llm.ToolUse) bool { return u.Name == toolMailDraft }
+		t.drafting = t.drafting || slices.ContainsFunc(toolUses(answer), drafts) || slices.ContainsFunc(dropped, drafts)
 		empty := saysNothing(answer)
 		if !empty {
-			kept := answer
-			if t.marked.Load() {
-				// Its reasoning followed what a read returned.
-				kept = unreasoned(answer)
-			}
+			answer = t.named(answer)
 			t.ending = len(toolUses(answer)) == 0
-			if err := t.commit(ctx, kept, answer); err != nil {
+			if err := t.commit(ctx, t.kept(answer), answer); err != nil {
 				return err
 			}
 		}
@@ -1136,7 +1157,7 @@ func (t *turnRun) call(ctx context.Context, messages []llm.Message, room int) (l
 				case errors.Is(err, ErrLost):
 					return answer, "", nil, streamed, err
 				case err != nil:
-					if t.marked.Load() {
+					if t.marked.Load() || t.out.MailDrafts {
 						// The database may quote the text it refused.
 						err = LogError(err)
 					}
@@ -1240,7 +1261,7 @@ func checkFailure(check ai.AssistantCheck, provider, model string) string {
 // runTools runs the model's calls, in order, and commits their results as one
 // message. A tool the model wasn't offered isn't called, nor are the calls
 // past maxCallsPerReply, an ask past maxAsksPerTurn, a Slack search past
-// maxSlackSearchesPerTurn, a prepare or an Analyst question once the turn
+// maxSlackSearchesPerTurn, a prepare, an email draft or an Analyst question once the turn
 // searched Slack (each keeps what the model wrote where others read it), anything
 // once the turn's wall time is up, or anything but toolAskPerson once the
 // turn asked its person (a second ask is the tool's to refuse): each is
@@ -1309,6 +1330,9 @@ func (t *turnRun) runTools(ctx context.Context, uses []llm.ToolUse) error {
 		case use.Name == toolPrepare && searched:
 			why, told = NotRunSearched, "Not run: this turn searched Slack, and nothing may keep what Slack returned, so it prepares nothing. "+
 				"Answer the person, and tell them to ask for the change in a new message."
+		case use.Name == toolMailDraft && searched:
+			why, told = NotRunSearched, "Not run: this turn searched Slack, and nothing may keep what Slack returned, so it drafts no email. "+
+				"Answer the person, and tell them to ask for the email in a new message."
 		case use.Name == toolAsk && searched:
 			why, told = NotRunSearched, "Not run: this turn searched Slack, and the workspace reads Analyst questions, so it asks the Analyst nothing. "+
 				"Answer with what you found, and tell the person to ask about the data in a new message."
@@ -1380,7 +1404,11 @@ type ranCall struct {
 // and what it returned.
 func (t *turnRun) run(ctx context.Context, use llm.ToolUse, mail *mailCall) (ranCall, error) {
 	tool := t.offered[use.Name]
-	if err := t.event(ctx, ToolCalled{ToolUseID: use.ID, Name: use.Name, Title: t.title(use.Name), Input: use.Input}); err != nil {
+	input := use.Input
+	if use.Name == toolMailDraft {
+		input = keptDraftInput(input)
+	}
+	if err := t.event(ctx, ToolCalled{ToolUseID: use.ID, Name: use.Name, Title: t.title(use.Name), Input: input}); err != nil {
 		return ranCall{}, err
 	}
 	google, reads := map[string]string{toolMailSearch: mailGoogleSearch, toolMailRead: mailGoogleThread}[use.Name]
@@ -1434,7 +1462,10 @@ func (t *turnRun) title(name string) string {
 // running, and why: the model is told the same.
 func (t *turnRun) notRun(ctx context.Context, use llm.ToolUse, why NotRunReason) error {
 	input := use.Input
-	if !json.Valid(input) {
+	switch {
+	case use.Name == toolMailDraft:
+		input = keptDraftInput(input)
+	case !json.Valid(input):
 		// Shown as text, so the event stays JSON.
 		input, _ = json.Marshal(string(input))
 	}

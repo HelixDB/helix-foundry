@@ -135,16 +135,20 @@ export function askedState(
  * the same message. An email Founder read could have it write which choice
  * to make, right above the choices. Read from the thread alone, so a reload
  * shows the same; the words are back once the message is answered, or the
- * question closed.
+ * question closed. `asking` are the turns whose email, which Founder drafted,
+ * Google asks about: the same goes for them and what they go on from.
  *
  * @example
  * concealedTurns([{ id: "t1", status: "done", asked: { gmail: { asks: [{ id: "c" }] } } }]); // Set { "t1" }
  */
 export function concealedTurns(
   turns: readonly FoundryAgentTurn[],
+  asking: ReadonlySet<string> = new Set(),
 ): ReadonlySet<string> {
   const out = new Set<string>(),
     last = turns.at(-1);
+  for (let t of turns.filter((x) => asking.has(x.id)))
+    for (; t && !out.has(t.id); t = answeredBy(turns, t)!) out.add(t.id);
   if (!last) return out;
   if (last.asked?.gmail && askedState(turns, turns.length - 1) === "open")
     out.add(last.id);

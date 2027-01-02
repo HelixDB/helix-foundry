@@ -1,46 +1,15 @@
 import { useId, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
 import { Mail } from "lucide-react";
 import { Button, cx } from "../../kit";
 import { ASK_TOOL, approvalCovers, type GmailAsk } from "./gmail-asks";
+import GoogleWords from "./google-words";
 
 // Google's own questions before Founder reads some of a person's Gmail:
 // every one at once, each Google's words in a box of their own over the
 // choices Google gives, then one Send for them all. Nothing is chosen,
 // recommended or focused for them, choosing sends nothing, and it isn't a
-// form, so Enter doesn't either. Loaded on its own (react-markdown), when a
-// question shows.
-
-// Google's Markdown quotes what a stranger wrote in an email, and what the
-// card doesn't show the person can't weigh: a subject that opens a link and
-// another that closes it would take every one between them for its address,
-// and a fence's first line, or a link's definition, shows nowhere. So of
-// CommonMark only lines, breaks, bold and escapes are read, and all else
-// stays the characters it is, HTML too.
-const UNREAD = [
-  "autolink",
-  "blockQuote",
-  "codeFenced",
-  "codeIndented",
-  "codeText",
-  "definition",
-  "headingAtx",
-  "htmlFlow",
-  "htmlText",
-  "labelEnd",
-  "labelStartImage",
-  "labelStartLink",
-  "list",
-  "setextUnderline",
-  "thematicBreak",
-];
-function plain(this: { data(): object }) {
-  // Read by remark-parse, as remark-gfm's own extensions are.
-  const data: { micromarkExtensions?: object[] } = this.data();
-  (data.micromarkExtensions ??= []).push({ disable: { null: UNREAD } });
-}
-const PLUGINS = [plain];
-const INERT: Components = { em: ({ children }) => <>{children}</> };
+// form, so Enter doesn't either. Loaded on its own (google-words.tsx's
+// react-markdown), when a question shows.
 
 export default function GmailApproval({
   asks,
@@ -94,17 +63,11 @@ export default function GmailApproval({
               {asks.length > 1 && `${i + 1}. `}
               {ASK_TOOL[ask.tool]}
             </p>
-            <div id={`${group}-words`} className="ag-google-words">
-              <p className="ag-google-from">
-                From Google. It may include words from the email.
-              </p>
-              <blockquote>
-                <ReactMarkdown components={INERT} remarkPlugins={PLUGINS}>
-                  {ask.message}
-                </ReactMarkdown>
-                {ask.title.trim() && <p>{ask.title}</p>}
-              </blockquote>
-            </div>
+            <GoogleWords
+              id={`${group}-words`}
+              message={ask.message}
+              title={ask.title}
+            />
             <div className="ag-google-choices">
               {ask.choices.map((c, j) => {
                 const chosen = picked[ask.id] === c.value,

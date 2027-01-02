@@ -96,18 +96,26 @@ func reconcileAfter(every time.Duration, connectorID, table string) time.Duratio
 	return every - time.Duration(float64(every/4)*float64(h.Sum64()%steps)/steps)
 }
 
-// waits reports a table whose next full read, which the kind spaces
-// (connector.FullReadSpacer), isn't due, and leaves it as it is: with its
-// snapshot, or without one if it never synced. A read that failed
+// waits reports a table whose next full read isn't due, and leaves it as it
+// is: with its snapshot, or without one if it never synced. The kind spaces
+// its full reads (connector.FullReadSpacer), or its first went over a limit,
+// and the next comes a reconcile interval later. A read that failed
 // (failTable) counts as one that worked, except that the first of a run of
 // failures is tried again soonAgain when it may pass. None waits in a sync
 // asked to read in full, as after the connection's settings change.
 func (r *run) waits(table string) bool {
-	if r.spacer == nil || r.sync.Mode == model.ConnectorSyncFull || r.owes(table) {
+	if r.tries == nil || r.sync.Mode == model.ConnectorSyncFull || r.owes(table) {
 		return false
 	}
-	every, p := r.spacer.FullReadEvery(table), r.previous[table]
+	p := r.previous[table]
 	try, tried := r.tried[table]
+	var every time.Duration
+	if r.spacer != nil {
+		every = r.spacer.FullReadEvery(table)
+	}
+	if every <= 0 && tried && p == nil {
+		every = r.reconcileEvery
+	}
 	last := try.At
 	switch {
 	case tried && try.Soon:

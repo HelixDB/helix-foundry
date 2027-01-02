@@ -28,9 +28,9 @@ import (
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
-// personalTool reports a tool that reads what one person's own account holds.
+// personalTool reports a tool of one person's own account.
 func personalTool(name string) bool {
-	return name == toolSlackSearch || name == toolMailSearch || name == toolMailRead
+	return name == toolSlackSearch || name == toolMailSearch || name == toolMailRead || name == toolMailDraft
 }
 
 // canaries are what a mailbox holds in these tests: nothing kept, shown or
@@ -419,7 +419,7 @@ func TestAThreadThatReadMailUsesNothingElse(t *testing.T) {
 	}
 	everyOther = slices.DeleteFunc(everyOther, func(name string) bool { return mailThreadTools[name] })
 	require.NotEmpty(t, everyOther)
-	require.Equal(t, map[string]bool{toolMailSearch: true, toolMailRead: true, toolAskPerson: true}, mailThreadTools)
+	require.Equal(t, map[string]bool{toolMailSearch: true, toolMailRead: true, toolMailDraft: true, toolAskPerson: true}, mailThreadTools)
 
 	steps := [][]llm.Chunk{call("read", toolMailRead, readMail)}
 	want := []string{}

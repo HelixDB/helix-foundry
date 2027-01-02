@@ -1712,11 +1712,10 @@ db.createUser({
         refresh token.
       </li>
       <li>
-        Plan to enter a new refresh token about every 90 days: Microsoft ends
-        one 90 days after it was issued, however often it is used, and Foundry
-        can’t renew it. Obtain it the same way and enter it in Edit connection
-        with the client secret and developer token. Once it runs out, syncs stop
-        until you do, and what was read stays.
+        Foundry renews the refresh token at every sync. Microsoft ends it if it
+        is revoked, or if no sync runs for about 90 days; syncs then stop, and
+        what was read stays, until you obtain a new one the same way and enter
+        it in Edit connection with the client secret and developer token.
       </li>
       <li>
         Copy the{" "}

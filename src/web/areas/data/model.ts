@@ -2573,6 +2573,9 @@ export type ConnectionForm =
       secretAccessKey: string;
       // Blank for AWS; an S3-compatible store's HTTPS origin otherwise.
       endpoint: string;
+      // How the stored connection reads a JSON file that is one object, so
+      // an edit's test reads it as its syncs do; absent in a new one.
+      wholeRecords?: boolean;
     }
   | {
       kind: "snowflake";
@@ -3552,6 +3555,9 @@ export function formFromConfig(
         roleArn: ("role" in s && s.role?.roleArn) || "",
         accessKeyId: keys?.accessKeyId || "",
         endpoint: keys?.endpoint || "",
+        ...(s.wholeRecords === undefined
+          ? {}
+          : { wholeRecords: s.wholeRecords }),
       };
     }
     case "paypal":
@@ -4622,6 +4628,9 @@ export function toConfig(
         ...(prefix ? { prefix } : {}),
         ...(region ? { region } : {}),
         ...(tables.length ? { tables } : {}),
+        ...(form.wholeRecords === undefined
+          ? {}
+          : { wholeRecords: form.wholeRecords }),
         ...(form.access === "role"
           ? { role: { roleArn: form.roleArn.trim() } }
           : {

@@ -1,0 +1,323 @@
+/* An email Founder drafted (gmail-draft.tsx): the letter is the card's one
+   focus, its fields drawn as they are read, and only Send is filled. */
+.ag-mail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hf-space-15);
+  padding: var(--hf-space-2);
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-xl);
+  background: var(--hf-raised);
+  box-shadow: var(--hf-shadow-2);
+  font-size: var(--hf-text-base);
+}
+/* It takes the focus only from a button it replaced. */
+.ag-mail:focus {
+  outline: none;
+}
+.ag-mail p {
+  margin: 0;
+}
+.ag-mail-head {
+  display: flex;
+  align-items: center;
+  gap: var(--hf-space-15);
+  min-width: 0;
+}
+.ag-mail.is-ruled .ag-mail-head {
+  padding-bottom: var(--hf-space-15);
+  border-bottom: 1px solid var(--hf-border);
+}
+.ag-mail-head img {
+  flex: none;
+}
+/* One line, whole on hover (its title) and focus. */
+.ag-mail-head h4 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--hf-text);
+  font-size: var(--hf-text-md);
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ag-mail-head h4:focus {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.ag-mail-head h4:focus-visible,
+.ag-mail-out:focus-visible,
+.ag-mail-cc:focus-visible,
+.ag-mail-below summary:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 2px;
+  border-radius: var(--hf-radius-sm);
+}
+.ag-mail-why {
+  padding: 10px var(--hf-space-15);
+  border-radius: var(--hf-radius);
+  background: var(--hf-sunken);
+  color: var(--hf-text-2);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+.ag-mail-who {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+/* Who it goes to reads as a plain line: only the email is in a box. */
+.ag-mail-field {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--hf-space-1);
+  padding: 4px 12px;
+  border-radius: var(--hf-radius);
+}
+.ag-mail-field:not(.is-off):hover,
+.ag-mail-field:focus-within:not(:has(button:focus)) {
+  background: var(--hf-hover);
+}
+.ag-mail-who > .ag-mail-warn {
+  margin-top: 6px;
+}
+.ag-mail-field label {
+  display: flex;
+  flex: 1;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.ag-mail-field label > span {
+  flex: none;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  font-weight: 400;
+  line-height: 22px;
+}
+.ag-mail textarea {
+  display: block;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--hf-text);
+  font: inherit;
+  font-size: var(--hf-text-md);
+  line-height: 22px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  resize: none;
+}
+.ag-mail textarea.ag-mail-body {
+  padding: 11px;
+  border: 1px solid var(--hf-border-strong);
+  border-radius: var(--hf-radius);
+  background: var(--hf-field);
+}
+.ag-mail textarea.ag-mail-body:focus {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 1px;
+}
+/* Read only: it stays easy to read, on the card's own ground. */
+.ag-mail textarea.ag-mail-body.is-off {
+  border-color: var(--hf-border);
+  background: transparent;
+}
+.ag-mail-cc {
+  flex: none;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--hf-muted);
+  font: inherit;
+  font-size: var(--hf-text-sm);
+  line-height: 22px;
+  cursor: pointer;
+}
+.ag-mail-cc:hover {
+  color: var(--hf-text);
+}
+.ag-mail-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--hf-space-1);
+  padding: 8px 10px;
+  border-radius: var(--hf-radius);
+  background: var(--hf-warning-soft);
+  color: var(--hf-warning-text);
+  font-size: var(--hf-text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ag-mail-warn svg {
+  flex: none;
+  margin-top: 2px;
+}
+.ag-mail-warn > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.ag-mail-note,
+.ag-mail-changed p {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ag-mail-note.is-busy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ag-mail-note svg {
+  flex: none;
+}
+.ag-mail-note strong {
+  font-weight: 600;
+}
+.ag-mail-wrong {
+  color: var(--hf-danger-text);
+  font-size: var(--hf-text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ag-mail-changed,
+.ag-mail-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px var(--hf-space-2);
+}
+.ag-mail-changed p {
+  flex: 1;
+  min-width: min(100%, 180px);
+  color: var(--hf-text-2);
+}
+.ag-mail-sent {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  color: var(--hf-success-text);
+  overflow-wrap: anywhere;
+}
+.ag-mail-sent svg {
+  flex: none;
+  margin-top: 2px;
+}
+.ag-mail-out {
+  color: var(--hf-accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ag-mail-below {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+.ag-mail-below summary {
+  padding: 0;
+  font-size: inherit;
+  cursor: pointer;
+}
+.ag-mail-below > p {
+  margin-top: var(--hf-space-1);
+}
+.ag-mail-below-text {
+  padding: 10px var(--hf-space-15);
+  border-radius: var(--hf-radius);
+  background: var(--hf-sunken);
+  color: var(--hf-text-2);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  unicode-bidi: isolate;
+}
+.ag-mail-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--hf-space-1);
+}
+.ag-mail-foot.is-start {
+  justify-content: flex-start;
+}
+/* Scrolled to, the card's end shows too. */
+.ag-mail-foot,
+.ag-mail-ask {
+  scroll-margin-block: var(--hf-space-4);
+}
+/* What Google asks, or is about to be asked, in the buttons' place. */
+.ag-mail-ask {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hf-space-15);
+  padding-top: var(--hf-space-15);
+  border-top: 1px solid var(--hf-border);
+}
+.ag-mail-ask-title {
+  color: var(--hf-text);
+  font-size: var(--hf-text-md);
+  font-weight: 600;
+}
+.ag-mail-ask-text {
+  color: var(--hf-text-2);
+  line-height: 1.55;
+}
+.ag-mail-ask-title + .ag-mail-ask-text {
+  margin-top: 2px;
+}
+.ag-mail-allow {
+  display: inline-flex;
+  gap: 4px;
+}
+.ag-mail-always {
+  display: grid;
+  gap: 2px;
+  white-space: normal;
+}
+.ag-mail-always strong {
+  font-weight: 600;
+}
+.ag-mail-always span,
+.ag-mail-always-note {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  line-height: 1.45;
+}
+.ag-mail .ag-mail-always-note {
+  margin: 4px 0 0;
+  padding: 8px 9px 4px;
+  border-top: 1px solid var(--hf-border);
+}
+@media (max-width: 800px) {
+  /* iOS zooms into focused fields under 16px. */
+  .ag-mail textarea,
+  .ag-mail textarea.ag-mail-body {
+    font-size: 16px;
+  }
+}
+@media (max-width: 480px) {
+  .ag-mail-foot > * {
+    flex: 1 0 auto;
+  }
+  .ag-mail-foot .hf-btn {
+    min-height: 40px;
+  }
+  .ag-mail-allow > :first-child {
+    flex: 1;
+  }
+}
