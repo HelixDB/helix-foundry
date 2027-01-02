@@ -368,6 +368,12 @@ type ReadStore interface {
 	GetFoundryGmailAccount(ctx context.Context, workspaceID, userID string) (*model.GmailAccount, error)
 	CountFoundryGmailSub(ctx context.Context, googleSub string) (int, error)
 	GetFoundryGmailApproval(ctx context.Context, turnID string) (*model.GmailApproval, error)
+	// The emails Founder drafted, and what of their chat they are checked
+	// against (foundry_gmail_drafts.go)
+	GetFoundryGmailDraft(ctx context.Context, workspaceID, userID, id string) (*model.GmailDraft, error)
+	ListFoundryGmailDrafts(ctx context.Context, threadID string) ([]*model.GmailDraft, error)
+	ListFoundryAgentPersonWords(ctx context.Context, threadID string) ([]string, error)
+	ListFoundryAgentToolCalls(ctx context.Context, threadID string) ([]model.FoundryAgentToolCall, error)
 
 	// Helix Foundry for Slack: installs, links, threads and replies (foundry_slack.go)
 	GetFoundrySlackInstall(ctx context.Context, workspaceID string) (*model.SlackInstall, error)
@@ -480,6 +486,7 @@ type Store interface {
 	BreakConnectorAccounts(ctx context.Context, workspaceID, userID, reason string) error
 	BreakConnectorAccount(ctx context.Context, workspaceID, connectorID string, generation int, reason string) (bool, error)
 	MarkConnectorAccountChecked(ctx context.Context, workspaceID, connectorID string) error
+	RenewConnectorSecret(ctx context.Context, workspaceID, connectorID string, was, sealed []byte, keyID string) (bool, error)
 	DeferConnectorAccountCheck(ctx context.Context, workspaceID, connectorID string, checkedAt time.Time) error
 	DeleteConnectorAccountPurge(ctx context.Context, id string) error
 	RetryConnectorAccountPurge(ctx context.Context, id, lastError string, after time.Duration) error
@@ -809,12 +816,23 @@ type Store interface {
 	SpendFoundryGmailState(ctx context.Context, workspaceID, userID, stateHash string) (*model.GmailState, error)
 	ConnectFoundryGmail(ctx context.Context, c model.GmailConnection, seal func(id string) (model.GmailLive, error)) (stored, replaced *model.GmailAccount, err error)
 	EndFoundryGmailAccount(ctx context.Context, a *model.GmailAccount) error
+	EndFoundryGmailSending(ctx context.Context, a *model.GmailAccount) error
 	RemoveFoundryGmailAccount(ctx context.Context, workspaceID, userID string) (*model.GmailAccount, error)
 	SweepFoundryGmail(ctx context.Context, limit int) (int, error)
 	// What Google asks a person before a read: a turn asks it, and the
 	// answers turn takes it (CreateFoundryAgentTurn keeps the answers).
 	AskFoundryGmail(ctx context.Context, workerID string, approval model.GmailApproval, messages []model.FoundryAgentMessage, keep int) error
 	TakeFoundryGmailApproval(ctx context.Context, turnID, workerID string) (*model.GmailApproval, error)
+	// The emails Founder drafts: its turn writes them, and a Send of their
+	// person's holds one until it ends (foundry_gmail_drafts.go).
+	CreateFoundryGmailDraft(ctx context.Context, workerID string, w model.GmailDraftWrite) (*model.GmailDraft, error)
+	RedraftFoundryGmailDraft(ctx context.Context, workerID string, w model.GmailDraftWrite) (*model.GmailDraft, error)
+	StartFoundryGmailSend(ctx context.Context, workspaceID, userID, id string,
+		email func(held *model.GmailDraft) (sealed model.GmailSealed, changed bool, err error)) (held, sending *model.GmailDraft, err error)
+	KeepFoundryGmailDraftID(ctx context.Context, id string, started time.Time, googleID string) error
+	EndFoundryGmailSend(ctx context.Context, id string, started time.Time, end model.GmailSendEnd) error
+	CloseFoundryGmailDraft(ctx context.Context, workspaceID, userID, id string,
+		email func(held *model.GmailDraft) (model.GmailSealed, error)) (*model.GmailDraft, error)
 	// PurgeFoundryGmail deletes a deleted workspace's Gmail sign-ins; its
 	// host calls it when it deletes the workspace.
 	PurgeFoundryGmail(ctx context.Context, workspaceID string) error

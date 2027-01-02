@@ -82,10 +82,15 @@ type people struct {
 	roles map[string]ports.Role
 	err   error
 	asked func()
+	name  string
+	// nameless fails the reads of a name.
+	nameless error
 }
 
-func (people) MayManageAI(context.Context, string, string) bool    { return false }
-func (people) DisplayName(context.Context, string) (string, error) { return "", nil }
+func (people) MayManageAI(context.Context, string, string) bool { return false }
+func (p people) DisplayName(context.Context, string) (string, error) {
+	return p.name, p.nameless
+}
 func (p people) Member(_ context.Context, _, userID string) (ports.Member, error) {
 	if p.asked != nil {
 		p.asked()
@@ -222,6 +227,31 @@ func TestConnected(t *testing.T) {
 	assert.True(t, f.mail.Offered("ws-1"))
 	assert.False(t, f.mail.Offered("ws-2"))
 	assert.False(t, gmailuser.Mail{}.Offered("ws-1"), "an empty list is no one")
+}
+
+// Founder drafts for someone only while foundry.gmail.send is on, signed with
+// their name where they have one that isn't their email.
+func TestConnectedDrafts(t *testing.T) {
+	for name, c := range map[string]struct {
+		send   bool
+		people people
+		want   agent.MailAccount
+	}{
+		"off":              {people: people{name: "Ada Lovelace"}, want: agent.MailAccount{}},
+		"on":               {send: true, people: people{name: " Ada\n Love\u200blace "}, want: agent.MailAccount{Name: "Ada Lovelace", Drafts: true}},
+		"an email for one": {send: true, people: people{name: "ada@example.com"}, want: agent.MailAccount{Drafts: true}},
+		"no one to ask":    {send: true, people: people{name: "Ada", nameless: errors.New("down")}, want: agent.MailAccount{Drafts: true}},
+		"none, so no name": {send: true, want: agent.MailAccount{Drafts: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.mail.Workspaces.Send, f.mail.People = c.send, c.people
+			got, err := f.mail.Connected(context.Background(), "ws-1", "user-ada")
+			require.NoError(t, err)
+			c.want.ID, c.want.Address = "gmail-1", "ada@example.com"
+			assert.Equal(t, c.want, got)
+		})
+	}
 }
 
 func TestWhoMayStillBeReadAs(t *testing.T) {

@@ -37,6 +37,11 @@ type accountChecks interface {
 	MarkConnectorAccountChecked(ctx context.Context, workspaceID, connectorID string) error
 }
 
+// secretRenewals stores the refresh tokens providers renew during a sync.
+type secretRenewals interface {
+	RenewConnectorSecret(ctx context.Context, workspaceID, connectorID string, was, sealed []byte, keyID string) (bool, error)
+}
+
 // Credentials opens a connector's credential: the key sealed in its row, or,
 // for a connector with an account (connected by signing in), a token its
 // host's broker vends, asked for at each use and held in memory only, never
@@ -48,6 +53,9 @@ type Credentials struct {
 	Accounts ports.ProviderAccounts
 	// Checked records each token the broker vends; nil records none.
 	Checked accountChecks
+	// Renewals stores the refresh token a provider renews as a keyed
+	// connector signs in (Source.KeepSecret); nil stores none, as at a test.
+	Renewals secretRenewals
 	// SlackApps opens the installs of Helix's Slack app that Slack
 	// connectors read through; nil where foundry.slack.feed is off.
 	SlackApps SlackApps
@@ -79,6 +87,23 @@ func (c Credentials) Source(ctx context.Context, conn *model.Connector) (connect
 			return src, fmt.Errorf("open connector %s credential: %w", conn.ID, err)
 		}
 		src.Secret = string(secret)
+		if c.Renewals != nil {
+			was := conn.SecretCiphertext
+			src.KeepSecret = func(ctx context.Context, secret string) {
+				sealed, keyID, err := c.Keys.Seal([]byte(secret), connector.SecretContext(conn.ID))
+				if err == nil {
+					var renewed bool
+					// Another stored secret than was is one a person entered
+					// since: it stays, whatever this read renews.
+					if renewed, err = c.Renewals.RenewConnectorSecret(ctx, conn.WorkspaceID, conn.ID, was, sealed, keyID); renewed {
+						was = sealed
+					}
+				}
+				if err != nil {
+					log.From(ctx).Warn("store a renewed credential failed", "connector", conn.ID, "err", err)
+				}
+			}
+		}
 		return src, nil
 	}
 	credential, err := c.Token(ctx, conn)

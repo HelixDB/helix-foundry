@@ -162,6 +162,12 @@
         "ontologies"
       ]
     },
+    "FoundryService_CloseFoundryGmailDraft": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
     "FoundryService_CompleteFoundryDocumentUpload": {
       "need": "edit",
       "areas": [
@@ -586,6 +592,12 @@
     },
     "FoundryService_GetFoundryGmail": {
       "need": "free"
+    },
+    "FoundryService_GetFoundryGmailDraft": {
+      "need": "view",
+      "areas": [
+        "founder"
+      ]
     },
     "FoundryService_GetFoundryLoad": {
       "need": "view",
@@ -1098,6 +1110,12 @@
       ]
     },
     "FoundryService_SendFoundryAgentMessage": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_SendFoundryGmailDraft": {
       "need": "edit",
       "areas": [
         "founder"

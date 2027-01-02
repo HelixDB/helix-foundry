@@ -26,6 +26,7 @@ import { partnerAppRoutes } from "./partner-apps";
 import { relayRoutes } from "./relay";
 import { slackRoutes } from "./slack";
 import { gmailRoutes } from "./gmail";
+import { gmailDraftRoutes } from "./gmail-drafts";
 import { loadRoutes } from "./loads";
 import { ontologiesRoutes } from "./ontologies";
 import { ontologyRoutes } from "./ontology";
@@ -94,6 +95,7 @@ export const routes: MockRoute[] = [
   ...directoryRoutes,
   ...slackRoutes,
   ...gmailRoutes,
+  ...gmailDraftRoutes,
   ...relayRoutes,
   ...partnerAppRoutes,
 ].map((route) => audited(guarded(roled(planned(route)))));

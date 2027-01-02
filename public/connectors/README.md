@@ -67,6 +67,11 @@ Brand guidelines: https://about.google/brand-resource-center/brand-elements/
 Source: https://github.com/simple-icons/simple-icons
 License: https://creativecommons.org/publicdomain/zero/1.0/
 
+Gmail icon (the mark introduced in 2020), full colour, from Wikimedia Commons' copy of Google's file, unmodified artwork in Google's blue, green, yellow and reds, which read on both themes, so it has no dark variant. It marks an email Founder drafted.
+Brand guidelines: https://about.google/brand-resource-center/brand-elements/
+Source: https://commons.wikimedia.org/wiki/File:Gmail_icon_(2020).svg
+Used to name the integration (nominative use); the mark belongs to its owner.
+
 Databuddy logomark from its brand assets, unmodified: `databuddy.svg` is its black logomark and `databuddy-dark.svg` its white one.
 Source: https://www.databuddy.cc/brand/logomark/black.svg and https://www.databuddy.cc/brand/logomark/white.svg
 

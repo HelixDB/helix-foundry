@@ -53,6 +53,8 @@ type memoryStore struct {
 	// checked counts the tokens vended.
 	breaks  []string
 	checked int
+	// renewErr fails every renewed credential's store.
+	renewErr error
 	// discarded are the cursors a sync of an older account generation
 	// wrote, which the store dropped.
 	discarded []string
@@ -143,6 +145,18 @@ func (m *memoryStore) BreakConnectorAccount(_ context.Context, _, connectorID st
 func (m *memoryStore) MarkConnectorAccountChecked(context.Context, string, string) error {
 	m.checked++
 	return nil
+}
+
+func (m *memoryStore) RenewConnectorSecret(_ context.Context, workspaceID, connectorID string, was, sealed []byte, keyID string) (bool, error) {
+	if m.renewErr != nil {
+		return false, m.renewErr
+	}
+	c := m.connectors[connectorID]
+	if c == nil || c.WorkspaceID != workspaceID || !bytes.Equal(c.SecretCiphertext, was) {
+		return false, nil
+	}
+	c.SecretCiphertext, c.SecretKeyID = sealed, keyID
+	return true, nil
 }
 
 func (m *memoryStore) WorkspaceDeleting(_ context.Context, id string) (bool, error) {
@@ -1953,11 +1967,11 @@ func TestSyncerChanges(t *testing.T) {
 			}
 		}
 	})
-	// A new followed table that fails alone would leave nothing saying the
-	// cursor covers it, and every later sync would read in full, so it
-	// fails the sync for good, as before tables failed alone.
-	t.Run("fails for good when a new table it follows goes over a limit", func(t *testing.T) {
+	// A new followed table over a limit has no row to say the cursor covers
+	// it, so the cursor says it was tried: it is left out and the rest go on.
+	t.Run("leaves out a new table it follows that goes over a limit", func(t *testing.T) {
 		kind := ordersKind(`{"id":1}`)
+		kind.start = json.RawMessage(`{"c":0}`)
 		f := newChangeFixture(t, kind, "pro")
 		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
 			t.Fatal(err)
@@ -1966,11 +1980,42 @@ func TestSyncerChanges(t *testing.T) {
 		kind.rows["items"] = []string{`{"id":1}`, `{"id":2}`, `{"id":3}`}
 		f.syncer.MaxRows = 2
 		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
-		if fl := failure(t, err); !fl.Permanent || fl.TablesFailed || fl.Message != "table items has more than 2 rows, the most one table may hold" {
+		if fl := failure(t, err); fl.Permanent || !fl.TablesFailed ||
+			fl.Message != "table items has more than 2 rows, the most one table may hold; the other tables synced" {
 			t.Fatalf("failure = %+v", fl)
 		}
 		if res.Mode != model.ConnectorSyncFull || f.store.tables["items"] != nil || f.store.tables["orders"] == nil {
 			t.Fatalf("mode = %s, tables = %v", res.Mode, f.store.tables)
+		}
+		kind.synced = nil
+		res, err = f.syncer.Run(context.Background(), newSync("sync-3"))
+		if fl := failure(t, err); !fl.TablesFailed || res.Mode != model.ConnectorSyncChanges || len(kind.synced) != 0 {
+			t.Fatalf("sync-3: failure = %+v, mode = %s, synced = %v", fl, res.Mode, kind.synced)
+		}
+	})
+	// A change read that follows nothing but a table left out holds nothing
+	// on the source: a replication slot no one reads would fill its disk.
+	t.Run("gives back what it held once the only table it follows is left out", func(t *testing.T) {
+		kind := ordersKind(`{"id":1}`)
+		kind.start = json.RawMessage(`{"c":0}`)
+		kind.discovery.Tables = []connector.Table{{Name: "items", PrimaryKey: []string{"id"}}, {Name: "orders"}}
+		kind.rows["items"] = []string{`{"id":1}`, `{"id":2}`, `{"id":3}`}
+		f := newChangeFixture(t, kind, "pro")
+		f.syncer.MaxRows = 2
+		for i, released := range []int{0, 1, 1} {
+			if _, err := f.syncer.Run(context.Background(), newSync(fmt.Sprintf("sync-%d", i+1))); !failure(t, err).TablesFailed || len(kind.released) != released {
+				t.Fatalf("sync-%d: err = %v, released = %v", i+1, err, kind.released)
+			}
+		}
+		if kind.starts != 1 || len(connector.FullReadTries(f.store.connectors["conn-1"].ChangeCursor)) != 1 {
+			t.Fatalf("starts = %d, cursor = %s", kind.starts, f.store.connectors["conn-1"].ChangeCursor)
+		}
+		// Its next read, an interval later, holds it again.
+		f.syncer.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+		kind.rows["items"] = kind.rows["items"][:1]
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-4")); err != nil || kind.starts != 2 || len(kind.released) != 1 ||
+			string(f.store.connectors["conn-1"].ChangeCursor) != `{"c":0}` {
+			t.Fatalf("err = %v, starts = %d, released = %v, cursor = %s", err, kind.starts, kind.released, f.store.connectors["conn-1"].ChangeCursor)
 		}
 	})
 	// Only a table whose content moved makes the graphs that read it stale.

@@ -36,18 +36,27 @@ import { tabStorage } from "./sign-ins";
 // while the workspace doesn't offer Gmail shows with Disconnect alone.
 
 /** What connecting means, said before it, each a thing to agree to. */
-const TERMS: readonly [what: string, how: string][] = [
-  [
-    "It only reads",
-    "Founder searches and reads your email when you ask about it. It can’t send, change or delete any.",
-  ],
+const terms = (sends: boolean): readonly [what: string, how: string][] => [
+  sends
+    ? [
+        "It can’t send by itself",
+        "Founder reads your email when you ask, and can draft one. Only you can send it, by pressing Send. Foundry then saves it in your Gmail drafts and sends it from there. It changes nothing else.",
+      ]
+    : [
+        "It only reads",
+        "Founder searches and reads your email when you ask about it. It can’t send, change or delete any.",
+      ],
   [
     "Only you can use it",
     "Nobody else here can, not even the workspace’s owners.",
   ],
   [
-    "Your email isn’t stored",
-    "Foundry keeps Founder’s answers, how many emails it found and links that open them in Gmail. If Google asks you to approve a read, Foundry keeps its question, encrypted, until you answer, for a day at most.",
+    sends ? "What Foundry keeps" : "Your email isn’t stored",
+    `Foundry keeps Founder’s answers, how many emails it found and links that open them in Gmail. If Google asks you to approve a read${sends ? " or an email you send" : ""}, Foundry keeps its question, encrypted, until you answer, for a day at most.${
+      sends
+        ? " A draft, with the email it answers, is kept, encrypted, until you send it, or for up to 30 days after its last change. After you send it, Foundry keeps only who it went to, its subject and a link, for up to 30 days."
+        : ""
+    }`,
   ],
   [
     "An AI model reads it",
@@ -84,7 +93,7 @@ export function GmailPage() {
           ) : view.offer === "offered" ? (
             <Panel title="Connect your Gmail">
               <dl className="dc-gmail-terms">
-                {TERMS.map(([what, how]) => (
+                {terms(view.sendOffered).map(([what, how]) => (
                   <div key={what}>
                     <dt>{what}</dt>
                     <dd>{how}</dd>
@@ -206,6 +215,7 @@ function Kept({ view }: { view: Extract<GmailView, { kind: "kept" }> }) {
             Signing in to another Google account deletes the chats that read
             this one.
           </p>
+          {/* The WFE asks for sending too if they had allowed it. */}
           <Connect label="Sign in again" />
         </>
       )}

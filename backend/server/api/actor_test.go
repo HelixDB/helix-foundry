@@ -108,11 +108,12 @@ func TestActorInterceptorRefusals(t *testing.T) {
 	}
 }
 
-// A via only attributes, so any caller but an event source's sender may
+// A via grants nothing, so any caller but an event source's sender may
 // carry one, a credential's grantee (Founder's and Slack's bots) included;
 // one that can't be true is refused: an automation run without
-// VIA_AUTOMATION or the reverse, and VIA_MCP, which hosted names by source.
-// A via this release doesn't know reads as none.
+// VIA_AUTOMATION or the reverse, VIA_MCP, which hosted names by source, and
+// one this release doesn't know, which read as none would be the person
+// themselves.
 func TestActorVia(t *testing.T) {
 	user := ports.Actor{Source: ports.SourceUser, UserID: "user-1", WorkspaceID: "ws-1"}
 	with := func(a ports.Actor, via ports.Via, run string) ports.Actor {
@@ -153,8 +154,8 @@ func TestActorVia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, err := arrive(metadata.NewOutgoingContext(context.Background(), metadata.Pairs(actorKey, string(raw))), foundryv1.FoundryService_GetFoundryAI_FullMethodName)
-	if err != nil || got.Via != ports.ViaUnspecified {
+	if got, _, err := arrive(metadata.NewOutgoingContext(context.Background(), metadata.Pairs(actorKey, string(raw))),
+		foundryv1.FoundryService_GetFoundryAI_FullMethodName); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("an unknown via arrived as %v, %v", got.Via, err)
 	}
 	for via := ports.ViaUnspecified; via <= ports.ViaMCP; via++ {

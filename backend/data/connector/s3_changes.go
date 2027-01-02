@@ -198,9 +198,7 @@ func (k *s3Kind) appendRows(ctx context.Context, sess *s3Session, t Table, added
 				Partitions: filesource.Partitions(strings.TrimPrefix(o.Key, sess.settings.Prefix))})
 		}
 	}
-	lim := filesource.DefaultLimits
-	lim.MaxDecompressedBytes = 2 * k.opts.MaxTableBytes
-	schema, err := filesource.Append(ctx, columns, t.PrimaryKey, earlier, files, lim)
+	schema, err := filesource.Append(ctx, columns, t.PrimaryKey, earlier, files, k.limits(sess.settings))
 	if errors.Is(err, filesource.ErrAppendChanged) {
 		return "the new files change the table's columns or key", nil
 	}

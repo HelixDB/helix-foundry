@@ -21,6 +21,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/automation"
+	"github.com/helixdb/helix-foundry/backend/gmail/gmaildraft"
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/integration"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
@@ -140,6 +141,8 @@ func agentRefusal(workspaceID string, err error) (error, bool) {
 		foundrymodel.FoundryAgentSlackSearched: "FOUNDRY_AGENT_THREAD_SLACK_SEARCHED",
 		// A Slack turn in a thread that read someone's own Gmail.
 		foundrymodel.FoundryAgentMailRead: "FOUNDRY_AGENT_THREAD_MAIL_READ",
+		// A message brings an older version of an email Founder drafted.
+		foundrymodel.FoundryAgentDraftChanged: "FOUNDRY_GMAIL_DRAFT_CHANGED",
 	}[r.Reason]
 	if r.Reason == foundrymodel.FoundryAgentPerHour {
 		return status.Error(codes.ResourceExhausted, r.Detail), true
@@ -159,7 +162,9 @@ func agentRefusal(workspaceID string, err error) (error, bool) {
 // and its event hold none. The same client token
 // returns the turn it queued. A message on the site to a busy thread is held
 // (the store's CreateFoundryAgentTurn), at most 5 a thread
-// (FOUNDRY_AGENT_QUEUE_FULL). A thread a helper runs is refused while no
+// (FOUNDRY_AGENT_QUEUE_FULL). One that brings the thread's open emails as
+// their person left them (gmailDraftEdits) keeps those with it. A thread a
+// helper runs is refused while no
 // helper that runs it is online; one Foundry's worker runs, while the
 // workspace's model can't run. A grantee's page context keeps only what its
 // grants show (granteePage), and it relays no generation's answers: an owner
@@ -233,6 +238,9 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		return nil, status.Error(codes.InvalidArgument, "slack_user_id is a Slack user's id, on a Slack turn only")
 	default:
 		t.Slack = &foundrymodel.FoundryAgentTurnSlack{UserID: slackUser, Private: req.GetSlackPrivate()}
+	}
+	if t.GmailDrafts, err = s.gmailDraftEdits(ctx, req); err != nil {
+		return nil, err
 	}
 	var first json.RawMessage
 	// answered is the turn the answers answer, and choices the person's
@@ -401,6 +409,8 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		return s.agentTurnResponse(ctx, raced)
 	case errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Error(codes.NotFound, "thread not found")
+	case errors.Is(err, gmaildraft.ErrEmail):
+		return nil, status.Error(codes.InvalidArgument, err.Error())
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "queue the message: %v", err)
 	}

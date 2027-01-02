@@ -5,17 +5,19 @@ import { LoaderCircle, Mail, TriangleAlert } from "lucide-react";
 import { ButtonLink, EmptyState, Page, PageHeader, useTitle } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
+import { forgetGoneMail } from "../agent/gmail-draft-api";
 import { clearSlackReturn, readSlackReturn } from "../workspace/slack-return";
 import {
   GMAIL_FAILURE_COPY,
   clearGmailConnect,
   finishGmail,
   forgetChats,
-  gmailConnectWorkspace,
+  gmailConnect,
   gmailFailed,
   gmailFailureCopy,
   gmailQuery,
   googleFailure,
+  type GmailBackState,
 } from "./gmail-api";
 import { tabStorage } from "./sign-ins";
 
@@ -24,9 +26,10 @@ import { tabStorage } from "./sign-ins";
 // carried was moved into this tab, and the URL made bare, before the app
 // made any call (the root layout's SLACK_RETURN_BOOT). Google's return names
 // no workspace, so Start kept the one it was for in this tab too
-// (gmailConnectWorkspace). Here it is finished once (a ref keeps
-// <StrictMode>'s second effect from spending the state again), then the page
-// goes to Connectors › Gmail in that workspace. A refusal is said in place,
+// (gmailConnect). Here it is finished once (a ref keeps <StrictMode>'s second
+// effect from spending the state again), then the page goes to Connectors ›
+// Gmail in that workspace, or back to the email Founder drafted whose Send
+// asked for it, which is told whether Google lets Foundry send. A refusal is said in place,
 // in fixed words; Google's own ?error= is told to the WFE, which spends the
 // state, and never echoed.
 
@@ -39,14 +42,16 @@ type Phase =
 export function GmailConnectedPage() {
   const navigate = useNavigate(),
     qc = useQueryClient(),
-    { notify } = useWorkspace();
+    { notify, user } = useWorkspace();
   const [kept] = useState(() => {
       const ret = readSlackReturn(tabStorage(), [
           "gmail_connected",
           "gmail_error",
         ]),
-        ws = gmailConnectWorkspace(tabStorage());
-      return ret && ws ? { ret, ws } : null;
+        connect = gmailConnect(tabStorage());
+      return ret && connect
+        ? { ret, ws: connect.workspaceId, back: connect.back }
+        : null;
     }),
     [phase, setPhase] = useState<Phase>(
       !kept
@@ -67,7 +72,7 @@ export function GmailConnectedPage() {
     clearSlackReturn(tabStorage());
     clearGmailConnect(tabStorage());
     if (!kept) return;
-    const { ret, ws } = kept;
+    const { ret, ws, back } = kept;
     if (ret.kind === "gmail_error") {
       // Told with its state, which that spends (and reported there); the
       // page says it already.
@@ -82,8 +87,23 @@ export function GmailConnectedPage() {
       (view) => {
         qc.setQueryData(gmailQuery(ws).queryKey, view);
         // Another Google account's sign-in deleted the chats that read the
-        // one before.
+        // one before, and the emails drafted in them.
         forgetChats(qc, ws);
+        void forgetGoneMail(qc, ws, user.id);
+        if (back) {
+          const to = new URL(back.path, window.location.origin);
+          to.searchParams.set("workspace", ws);
+          navigate(to.pathname + to.search, {
+            replace: true,
+            state: {
+              gmailDraft: {
+                id: back.draftId,
+                sends: view.kind === "kept" && view.sends,
+              },
+            } satisfies GmailBackState,
+          });
+          return;
+        }
         notify("Founder can read your Gmail now");
         navigate(`${paths.dataGmail()}?workspace=${encodeURIComponent(ws)}`, {
           replace: true,
@@ -93,8 +113,12 @@ export function GmailConnectedPage() {
     );
   }, []);
   const back = (
-    <ButtonLink size="sm" variant="primary" to={paths.dataGmail()}>
-      Back to Gmail
+    <ButtonLink
+      size="sm"
+      variant="primary"
+      to={kept?.back?.path ?? paths.dataGmail()}
+    >
+      {kept?.back ? "Back to your draft" : "Back to Gmail"}
     </ButtonLink>
   );
   return (

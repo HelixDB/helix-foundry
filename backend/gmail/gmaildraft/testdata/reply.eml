@@ -1,0 +1,26 @@
+MIME-Version: 1.0
+From: Ada <ada@work.example.com>
+To: maya@supplier.example
+Subject: Re: Renewal
+In-Reply-To: <18f3@mail.example.com>
+References: <18f3@mail.example.com>
+Content-Type: multipart/mixed; boundary="----=_Part_1_2.3"
+
+------=_Part_1_2.3
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><div dir=3D"auto">Draft reply, first line.<br/><br/>Second para=
+graph.</div></body></html><br><div class=3D"gmail_extra"><div>On Fri, Jan 0=
+1, 2027 07:20 PM, Foundry test &lt;maya@supplier.example&gt; wrote:<br><blo=
+ckquote class=3D"gmail_quote" style=3D"margin:0 0 0 .8ex;border-left:1px #c=
+cc solid;padding-left:1ex;"><div><p>Hi,</p><p>Here is the <b>test</b> quote=
+: <a href=3D"https://links.example/L0/https:%2F%2Fexample.com%2Fplan%3Futm=
+=3D1/abc=3D473" target=3D"_blank">see the plan</a>.</p><table><tr><th>Item<=
+/th><th>Price</th></tr><tr><td>Desk</td><td>10</td></tr></table><p>Thanks,<=
+br>Foundry test</p><img src=3D"https://ci3.googleusercontent.com/meips/abc=
+=3Ds0-d-e1-ft#https://example.com/p.png" alt=3D"logo" width=3D"1"><img alt=
+=3D"" src=3D"https://ci3.googleusercontent.com/meips/abc=3Ds0-d-e1-ft#https=
+://links.example/I0/abc=3D473" style=3D"display:none;width:1px;height:1px">
+</div></blockquote></div></div>
+------=_Part_1_2.3--

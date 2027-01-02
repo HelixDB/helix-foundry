@@ -16,6 +16,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/gmail"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
@@ -44,7 +45,10 @@ import (
 //
 // What stays is the conversation itself: the person's words, Founder's
 // answers and the searches it wrote. The store erases it with the sign-in,
-// or 30 days after its first read.
+// or 30 days after its first read. A reply Founder drafts also keeps the text
+// of the email it answers, sealed in its own row (mail_draft.go), until it is
+// sent or closed: it goes with the chat and the sign-in too, or 30 days after
+// it last changed.
 
 const (
 	// toolMailSearch searches the turn's person's Gmail.
@@ -54,7 +58,7 @@ const (
 )
 
 // mailThreadTools are all a thread that read mail may use.
-var mailThreadTools = map[string]bool{toolMailSearch: true, toolMailRead: true, toolAskPerson: true}
+var mailThreadTools = map[string]bool{toolMailSearch: true, toolMailRead: true, toolMailDraft: true, toolAskPerson: true}
 
 const (
 	maxMailSearchesPerTurn = 5
@@ -76,10 +80,14 @@ const (
 // ErrMailNotConnected is a person with no live Gmail sign-in.
 var ErrMailNotConnected = errors.New("agent: the person hasn't connected their Gmail")
 
-// MailAccount is a person's Gmail sign-in: its id, and the address it reads.
+// MailAccount is a person's Gmail sign-in: its id, and the address it reads;
+// their own name, "" when Foundry has none; and whether Founder may draft
+// emails for them (foundry.gmail.send), whatever Google lets them send yet.
 type MailAccount struct {
 	ID      string
 	Address string
+	Name    string
+	Drafts  bool
 }
 
 // MailRefusal is a read Google or Foundry refused. Message is fixed words the
@@ -96,6 +104,7 @@ func (r MailRefusal) Unwrap() error { return r.Cause }
 // Mail is Founder's live reading of one person's own Gmail; gmailuser.Mail,
 // the Runner's nil while foundry.gmail lists no workspace. Each read asks
 // again whether accountID is still userID's sign-in and they still a member.
+// It has nothing that saves or sends an email, and gains nothing that does.
 type Mail interface {
 	// Offered reports whether foundry.gmail lists workspaceID.
 	Offered(workspaceID string) bool
@@ -141,8 +150,9 @@ func (*mailReader) isMailOffer()      {}
 // sign-in than the person's now. mailOnSite in Slack, a direct message with
 // the app too, and on the site in a thread Slack started, which Slack's next
 // turn would go on with. A store that can't tell offers none.
-func offeredMail(ctx context.Context, mail Mail, db Store, turn *model.FoundryAgentTurn, thread *model.FoundryAgentThread, source ai.Source, marked *atomic.Bool) mailOffer {
+func (r *Runner) offeredMail(ctx context.Context, turn *model.FoundryAgentTurn, thread *model.FoundryAgentThread, source ai.Source, marked *atomic.Bool) mailOffer {
 	person, ok := turn.Principal.(model.AgentPerson)
+	mail := r.Mail
 	if mail == nil || !ok || turn.Kind == model.FoundryAgentTurnAutomation || thread.Kind != model.FoundryAgentThreadChat || turn.ReadOnly ||
 		source != ai.SourceHelix || !mail.Offered(turn.WorkspaceID) {
 		return mailOff{}
@@ -162,11 +172,16 @@ func offeredMail(ctx context.Context, mail Mail, db Store, turn *model.FoundryAg
 	case thread.MailRead != nil && thread.MailRead.AccountID != account.ID:
 		return mailOff{}
 	}
-	return &mailReader{mail: mail, db: db, turn: turn, userID: person.UserID, account: account, marked: marked}
+	reader := &mailReader{mail: mail, db: r.DB, turn: turn, userID: person.UserID, account: account, marked: marked, keys: r.Keys, workerID: r.WorkerID}
+	if account.Drafts {
+		reader.drafts = &mailDrafts{answering: map[string]mailAnswer{}, open: map[string]string{}, fresh: map[string]bool{}}
+	}
+	return reader
 }
 
-// mailReader is toolMailSearch and toolMailRead for one turn of a person
-// signed in as account (offeredMail).
+// mailReader is toolMailSearch, toolMailRead and, where the person may be
+// drafted emails, toolMailDraft for one turn of a person signed in as account
+// (offeredMail).
 type mailReader struct {
 	mail    Mail
 	db      Store
@@ -182,6 +197,11 @@ type mailReader struct {
 	refused atomic.Bool
 	// call is the call running, which runTools and resend set before each.
 	call atomic.Pointer[mailCall]
+	// drafts is what the attempt knows of the chat's drafts, nil when
+	// toolMailDraft isn't offered; keys seals them, under workerID's lease.
+	drafts   *mailDrafts
+	keys     *secretbox.Keyring
+	workerID string
 }
 
 // mailCall is one call of a mail tool: the person's answer it carries, nil
@@ -243,8 +263,8 @@ const (
 // (rereads).
 const mailNotKept = "[What Gmail returned isn't kept: search or read again if you need it. What it was:]"
 
-// register adds both tools to server.
-func (m *mailReader) register(server *mcp.Server) {
+// register adds its tools to server.
+func (m *mailReader) register(server *mcp.Server) error {
 	mcp.AddTool(server, &mcp.Tool{Name: toolMailSearch, Title: "Search Gmail",
 		Description: "Search the person's own Gmail live, as them. Each thread comes with its newest message's date, people, subject and first words, " +
 			"and a link. At most 5 searches a message. Once you use it, this conversation can use nothing but the person's mail, for good: " +
@@ -294,6 +314,10 @@ func (m *mailReader) register(server *mcp.Server) {
 			}); why != "" {
 				return mailRefused(why), MailThreadSummary{}, nil
 			}
+			if m.drafts != nil {
+				thread.ID = in.ThreadID
+				m.drafts.remember(thread, m.account.Address)
+			}
 			link := gmail.ThreadLink(m.account.Address, in.ThreadID)
 			text, shown, err := threadText(thread, link, in.Skip)
 			if err != nil {
@@ -305,6 +329,10 @@ func (m *mailReader) register(server *mcp.Server) {
 			}
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, summary, nil
 		})
+	if m.drafts == nil {
+		return nil
+	}
+	return m.registerDraft(server)
 }
 
 // read makes one read of Google, google, for the call running (m.call), once

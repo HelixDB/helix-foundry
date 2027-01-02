@@ -244,6 +244,9 @@ var planNeeds = map[string]PlanNeed{
 	foundryv1.FoundryService_StartFoundryGmail_FullMethodName:                     Open,
 	foundryv1.FoundryService_FinishFoundryGmail_FullMethodName:                    Open,
 	foundryv1.FoundryService_DeleteFoundryGmail_FullMethodName:                    Open,
+	foundryv1.FoundryService_GetFoundryGmailDraft_FullMethodName:                  Open,
+	foundryv1.FoundryService_SendFoundryGmailDraft_FullMethodName:                 Open, // one already drafted, by its person's own Gmail
+	foundryv1.FoundryService_CloseFoundryGmailDraft_FullMethodName:                Open,
 	foundryv1.FoundryEventsService_ReceiveSlackRequest_FullMethodName:             Open,
 	foundryv1.FoundryEventsService_RecordFoundrySlackFeedGaps_FullMethodName:      Open,
 	foundryv1.FoundryService_SetFoundrySlackAccess_FullMethodName:                 Open,

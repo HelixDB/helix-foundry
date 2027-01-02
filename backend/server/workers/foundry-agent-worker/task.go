@@ -320,13 +320,13 @@ func (t *Task) process(ctx context.Context, turn *model.FoundryAgentTurn) {
 // permanent or its attempts are spent, after it says why; else a retry, which
 // gives its attempt back when the worker is stopping or the failure is
 // Uncounted, after the failure's own wait when it has one. The error of a turn whose
-// thread read mail is logged by its class (agent.LogError).
+// thread read mail, or that may draft an email, is logged by its class (agent.LogError).
 func (t *Task) fail(ctx context.Context, turn *model.FoundryAgentTurn, a *agent.Attempt, spent model.FoundryAgentTurnOutcome, err error, stopping bool) {
 	var f *agent.Failure
 	if !errors.As(err, &f) {
 		f = &agent.Failure{Message: "Founder couldn't finish; Helix will retry", Err: err}
 	}
-	if a.MailRead {
+	if a.MailRead || a.MailDrafts {
 		err = agent.LogError(err)
 	}
 	log.From(ctx).Warn("agent turn attempt failed", "permanent", f.Permanent, "stopping", stopping, "err", err)

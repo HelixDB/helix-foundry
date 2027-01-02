@@ -227,6 +227,8 @@ type microsoftAdsClient struct {
 	secret   microsoftAdsSecret
 	token    string
 	expires  time.Time
+	// keep is the source's KeepSecret; nil at a test.
+	keep func(ctx context.Context, secret string)
 }
 
 func (k *microsoftAdsKind) client(src Source) (*microsoftAdsClient, error) {
@@ -238,13 +240,13 @@ func (k *microsoftAdsKind) client(src Source) (*microsoftAdsClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &microsoftAdsClient{kind: k, settings: s, secret: secret}, nil
+	return &microsoftAdsClient{kind: k, settings: s, secret: secret, keep: src.KeepSecret}, nil
 }
 
 // access holds an access token with time left. Microsoft answers each
-// refresh with a new refresh token and leaves the old one valid, so the
-// stored one, which a connector can't replace, works until its own life
-// ends, about 90 days after it was issued.
+// refresh with a new refresh token, good for about 90 days from then, and
+// leaves the old one valid until its own 90 days end. A sync stores each new
+// one, so a connector that syncs never runs out of them.
 func (c *microsoftAdsClient) access(ctx context.Context) error {
 	if c.token != "" && time.Until(c.expires) > entraTokenMargin {
 		return nil
@@ -276,13 +278,23 @@ func (c *microsoftAdsClient) access(ctx context.Context) error {
 	switch {
 	case status == http.StatusOK && reply.AccessToken != "":
 		c.token, c.expires = reply.AccessToken, time.Now().Add(time.Duration(reply.ExpiresIn)*time.Second)
-		c.secret.RefreshToken = cmp.Or(reply.RefreshToken, c.secret.RefreshToken)
+		if reply.RefreshToken == "" || reply.RefreshToken == c.secret.RefreshToken {
+			return nil
+		}
+		c.secret.RefreshToken = reply.RefreshToken
+		if c.keep != nil {
+			secret, err := json.Marshal(c.secret)
+			if err != nil {
+				return fmt.Errorf("encode the Microsoft Ads credentials: %w", err)
+			}
+			c.keep(ctx, string(secret))
+		}
 		return nil
 	case status == http.StatusTooManyRequests:
 		return microsoftAdsLimited(header)
 	case reply.Error == "invalid_grant":
-		return rejectedCredential(c.kind.DisplayName(), nil, "Microsoft no longer accepts the refresh token: one lasts about 90 days, "+
-			"less if it is revoked; get a new refresh token and enter it with the client secret and developer token")
+		return rejectedCredential(c.kind.DisplayName(), nil, "Microsoft no longer accepts the refresh token: it was revoked, "+
+			"or no sync has used it for about 90 days; get a new refresh token and enter it with the client secret and developer token")
 	case reply.Error == "invalid_client" || reply.Error == "unauthorized_client":
 		return rejectedCredential(c.kind.DisplayName(), nil, "Microsoft doesn't accept this application ID and client secret, or the secret expired; check them and enter them again")
 	}

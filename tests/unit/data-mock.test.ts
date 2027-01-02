@@ -6655,8 +6655,12 @@ describe("syncs", () => {
     expect(stripe.discovery.tables[0]).not.toHaveProperty("estimatedRows");
   });
 
-  it("fails a table over the row limit alone, syncing the rest", () => {
-    const c = create(pg({ database: "bigshop" }), "Big shop");
+  // So does a new one a cursor column follows.
+  it.each([
+    ["read in full", {}],
+    ["a cursor column follows", { cursorColumns: { orders: "updated_at" } }],
+  ])("fails a table over the row limit alone: %s", (_, follow) => {
+    const c = create(pg({ database: "bigshop", ...follow }), "Big shop");
     syncOf(c.id);
     vi.advanceTimersByTime(3000);
     const failed = ok<{ connector: Connector }>(
@@ -6675,25 +6679,6 @@ describe("syncs", () => {
       "products",
       "users",
     ]);
-  });
-
-  it("pauses on a new table over the row limit that a cursor column follows", () => {
-    const c = create(
-      pg({ database: "bigshop", cursorColumns: { orders: "updated_at" } }),
-      "Big shop",
-    );
-    syncOf(c.id);
-    vi.advanceTimersByTime(3000);
-    const failed = ok<{ connector: Connector }>(
-      call("GET", `${base()}/connectors/${c.id}`),
-    ).connector;
-    const why =
-      "table orders has more than 2,000,000 rows, the most one table may hold";
-    expect(failed.lastSync).toMatchObject({
-      status: "CONNECTOR_SYNC_STATUS_FAILED",
-      error: why,
-    });
-    expect(failed.schedule?.pausedReason).toBe(why);
   });
 
   it("counts a failed table's kept rows in a partial sync's rows", () => {
@@ -7150,6 +7135,32 @@ describe("S3", () => {
     call("POST", `${base(ws)}/connectors:test`, { config });
   const message = (config: unknown) => refusal(test(config)).message;
 
+  it("reads a file of one object whole in a new connection, and as before in an old one", () => {
+    const whole = (r: unknown) =>
+      (r as { connector: { id: string; config: { s3: unknown } } }).connector;
+    const made = whole(
+      ok(
+        call("POST", `${base()}/connectors`, {
+          name: "Exports",
+          config: viaRole(),
+        }),
+      ),
+    );
+    expect(made.config.s3).toMatchObject({ wholeRecords: true });
+    const edit = (extra: object) =>
+      whole(
+        ok(
+          call("PATCH", `${base()}/connectors/${made.id}`, {
+            config: viaRole(extra),
+          }),
+        ),
+      ).config.s3;
+    expect(edit({ wholeRecords: false })).toMatchObject({
+      wholeRecords: false,
+    });
+    expect(edit({})).toMatchObject({ wholeRecords: false });
+  });
+
   it("checks the settings as Prepare does (M1-M10, M19)", () => {
     const M1 = "enter the bucket name, like acme-exports";
     for (const bucket of [
@@ -7333,6 +7344,7 @@ describe("S3", () => {
         prefix: "e2e/",
         region: "eu-west-2",
         tables: [],
+        wholeRecords: true,
         role: { roleArn: role },
       },
     });
@@ -7397,6 +7409,7 @@ describe("S3", () => {
         prefix: "e2e/",
         region: "eu-west-2",
         tables: ["orders", "customers"],
+        wholeRecords: true,
         keys: {
           accessKeyId: "AKIAEXAMPLE",
           secretAccessKey: "",
@@ -7489,6 +7502,7 @@ describe("S3", () => {
       prefix: "e2e/",
       region: "eu-west-2",
       tables: [],
+      wholeRecords: true,
       role: { roleArn: role },
     });
     // Back to keys: the old key is gone, so the secret is needed again.
