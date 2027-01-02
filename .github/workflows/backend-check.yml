@@ -57,7 +57,7 @@ jobs:
           key: ${{ steps.tools.outputs.cache-primary-key }}
       - run: go build ./...
       # The image's build (Dockerfile): static, with no cgo. foundry-image.yml
-      # builds and starts the image itself when its inputs change.
+      # builds and starts the image itself when the paths it lists change.
       - run: CGO_ENABLED=0 go build -o /dev/null ./cmd/foundry
       - run: go vet ./...
       - name: gofmt
