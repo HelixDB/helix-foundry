@@ -2501,13 +2501,15 @@ func (c *klaviyoClient) list(ctx context.Context, path string, query url.Values,
 	}
 	for target != "" {
 		p, err := c.page(ctx, target)
-		// An events page can time out after hours of paging. Retry that page
-		// once while the sync still has time, keeping its cursor and pacing.
-		if path == "/api/events" && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		// An events page can time out after hours of paging, several times in a
+		// row while Klaviyo is slow. Retry that page as often as fetch retries a
+		// server error while the sync still has time, keeping its cursor and pacing.
+		for attempt := 0; path == "/api/events" && attempt < maxRetries &&
+			errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil; attempt++ {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(retryBackoff(0, "")):
+			case <-time.After(retryBackoff(attempt, "")):
 			}
 			p, err = c.page(ctx, target)
 		}
