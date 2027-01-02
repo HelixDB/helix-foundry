@@ -612,9 +612,19 @@ func TestRateLimitsDeferNeverLose(t *testing.T) {
 }
 
 // The bot's own Limiter holds back a second message in a channel within a
-// second: Slack isn't asked, and the message waits, counting no failure.
+// second: Slack isn't asked, and the message waits, counting no failure. The
+// clock stands still until the wait was seen, however slow the machine.
 func TestChannelLimitDefersTheNextMessage(t *testing.T) {
-	w := newWorld(t, realClock(t))
+	var runs atomic.Bool
+	start := time.Now()
+	w := newWorld(t, func(o *Options) {
+		o.Slack = newClient(t, slack.ClientOptions{BaseURL: o.WebAPI, Now: func() time.Time {
+			if runs.Load() {
+				return time.Now().Add(time.Second)
+			}
+			return start
+		}})
+	})
 	first := w.message(ada, dmAda, ts(1), ts(1), "hello")
 	second := w.message(ada, dmAda, ts(2), ts(2), "and hello")
 	w.handle()
@@ -625,6 +635,7 @@ func TestChannelLimitDefersTheNextMessage(t *testing.T) {
 	assert.Contains(t, held.error.String, "rate limited")
 	assert.Len(t, w.slack.posts("Working"), 1, "the second was never sent")
 
+	runs.Store(true)
 	w.settle()
 	assert.Equal(t, "done", w.row(second).status)
 	assert.Len(t, w.slack.posts("Working"), 2)
