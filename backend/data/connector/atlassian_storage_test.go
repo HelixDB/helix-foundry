@@ -74,6 +74,25 @@ func TestConfluenceMarkdown(t *testing.T) {
 			`<table><tbody><tr><th>Name</th><th>Plan</th></tr><tr><td>Acme</td><td><ac:structured-macro ac:name="status">` +
 				`<ac:parameter ac:name="title">GOLD</ac:parameter></ac:structured-macro></td></tr></tbody></table>`,
 			"| Name | Plan |\n|------|------|\n| Acme | GOLD |"},
+		"a table Markdown can't hold keeps a row a line": {
+			`<table><tbody><tr><th>Item</th><th>Price</th><th>Sizes</th></tr>` +
+				`<tr><td>Bolt</td><td></td><td><ul><li>M4</li><li>M5 | M6</li></ul></td></tr></tbody></table>`,
+			"Item | Price | Sizes\n\nBolt |  | - M4 - M5 \\| M6"},
+		"lists side by side in cells": {
+			`<table><tbody><tr><td><ul><li>fast</li></ul></td><td><ul><li>slow</li></ul></td></tr>` +
+				`<tr><td><ul><li>small</li></ul></td><td>none</td></tr></tbody></table>`,
+			"- fast | - slow\n\n- small | none"},
+		"a pipe in a cell's code": {
+			`<table><tbody><tr><td>Check a|b</td><td><ul><li><code>ps aux | grep api</code></li></ul></td></tr></tbody></table>`,
+			"Check a\\|b | - `ps aux | grep api`"},
+		"a heading and a panel in cells": {
+			`<table><tbody><tr><td><h3>Bolt</h3></td><td>Costs 100</td></tr><tr><td>Owner</td><td><ac:structured-macro ac:name="info">` +
+				`<ac:parameter ac:name="title">Note</ac:parameter><ac:rich-text-body><p>Ask Ada</p></ac:rich-text-body></ac:structured-macro></td></tr></tbody></table>`,
+			"Bolt | Costs 100\n\nOwner | **Note** Ask Ada"},
+		"a table in a cell keeps its lines": {
+			`<table><tbody><tr><td>A</td><td><table><tbody><tr><th align="left">K</th></tr><tr><td>1</td></tr></tbody></table></td></tr>` +
+				`<tr><td>B</td><td><table><tbody><tr><td>x</td><td><ul><li>y</li></ul></td></tr><tr><td>z</td><td></td></tr></tbody></table></td></tr></tbody></table>`,
+			"A | \n\n| K |\n|:--|\n| 1 |\n\nB | \n\nx | - y\n\nz |"},
 		"an ADF panel and its fallback": {
 			`<ac:adf-extension><ac:adf-node type="panel"><ac:adf-attribute key="panel-type">note</ac:adf-attribute><ac:adf-content>` +
 				`<p>Noted.</p></ac:adf-content></ac:adf-node><ac:adf-fallback><div><p>Noted.</p></div></ac:adf-fallback></ac:adf-extension>` +

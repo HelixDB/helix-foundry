@@ -4338,8 +4338,8 @@ export function documentStreams(
               .filter((p) => spaces.includes(p.space))
               .map((p) => ({
                 externalId: p.id,
-                // atlassian_confluence.go's version: "2|" and the page's version number.
-                version: `2|${p.version}`,
+                // atlassian_confluence.go's version: "3|" and the page's version number.
+                version: `3|${p.version}`,
                 at: p.modifiedAt,
                 title: p.title,
                 url: `${s.atlassian.siteUrl}/wiki/spaces/${p.space}/pages/${p.id}`,
