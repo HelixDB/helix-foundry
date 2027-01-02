@@ -303,6 +303,69 @@ func TestMicrosoft365TeamsMarkdown(t *testing.T) {
 // m365TeamsTables are the Teams tables.
 var m365TeamsTables = []string{"teams", "team_members", "channels", "channel_members", "messages", "channel_days"}
 
+// A forwarded message's words are in its attachment alone, as in Graph's
+// "Get a chat message with a forwarded message" example.
+func TestMicrosoft365TeamsForwarded(t *testing.T) {
+	var m m365Message
+	if err := json.Unmarshal([]byte(`{"createdDateTime":"2026-11-18T09:00:00Z",`+
+		`"from":{"user":{"displayName":"Ada"}},`+
+		`"body":{"contentType":"html","content":"<p>FYI</p><attachment id=\"17\"></attachment>"},`+
+		`"attachments":[{"id":"17","contentType":"forwardedMessageReference",`+
+		`"content":"{\"originalMessageContent\":\"\\n<p>Initech signs Monday.</p>\\n\"}"}]}`), &m); err != nil {
+		t.Fatal(err)
+	}
+	var line strings.Builder
+	m365TeamsLine(&line, "", "", m, "2026-11-18")
+	if want := "**Ada** 09:00: FYI\n\n> Initech signs Monday.\n"; line.String() != want {
+		t.Errorf("line = %q, want %q", line.String(), want)
+	}
+	// Forwarded without a word of the sender's, it is still a quote.
+	m.Body.Content = `<attachment id="17"></attachment>`
+	for _, at := range []struct{ bullet, indent, want string }{
+		{"", "", "**Ada** 09:00:\n\n> Initech signs Monday.\n"},
+		{"  - ", "    ", "  - **Ada** 09:00:\n\n    > Initech signs Monday.\n"},
+	} {
+		line.Reset()
+		m365TeamsLine(&line, at.bullet, at.indent, m, "2026-11-18")
+		if line.String() != at.want {
+			t.Errorf("line = %q, want %q", line.String(), at.want)
+		}
+	}
+	// One of an image alone leaves nothing.
+	words := m.Attachments[0].Content
+	m.Attachments[0].Content = `{"originalMessageContent":"<p><img src=\"x\"></p>"}`
+	if got := m.text(); got != "" {
+		t.Errorf("text of a forwarded image = %q", got)
+	}
+	m.Attachments[0].Content = words
+	// A thread keeps what it forwards and drops other attachments.
+	card := m365Attachment{ID: "c", ContentType: "application/vnd.microsoft.card.adaptive", Content: "{}"}
+	reply := m
+	m.ID, reply.ID = "1", "2"
+	m.Attachments, reply.Attachments = []m365Attachment{card, m.Attachments[0]}, []m365Attachment{m.Attachments[0], card}
+	m.Replies = []m365Message{reply}
+	thread, err := (*m365Client)(nil).thread(context.Background(), m365Channel{}, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = thread.root
+	if len(m.Attachments) != 1 || len(thread.replies) != 1 || len(thread.replies[0].Attachments) != 1 || m.text() != thread.replies[0].text() || m.text() != "> Initech signs Monday." {
+		t.Errorf("thread = %+v", thread)
+	}
+	// A tag left open in the forwarded words doesn't take the sender's.
+	m.Body.Content = `<p>FYI</p><attachment class="x" id='17'></attachment><p>Call me</p>`
+	m.Attachments[0].Content = `{"originalMessageContent":"<p>Signed</p></blockquote><b>now<!--"}`
+	if got, want := m.text(), "FYI\n\n> Signed\n> \n> **now**\n\nCall me"; got != want {
+		t.Errorf("text = %q, want %q", got, want)
+	}
+	// A file's place leaves nothing, in the middle of a line too.
+	m.Attachments[0].ContentType = "reference"
+	m.Body.Content = `<p><b>See <attachment id="17"></attachment> here</b></p>`
+	if got, want := m.text(), "**See here**"; got != want {
+		t.Errorf("text with a file = %q, want %q", got, want)
+	}
+}
+
 func TestMicrosoft365TeamsSync(t *testing.T) {
 	m365TeamsClock(t, "2026-11-20T12:00:00Z")
 	f := &m365Fake{}
