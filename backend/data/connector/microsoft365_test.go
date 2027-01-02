@@ -17,6 +17,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"golang.org/x/text/encoding/unicode"
 )
 
 const (
@@ -697,6 +698,29 @@ func m365Sync(t *testing.T, k *m365Kind, src Source, docs DocumentWriter, names 
 	}
 	_, err := k.SyncPass(context.Background(), src, tables, rows, docs)
 	return sinks, err
+}
+
+// A text file saved as UTF-16 reads as its words, under a version that reads
+// it again.
+func TestMicrosoft365UTF16Text(t *testing.T) {
+	for _, order := range []unicode.Endianness{unicode.LittleEndian, unicode.BigEndian} {
+		body, err := unicode.UTF16(order, unicode.UseBOM).NewEncoder().String("Ship Café\t계약\r\n€5\r\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := &m365Fake{}
+		k := m365At(t, f)
+		m365Tenant(f)
+		f.routes["/drives/b!ada/items/i-plan/content"] = m365OK(body)
+		docs := &googleDocs{}
+		if _, err := m365Sync(t, k, m365Source(true), docs); err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(docs.puts, func(d Document) bool { return d.ExternalID == "b!ada:i-plan" })
+		if i < 0 || !strings.HasSuffix(string(docs.puts[i].Text), " UTC\n\nShip Café\t계약\n€5\n") || !strings.HasPrefix(docs.puts[i].Version, "2|") {
+			t.Fatalf("%v: documents = %q", order, docs.puts)
+		}
+	}
 }
 
 func TestMicrosoft365Sync(t *testing.T) {
