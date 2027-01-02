@@ -55,8 +55,8 @@ export const PLAN_FEATURES: Record<Tier, readonly string[]> = {
 };
 
 /**
- * How much AI work a paid plan holds beside the other, for someone choosing
- * between them during a trial or once it ended.
+ * How much AI work a paid plan holds beside the other, where that decides what
+ * runs, and for someone choosing between them in a trial or once it ended.
  */
 export const PLAN_USAGE: Record<PaidTier, string> = {
   pro: "More usage",

@@ -1,5 +1,6 @@
 import "./workspace.css";
 import { useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Gauge } from "lucide-react";
 import { SELF_HOSTED } from "../../../shared/deployment";
@@ -58,11 +59,13 @@ export function useAllowance(options: { fresh?: boolean } = {}) {
 /**
  * What an owner or admin can do about it: a bigger plan, where there is one,
  * the workspace's own model key (an owner's, on a plan that is sold), and
- * what used it. Nothing for anyone else, whom the words tell who can.
+ * what used it (but on the page that says so). Nothing for anyone else, whom
+ * the words tell who can.
  * `onNavigate` runs on every link (a phone's drawer closes).
  */
 export function AllowanceActions({ onNavigate }: { onNavigate?: () => void }) {
   const { role, grantee } = useWorkspace(),
+    { pathname } = useLocation(),
     plan = usePlan();
   if (!canManage(role) || grantee) return null;
   const tier = plan && "tier" in plan ? plan.tier : undefined,
@@ -89,14 +92,16 @@ export function AllowanceActions({ onNavigate }: { onNavigate?: () => void }) {
           Add your own key
         </ButtonLink>
       )}
-      <ButtonLink
-        size="sm"
-        variant="ghost"
-        to={paths.settings("usage")}
-        onClick={onNavigate}
-      >
-        See usage
-      </ButtonLink>
+      {pathname !== paths.settings("usage") && (
+        <ButtonLink
+          size="sm"
+          variant="ghost"
+          to={paths.settings("usage")}
+          onClick={onNavigate}
+        >
+          See usage
+        </ButtonLink>
+      )}
     </span>
   );
 }
@@ -153,14 +158,15 @@ export function AllowanceStopped({
 }
 
 /**
- * Across the top of every page while the workspace's AI is used up, the same
- * words, until Later hides it in this browser for the period (main.tsx, on
- * the hosted site). It reads how much is used again when a refusal says it
- * has run out meanwhile. A restricted member, who can't read it, is told by
- * the refusal alone.
+ * Across the top of every page but Settings › Usage, which says it itself,
+ * while the workspace's AI is used up, the same words, until Later hides it in
+ * this browser for the period (main.tsx, on the hosted site). It reads how
+ * much is used again when a refusal says it has run out meanwhile. A
+ * restricted member, who can't read it, is told by the refusal alone.
  */
 export function AllowanceBanner() {
   const { id } = useWorkspace(),
+    { pathname } = useLocation(),
     qc = useQueryClient(),
     preview = usePreview(),
     { ai, words } = useAllowance();
@@ -177,7 +183,7 @@ export function AllowanceBanner() {
     [qc, id],
   );
   const period = ai?.resetsAt || ai?.period || "",
-    shown = !!words && later !== period;
+    shown = !!words && later !== period && pathname !== paths.settings("usage");
   useEffect(() => {
     if (shown && !preview) trackEvent("ai_allowance_banner_shown");
   }, [shown, preview]);
