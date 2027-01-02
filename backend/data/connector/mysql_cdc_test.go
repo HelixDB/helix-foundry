@@ -383,3 +383,86 @@ func TestMySQLBinlogDiscover(t *testing.T) {
 		})
 	}
 }
+
+// A server whose own zone isn't UTC (compose.test.yaml's GTID one is five
+// hours behind) gives a TIMESTAMP in UTC all the same, in a full read and in
+// each way of following changes; a DATETIME is as the application wrote it.
+// A cursor an earlier release stored follows rows in the server's zone, so
+// its tables with a TIMESTAMP are read in full once, and no others.
+func TestMySQLTimestampsInUTC(t *testing.T) {
+	ctx := context.Background()
+	root, err := sql.Open("mysql", "root:helix@tcp("+testMySQLGTIDAddr+")/?multiStatements=true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	database := fmt.Sprintf("utc_%d", time.Now().UnixNano())
+	exec := func(statements string) {
+		t.Helper()
+		if _, err := root.Exec("USE " + database + ";" + statements); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := root.Exec("CREATE DATABASE " + database); err != nil {
+		t.Fatalf("create database (are the test databases up? compose.test.yaml): %v", err)
+	}
+	t.Cleanup(func() { _, _ = root.Exec("DROP DATABASE " + database) })
+	// Each row was written an hour ago, or at 09:00 UTC on a day long past.
+	exec(`CREATE TABLE seen (id INT PRIMARY KEY, at TIMESTAMP(6) NULL, wall DATETIME NOT NULL, updated_at TIMESTAMP(6) NOT NULL);
+CREATE TABLE plain (id INT PRIMARY KEY, updated_at DATETIME(6) NOT NULL);
+INSERT INTO seen VALUES (1, '2026-01-05 04:00:00', '2026-01-05 04:00:00', NOW(6) - INTERVAL 1 HOUR), (2, NULL, '2026-01-05 04:00:00', NOW(6) - INTERVAL 1 HOUR);
+INSERT INTO plain VALUES (1, NOW(6) - INTERVAL 1 HOUR);`)
+	kind := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mysql").(*mysqlKind)
+	tables := []Table{{Name: "seen", PrimaryKey: []string{"id"}}, {Name: "plain", PrimaryKey: []string{"id"}}}
+	for name, follow := range map[string]map[string]any{
+		"cursor column": {"cursor_columns": map[string]string{"seen": "updated_at", "plain": "updated_at"}},
+		"binlog":        {"cdc": map[string]any{"enabled": true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			settings := map[string]any{"host": "127.0.0.1", "port": 3309, "database": database, "user": "root", "disable_tls": true}
+			maps.Copy(settings, follow)
+			prepared, err := kind.Prepare(Source{Settings: mustJSON(t, settings), Secret: "helix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := Source{Settings: prepared, Secret: "helix", ConnectorID: "utc-" + name + database, Captures: everyCapture}
+			values := []string{"id", "at", "wall"}
+			full := mysqlFullRead(t, kind, src, "seen", "id")
+			if got, want := mysqlKeyOf(t, []byte(full["[1]"]), values), `[1,"2026-01-05 09:00:00.000000","2026-01-05 04:00:00.000000"]`; got != want {
+				t.Fatalf("full read = %s, want %s", got, want)
+			}
+			start, err := kind.Start(ctx, src, tables)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Rows an application stamps now, a DATETIME in the server's zone.
+			exec(`UPDATE seen SET wall = '2026-01-06 00:00:00', updated_at = NOW(6) WHERE id = 1; UPDATE plain SET updated_at = NOW(6) WHERE id = 1;`)
+			log := &mysqlChangeLog{}
+			next, err := kind.Changes(ctx, src, tables, start.Cursor, log)
+			if err != nil || len(log.resets) != 0 {
+				t.Fatalf("changes: %v, read in full %v", err, log.resets)
+			}
+			if got, want := log.upserts(t, "seen", "id"), mysqlFullRead(t, kind, src, "seen", "id"); len(got) != 1 || got["[1]"] != want["[1]"] {
+				t.Fatalf("changed rows = %v, a full read has %v", got, want)
+			}
+			if got := log.upserts(t, "plain", "id"); len(got) != 1 {
+				t.Fatalf("plain's changed rows = %v", got)
+			}
+			var old map[string]json.RawMessage
+			if err := json.Unmarshal(next, &old); err != nil {
+				t.Fatal(err)
+			}
+			old["version"] = json.RawMessage("1")
+			log = &mysqlChangeLog{}
+			next, err = kind.Changes(ctx, src, tables, mustJSON(t, old), log)
+			if err != nil || len(log.resets) != 1 || log.resets["seen"] != "timestamps in UTC" {
+				t.Fatalf("from an earlier release's cursor: %v, read in full %v", err, log.resets)
+			}
+			log = &mysqlChangeLog{}
+			if _, err = kind.Changes(ctx, src, tables, next, log); err != nil || len(log.resets) != 0 {
+				t.Fatalf("after it: %v, read in full %v", err, log.resets)
+			}
+			exec(`UPDATE seen SET wall = '2026-01-05 04:00:00', updated_at = NOW(6) - INTERVAL 1 HOUR; UPDATE plain SET updated_at = NOW(6) - INTERVAL 1 HOUR;`)
+		})
+	}
+}

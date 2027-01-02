@@ -496,11 +496,12 @@ func newMySQLKeyRead(db queryer, database string, w ChangeWriter, tables []Table
 				}
 			}
 		}
+		oldRows, status := mysqlOldRows(version, f.columns)
 		switch {
 		case len(f.key) != len(t.PrimaryKey):
 			r.reset(f, "key type", "")
-		case mysqlOldRows(version, f.columns):
-			r.reset(f, "bit values", "its BIT columns are now read as true or false, or as numbers")
+		case oldRows != "":
+			r.reset(f, oldRows, status)
 		}
 	}
 	return r

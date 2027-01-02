@@ -26,7 +26,8 @@ services:
       interval: 2s
       retries: 30
 
-  # The MySQL connector's binlog reader with GTID auto-positioning.
+  # The MySQL connector's binlog reader with GTID auto-positioning, and its
+  # reads of a server whose own zone isn't UTC.
   mysql-gtid:
     image: mysql:8.0
     ports: ["127.0.0.1:3309:3306"]
@@ -34,6 +35,7 @@ services:
       MYSQL_ROOT_PASSWORD: helix
     command:
       - --default-authentication-plugin=mysql_native_password
+      - --default-time-zone=-05:00
       - --gtid-mode=ON
       - --enforce-gtid-consistency=ON
     healthcheck:
