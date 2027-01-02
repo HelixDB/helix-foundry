@@ -8,6 +8,13 @@ import { expect, mock, postToWfe, signIn, test } from "./support/mock";
 // invitation; an account that has never signed in may set its first
 // password; either lands in the workspace.
 
+/** Signs this browser out from a blank page: a page of the app left open would
+ * redirect to sign-in and interrupt the next goto. */
+async function forgetSession(page: Page) {
+  await page.goto("about:blank");
+  await page.context().clearCookies();
+}
+
 /** Ada invites `email` to Acme, then leaves this browser signed out. */
 async function invite(page: Page, email: string) {
   await signIn(page);
@@ -15,7 +22,7 @@ async function invite(page: Page, email: string) {
     email,
     role: "WORKSPACE_ROLE_MEMBER",
   });
-  await page.context().clearCookies();
+  await forgetSession(page);
   const sent = (await mock.invitationLinks()).find((i) => i.email === email);
   expect(sent).toBeTruthy();
   return sent!.link;
@@ -54,7 +61,7 @@ test("signs someone new up into the workspace that invited them", async ({
   expect(await workspaces(page)).toEqual(["ws_acme"]);
 
   // The link's session was spent: opened again here it has run out.
-  await page.context().clearCookies();
+  await forgetSession(page);
   await page.goto("/login/invited");
   await expect(
     page.getByRole("heading", { name: "That invitation link ran out" }),
